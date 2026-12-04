@@ -1,0 +1,12 @@
+{"name": "示例型号_硬件设计指南_V1.2.pdf", "content": null, "expect": {"category": "公司资料", "sub": "原厂资料"}, "why": "原厂手册不该进客户目录"}
+{"name": "示例型号_SMT设计指南.pdf", "content": null, "expect": {"category": "公司资料", "sub": "原厂资料"}, "why": "文件名只有型号，靠正文判断"}
+{"name": "BC001 前灯控制 Issues Report.md", "content": "客户A 前灯 ant 问题", "expect": {"category": "客户资料", "sub": "客户A/问题与日志"}, "why": "客户名出现在正文里"}
+{"name": "个案列表.xlsx", "content": "客户B 个案 问题", "expect": {"category": "客户资料", "sub": "客户B/问题与日志"}, "why": "正文给出客户"}
+{"name": "项目策划报告-示例项目-1128.pptx", "content": "客户A 项目 二期", "expect": {"category": "客户资料", "sub": "客户A/汇报与会议"}, "why": "别名命中"}
+{"name": "测试结论.xlsx", "content": "客户A 测试结论", "expect": {"category": "客户资料", "sub": "客户A/问题与日志"}, "why": "短正文也要能判"}
+{"name": "MC0678-326.patch", "content": "diff --git a/b", "expect": {"category": "客户资料", "sub": "客户A/软件与代码"}, "why": "补丁归代码"}
+{"name": "社保缴费记录_2026.pdf", "content": null, "expect": {"category": "个人隐私资料", "sub": "其他"}, "why": "隐私关键词优先于客户匹配"}
+{"name": "第3讲 射频基础.mp4", "content": null, "expect": {"category": "学习资料", "sub": "课程"}, "why": "课程关键词"}
+{"name": "紧急-明天的投标文件.docx", "content": null, "expect": {"category": "紧急资料", "sub": "待处理"}, "why": "紧急优先"}
+{"name": "Linux_Porting_Proc_Node.pdf", "content": null, "expect": {"category": "公司资料", "sub": "通用文档"}, "why": "没有信号时给通用，不装懂"}
+{"name": "微信图片_20260721152900.png", "content": null, "expect": {"category": "公司资料", "sub": "通用文档"}, "why": "无文本不猜"}

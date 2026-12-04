@@ -1,0 +1,549 @@
+diff --git a/Sources/AppDelegate.swift b/Sources/AppDelegate.swift
+index a1cbbbd..be954c2 100644
+--- a/Sources/AppDelegate.swift
++++ b/Sources/AppDelegate.swift
+@@ -36,6 +36,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+ 
+     private var statusItem: NSStatusItem!
+     private var overlayWindow: OverlayWindow!
++    private let idle = FDIdle.shared
++    private let clipWatcher = FDClipWatcher.shared
++    private let clipBubble = FDClipBubble()
++    private let todoPanel = FDTodoPanel()
+     private var outsideClickMonitors: [Any] = []
+     private var renderTimer: Timer?
+     private var renderCadence: RenderCadence = .paused
+@@ -125,6 +129,324 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+             for url in urls { self?.importDroppedFile(from: url) }
+         }
+ 
++        // FileDrop：拖普通文件到猫身上 → 张嘴 → 选客户 → 归档
++        let fd = FDController.shared
++        fd.anchorProvider = { [weak self] in
++            self?.overlayWindow.frame ?? NSRect(x: 400, y: 400, width: 200, height: 200)
++        }
++        fd.toast = { [weak self] msg in self?.overlayWindow.catView.showToast(text: msg) }
++        fd.ensureCatVisible = { [weak self] in
++            guard let self else { return }
++            let w = self.overlayWindow!
++            if w.alphaValue < 0.99 { w.alphaValue = 1.0 }
++            if !w.isVisible { w.orderFrontRegardless() }
++            FD.log("猫状态：alpha=\(String(format: "%.2f", w.alphaValue)) visible=\(w.isVisible) frame=\(Int(w.frame.origin.x)),\(Int(w.frame.origin.y))")
++        }
++        fd.catFrame = { [weak self] in self?.overlayWindow.frame ?? .zero }
++        fd.revealCat = { [weak self] in
++            guard let self else { return }
++            let w = self.overlayWindow!
++            if self.hiddenByFullscreen || w.alphaValue < 0.99 {
++                self.hiddenByFullscreen = false
++                w.alphaValue = 1.0
++                w.ignoresMouseEvents = false
++                w.orderFrontRegardless()
++                FD.log("拖拽靠近：把猫亮出来了")
++            }
++        }
++        fd.startPressWatch()
++
++        // 复制东西时猫头冒💡
++        clipBubble.onSave = { text in
++            let rel = FDClip.saveToVault(text)
++            self.overlayWindow.catView.showToast(text: "已收进知识库 · \(rel)")
++        }
++        clipBubble.onTodo = { text in
++            let one = FDClip.saveAsTodo(text)
++            self.overlayWindow.catView.showToast(text: "已存成待办 · \(one.prefix(18))")
++        }
++        clipWatcher.onClip = { [weak self] text in
++            guard let self else { return }
++            var dup: String?
++            if let (action, mins) = FDClip.previous(text) {
++                let when = mins < 1 ? "刚刚" : (mins < 60 ? "\(mins) 分钟前" : "\(mins / 60) 小时前")
++                dup = "⚠️ \(when)已经收进\(action)了"
++                FD.log("💡 重复内容：\(when)收进过\(action)")
++            }
++            self.clipBubble.show(text, near: self.overlayWindow.frame, duplicate: dup)
++        }
++        clipWatcher.isBubbleVisible = { [weak self] in self?.clipBubble.visible ?? false }
++        clipWatcher.isEnabled = { [weak self] in
++            guard let self else { return false }
++            return self.overlayWindow.isVisible
++        }
++        clipWatcher.start()
++        catView.onDropFilesEnter = { urls, physics in
++            fd.draggingChanged(urls, physics: physics)
++        }
++        catView.onDropFilesExit = { physics in
++            fd.draggingEnded(physics: physics)
++        }
++        catView.onDropFilesCommit = { urls, physics in
++            fd.draggingEnded(physics: physics)
++            fd.commitToTop(urls)
++        }
++        fd.installHotKey()
++        FDLLMConfig.saveSample()
++
++        // 空闲提醒：抬出知识库里没勾的待办
++        idle.onIdle = { [weak self] todos in
++            guard let self else { return }
++            let picked = todos.isEmpty ? [] : Array(todos.prefix(3))
++            self.todoPanel.onOpen = { t in
++                if let l = t.link, !l.isEmpty, let u = URL(string: l) {
++                    NSWorkspace.shared.open(u)
++                } else if !t.noteRel.isEmpty {
++                    self.openNoteRel(t.noteRel)
++                }
++            }
++            self.todoPanel.show(picked, near: self.overlayWindow.frame)
++        }
++        idle.isPanelVisible = { [weak self] in
++            (self?.todoPanel.visible ?? false) || MindPalace.shared.isOpen
++        }
++        idle.start()
++        idle.warmUp()
++
++        if ProcessInfo.processInfo.environment["KUROCAT_CLIPTEST"] != nil {
++            func put(_ t: String) {
++                let pb = NSPasteboard.general
++                pb.clearContents()
++                pb.setString(t, forType: .string)
++            }
++            func at(_ sec: Double, _ block: @escaping () -> Void) {
++                DispatchQueue.main.asyncAfter(deadline: .now() + sec, execute: block)
++            }
++            at(2.0) { put("第一段：连续复制的场景测试。") }
++            at(3.3) { FD.log("CLIPTEST 第1次 可见=\(self.clipBubble.visible)") }
++            at(3.5) { put("第二段：紧接着再复制一次。") }
++            at(4.8) { FD.log("CLIPTEST 第2次 可见=\(self.clipBubble.visible)") }
++            at(5.0) { put("第三段：第三次复制，用来验证会不会失效。") }
++            at(6.3) { FD.log("CLIPTEST 第3次 可见=\(self.clipBubble.visible)") }
++            at(6.5) {
++                _ = FDClip.saveToVault("第三段：第三次复制，用来验证会不会失效。")
++            }
++            at(6.8) { put("第三段：第三次复制，用来验证会不会失效。") }
++            at(8.2) {
++                FD.log("CLIPTEST 重复内容 可见=\(self.clipBubble.visible) 判重=\(String(describing: FDClip.previous("第三段：第三次复制，用来验证会不会失效。")))")
++                self.clipBubble.snapshot(to: "/tmp/fd-clip-dup.png")
++            }
++        }
++
++        if ProcessInfo.processInfo.environment["KUROCAT_PERFTEST"] != nil {
++            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
++                func ms(_ t: CFAbsoluteTime) -> String { String(format: "%.1fms", (CFAbsoluteTimeGetCurrent() - t) * 1000) }
++                var t = CFAbsoluteTimeGetCurrent()
++                _ = FDMatcher.shared.decide("POSEIDON-POC3-REV13-11272100.pdf", content: nil)
++                FD.log("PERFTEST 冷启动 decide：\(ms(t))")
++
++                DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
++                    t = CFAbsoluteTimeGetCurrent()
++                    _ = FDMatcher.shared.decide("POSEIDON-POC3-REV13-11272100.pdf", content: nil)
++                    FD.log("PERFTEST 热 decide：\(ms(t))")
++
++                    t = CFAbsoluteTimeGetCurrent()
++                    _ = FDMatcher.shared.slots(for: "示例个案列表.xlsx", content: nil)
++                    FD.log("PERFTEST slots：\(ms(t))")
++
++                    t = CFAbsoluteTimeGetCurrent()
++                    struct T { let name: String; let t: Date }
++                    _ = FDOrganize.subCandidates(category: "客户资料", fileName: "x.pdf", content: nil)
++                    FD.log("PERFTEST subCandidates：\(ms(t))")
++
++                    t = CFAbsoluteTimeGetCurrent()
++                    _ = FDIdle.shared.pick(3)
++                    FD.log("PERFTEST pick(3)：\(ms(t))")
++
++                    t = CFAbsoluteTimeGetCurrent()
++                    MindPalace.shared.open()
++                    FD.log("PERFTEST 打开宫殿：\(ms(t))")
++                }
++            }
++        }
++
++        if ProcessInfo.processInfo.environment["KUROCAT_RENAMETEST"] != nil {
++            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
++                let fm = FileManager.default
++                let dir = NSHomeDirectory() + "/Desktop/学习资料/课程"
++                try? fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
++                for i in 1...2 {
++                    let src = "/tmp/测试重命名-\(i).pdf"
++                    try? "x".write(toFile: src, atomically: true, encoding: .utf8)
++                    let r = FDArchiver.archive(URL(fileURLWithPath: src),
++                                               into: URL(fileURLWithPath: dir),
++                                               prefix: "课程")
++                    if case .moved(let d) = r {
++                        FD.log("RENAMETEST 第\(i)次 → \(d.lastPathComponent)")
++                    } else {
++                        FD.log("RENAMETEST 第\(i)次 失败")
++                    }
++                }
++                // 再放一个已经带前缀的，验证不会套娃
++                let src = "/tmp/[课程] 已带前缀.mp3"
++                try? "y".write(toFile: src, atomically: true, encoding: .utf8)
++                if case .moved(let d) = FDArchiver.archive(URL(fileURLWithPath: src),
++                                                           into: URL(fileURLWithPath: dir),
++                                                           prefix: "课程") {
++                    FD.log("RENAMETEST 带前缀的 → \(d.lastPathComponent)")
++                }
++                FD.log("RENAMETEST 目录内容：\((try? fm.contentsOfDirectory(atPath: dir))?.sorted() ?? [])")
++            }
++        }
++
++        if ProcessInfo.processInfo.environment["KUROCAT_LEARNTEST"] != nil {
++            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
++                for probe in ["测试-纠错闭环-v2.md", "测试-纠错闭环.md", "完全没见过的文件.pdf"] {
++                    let p = FDOrganize.plan(fileName: probe, content: nil, clientMatched: nil)
++                    FD.log("LEARNTEST \(probe) → \(p.category)/\(p.sub)（\(p.reason)）")
++                }
++            }
++        }
++
++        if ProcessInfo.processInfo.environment["KUROCAT_MOVETEST"] != nil {
++            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
++                MindPalace.shared.open()
++                MindPalace.shared.selectFiling()
++                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
++                    FD.log("MOVETEST 改判前：学习资料/课程 存在=\(FileManager.default.fileExists(atPath: NSHomeDirectory() + "/Desktop/学习资料/课程/测试-纠错闭环.md"))")
++                    MindPalace.shared.debugMove("测试-纠错闭环.md", to: "公司资料/原厂资料")
++                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
++                        let a = NSHomeDirectory() + "/Desktop/学习资料/课程/测试-纠错闭环.md"
++                        let b = NSHomeDirectory() + "/Desktop/公司资料/原厂资料/测试-纠错闭环.md"
++                        FD.log("MOVETEST 旧位置=\(FileManager.default.fileExists(atPath: a)) 新位置=\(FileManager.default.fileExists(atPath: b))")
++                        let fb = (try? String(contentsOf: FDLearn.file, encoding: .utf8)) ?? ""
++                        FD.log("MOVETEST feedback 末条：\(fb.split(separator: "\n").last.map(String.init) ?? "无")")
++                    }
++                }
++            }
++        }
++
++        if ProcessInfo.processInfo.environment["KUROCAT_FILINGTEST"] != nil {
++            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
++                MindPalace.shared.open()
++                MindPalace.shared.selectFiling()
++                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
++                    MindPalace.shared.snapshot(to: "/tmp/fd-filing.png")
++                    FD.log("归位快照 → /tmp/fd-filing.png，记录 \(FDArchiveLog.recent(80).count) 条")
++                }
++            }
++        }
++
++        if ProcessInfo.processInfo.environment["KUROCAT_DONETEST"] != nil {
++            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
++                let before = FDIdle.shared.scanLife().map { $0.text }
++                FD.log("DONETEST 完成前生活待办 \(before.count) 条：\(before.joined(separator: " / "))")
++                if let first = FDIdle.shared.scanLife().first {
++                    FDDone.mark(first)
++                    FDDone.closeSource(first)
++                    FD.log("DONETEST 勾掉：\(first.text)")
++                }
++                let after = FDIdle.shared.scanLife().map { $0.text }
++                let raw = (try? String(contentsOf: FDIdle.lifeFile, encoding: .utf8)) ?? ""
++                FD.log("DONETEST 完成后剩 \(after.count) 条：\(after.joined(separator: " / "))")
++                FD.log("DONETEST 文件现在：\(raw.replacingOccurrences(of: "\n", with: " ⏎ "))")
++                let todos = FDIdle.shared.scanTodos().count
++                FD.log("DONETEST 知识库未勾项 \(todos) 条")
++            }
++        }
++
++        if ProcessInfo.processInfo.environment["KUROCAT_CATSHOT"] != nil {
++            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
++                let v = self.overlayWindow.catView
++                if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
++                    v.cacheDisplay(in: v.bounds, to: rep)
++                    if let d = rep.representation(using: .png, properties: [:]) {
++                        try? d.write(to: URL(fileURLWithPath: "/tmp/fd-cat.png"))
++                        FD.log("猫快照 → /tmp/fd-cat.png")
++                    }
++                }
++            }
++        }
++
++        if ProcessInfo.processInfo.environment["KUROCAT_IDLETEST"] != nil {
++            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
++                FDIdle.shared.warmUp()
++                self.showIdleNow()
++                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
++                    self.todoPanel.snapshot(to: "/tmp/fd-todo.png")
++                }
++            }
++        }
++
++        if ProcessInfo.processInfo.environment["KUROCAT_FDTRACE"] != nil {
++            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
++                let u = FD.desktop.appendingPathComponent("示例项目策划报告-1128.pptx")
++                FDController.shared.draggingChanged([u], physics: catView.physics)
++                DispatchQueue.main.asyncAfter(deadline: .now() + 3.8) {
++                    FDController.shared.thought.snapshot(to: "/tmp/fd-trace.png")
++                    FDController.shared.snapshotSlots(to: "/tmp/fd-slots.png")
++                }
++            }
++        }
++
++        if ProcessInfo.processInfo.environment["KUROCAT_MPTEST"] != nil {
++            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
++                MindPalace.shared.open()
++                if ProcessInfo.processInfo.environment["KUROCAT_MPSHOT"] != nil {
++                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
++                        MindPalace.shared.snapshot(to: "/tmp/mp-palace.png")
++                    }
++                }
++            }
++        }
++
++        // 自检钩子：KUROCAT_FDTEST=1 时打印匹配结果并弹一次格子面板
++        if ProcessInfo.processInfo.environment["KUROCAT_FDTEST"] != nil {
++            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
++                let fm = FileManager.default
++                let names = ((try? fm.contentsOfDirectory(atPath: FD.desktop.path)) ?? [])
++                    .filter { !$0.hasPrefix(".") }
++                    .filter {
++                        var d: ObjCBool = false
++                        fm.fileExists(atPath: FD.desktop.appendingPathComponent($0).path, isDirectory: &d)
++                        return !d.boolValue
++                    }
++                    .sorted()
++                FD.log("=== FDTEST 开始，桌面 \(names.count) 个文件 ===")
++                for n in names {
++                    let u = FD.desktop.appendingPathComponent(n)
++                    let t0 = Date()
++                    let body = FDText.extract(u)
++                    let dt = Date().timeIntervalSince(t0)
++                    let e = FDMatcher.shared.explain(n, content: body.isEmpty ? nil : body)
++                    let d = FDMatcher.shared.decide(n, content: body.isEmpty ? nil : body)
++                    let plan = FDOrganize.plan(fileName: n, content: body.isEmpty ? nil : body,
++                                               clientMatched: d.client)
++                    let top = "\(plan.category)/\(plan.sub)  [\(plan.reason)]"
++                    if ProcessInfo.processInfo.environment["KUROCAT_AITEST"] != nil, d.confidence != "强" {
++                        let clients = FDMatcher.shared.slots(for: n, content: body.isEmpty ? nil : body)
++                        let allowed = Array(Set(FDLayout.categories.flatMap {
++                            FDOrganize.allowedTargets(category: $0.name)
++                        }))
++                        let v = FDLLM.classify(fileName: n, content: body.isEmpty ? nil : body,
++                                               clients: clients, allowed: allowed,
++                                               hint: "\(plan.category)/\(plan.sub)")
++                        if let v {
++                            FD.log("AITEST \(n) | 规则 \(plan.category)/\(plan.sub) | AI \(v.category)/\(v.target) [\(v.confidence)] \(v.reason)")
++                        } else {
++                            FD.log("AITEST \(n) | AI 调用失败")
++                        }
++                    }
++                    FD.log(String(format: "FDTEST %@ | 文件名→%@ | 正文%d字 %.0fms → %@",
++                                  n as NSString,
++                                  "…" as NSString,
++                                  body.count, dt * 1000,
++                                  top as NSString))
++                }
++                FDController.shared.present(for: "示例项目策划报告-1128.pptx")
++            }
++        }
++
+         // Wire dual-layer InputEngine -> CatPhysics
+         let engine = InputEngine.shared
+         engine.onKeyDown = { [weak self] key, nativeCode in
+@@ -132,6 +454,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+                 guard let self else { return }
+                 let label = CatSettings.shared.showKeyBadges ? InputEngine.layoutBadge(for: key, nativeCode: nativeCode) : nil
+                 self.overlayWindow.catView.physics.triggerKeyDown(key, badgeLabel: label)
++                FDIdle.shared.noteKey()
++                if self.todoPanel.visible { self.todoPanel.hide() }
+                 KeySoundEngine.shared.keyDown(wide: KeySoundEngine.isWide(key))
+                 self.wakeToActive()
+             }
+@@ -776,6 +1100,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+             menu.addItem(grantItem)
+         }
+ 
++        let clipItem = NSMenuItem(title: "复制时冒💡提示", action: #selector(toggleClipWatch(_:)), keyEquivalent: "")
++        clipItem.target = self
++        clipItem.state = clipWatcher.enabled ? .on : .off
++        menu.addItem(clipItem)
++        menu.addItem(.separator())
++
++        let hideItem = NSMenuItem(title: "全屏时自动隐藏猫", action: #selector(toggleAutoHideFullscreen), keyEquivalent: "")
++        hideItem.target = self
++        hideItem.state = CatSettings.shared.autoHideFullscreen ? .on : .off
++        menu.addItem(hideItem)
++        menu.addItem(.separator())
++
++        let lastDest = UserDefaults.standard.string(forKey: "FD.lastDest")
++        let revealItem = NSMenuItem(title: lastDest == nil ? "显示最近归入的文件夹" : "显示最近归入：\(lastDest!.replacingOccurrences(of: NSHomeDirectory() + "/Desktop/", with: ""))",
++                                    action: #selector(revealLastDest), keyEquivalent: "")
++        revealItem.target = self
++        revealItem.isEnabled = lastDest != nil
++        menu.addItem(revealItem)
++        menu.addItem(.separator())
++
++        // 空闲待办提醒
++        let idleItem = NSMenuItem(title: "⏳ 空闲待办提醒", action: nil, keyEquivalent: "")
++        let idleSub = NSMenu()
++        for m in [0, 3, 5, 10, 15, 30] {
++            let it = NSMenuItem(title: m == 0 ? "关闭" : "\(m) 分钟无输入后提醒",
++                                action: #selector(setIdleMinutes(_:)), keyEquivalent: "")
++            it.target = self
++            it.tag = m
++            it.state = (idle.minutes == m || (m == 0 && !idle.enabled)) ? .on : .off
++            idleSub.addItem(it)
++        }
++        idleSub.addItem(.separator())
++        let nowItem = NSMenuItem(title: "现在就给我看一条", action: #selector(showIdleNow), keyEquivalent: "")
++        nowItem.target = self
++        idleSub.addItem(nowItem)
++        idleItem.submenu = idleSub
++        menu.addItem(idleItem)
++        menu.addItem(.separator())
++
+         // Live stats
+         let statsTitle = L(
+             "⌨️ 今日击键 \(engine.totalKeystrokesToday)  ·  KPM \(engine.currentKPM)  ·  摸猫 \(physics.totalPetSessions) 次",
+@@ -1181,6 +1544,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+ 
+     // MARK: - Actions
+ 
++    @objc func toggleClipWatch(_ sender: NSMenuItem) {
++        clipWatcher.enabled.toggle()
++        sender.state = clipWatcher.enabled ? .on : .off
++        FD.log("复制提示：\(clipWatcher.enabled ? "开" : "关")")
++    }
++
++    @objc func revealLastDest() {
++        guard let p = UserDefaults.standard.string(forKey: "FD.lastDest") else { return }
++        let u = URL(fileURLWithPath: p)
++        if FileManager.default.fileExists(atPath: u.path) {
++            NSWorkspace.shared.open(u)
++        } else {
++            NSWorkspace.shared.activateFileViewerSelecting([u])
++        }
++    }
++
++    @objc func setIdleMinutes(_ sender: NSMenuItem) {
++        FDIdle.shared.minutes = sender.tag == 0 ? -1 : sender.tag
++        FDIdle.shared.reset()
++        FD.log("空闲提醒改为 \(sender.tag == 0 ? "关闭" : "\(sender.tag) 分钟")")
++    }
++
++    @objc func showIdleNow() {
++        todoPanel.onOpen = { [weak self] t in
++            if let l = t.link, !l.isEmpty, let u = URL(string: l) { NSWorkspace.shared.open(u) }
++            else if !t.noteRel.isEmpty { self?.openNoteRel(t.noteRel) }
++        }
++        todoPanel.show(Array(idle.pick(3)), near: overlayWindow.frame)
++    }
++
++    func openNoteRel(_ rel: String) {
++        var c = URLComponents()
++        c.scheme = "obsidian"
++        c.host = "open"
++        c.queryItems = [
++            URLQueryItem(name: "vault", value: FD.vault.lastPathComponent),
++            URLQueryItem(name: "file", value: rel.replacingOccurrences(of: ".md", with: ""))
++        ]
++        if let u = c.url { NSWorkspace.shared.open(u) }
++    }
++
+     @objc private func openInputMonitoringSettings() {
+         if InputEngine.shared.status == .needsRestart {
+             NSApp.activate(ignoringOtherApps: true)
+diff --git a/Sources/CatPhysics.swift b/Sources/CatPhysics.swift
+index 1e29ec7..0dfbb55 100644
+--- a/Sources/CatPhysics.swift
++++ b/Sources/CatPhysics.swift
+@@ -802,6 +802,8 @@ final class CatPhysics {
+     private(set) var musicIntensity: CGFloat = 0 // 0 = no headphones, 1 = wearing headphones & vibing
+     private(set) var musicPhase: CGFloat = 0     // continuous beat phase (~112 BPM)
+     private(set) var yawnAmount: CGFloat = 0 // 0 = closed, 1 = peak wide yawn before sleep
++    /// FileDrop：拖文件到猫身上时强制张嘴（1 = 全开），松开归零
++    var fdMouthHold: CGFloat = 0
+     private var yawnTimer: CGFloat = 0
+     private(set) var isYawning = false
+     private var hasYawnedThisIdle = false
+@@ -1236,6 +1238,9 @@ final class CatPhysics {
+         } else {
+             yawnAmount = max(0, yawnAmount - dt * 4.0)
+         }
++        if fdMouthHold > 0.01 {
++            yawnAmount = max(yawnAmount, fdMouthHold)
++        }
+         if activeKeys.isEmpty && idleSeconds > 45 {
+             let targetSleep = min(1.0, CGFloat((idleSeconds - 45) / 35.0))
+             sleepiness += (targetSleep - sleepiness) * dt * 1.5
+diff --git a/Sources/OverlayWindow.swift b/Sources/OverlayWindow.swift
+index 541dde1..a1f6392 100644
+--- a/Sources/OverlayWindow.swift
++++ b/Sources/OverlayWindow.swift
+@@ -257,6 +257,10 @@ final class CatCanvasView: NSView {
+     var onUserInteraction: (() -> Void)?
+     /// A `.kurocat` dropped onto the cat is imported and worn right away.
+     var onDropSkinFiles: (([URL]) -> Void)?
++    /// FileDrop：普通文件拖进猫身
++    var onDropFilesEnter: (([URL], CatPhysics) -> Void)?
++    var onDropFilesExit: ((CatPhysics) -> Void)?
++    var onDropFilesCommit: (([URL], CatPhysics) -> Void)?
+ 
+     /// Extra transparent space reserved above the cat canvas, so the hourly
+     /// toast pill (60pt above the head) never gets clipped by the view bounds.
+@@ -668,7 +672,13 @@ final class CatCanvasView: NSView {
+         guard let win = window else { return }
+         if pendingDoubleClickToggle {
+             pendingDoubleClickToggle = false
+-            CatSettings.shared.isEditMode.toggle()
++            let pt = canvasPoint(fromScreenPoint: NSEvent.mouseLocation)
++            let onHead = pt.map { $0.y < 210 && abs($0.x - CatPhysics.seatAnchor.x) < 82 } ?? false
++            if onHead {
++                MindPalace.shared.toggle()
++            } else {
++                CatSettings.shared.isEditMode.toggle()
++            }
+             needsDisplay = true
+             return
+         }
+@@ -745,18 +755,30 @@ final class CatCanvasView: NSView {
+     }
+ 
+     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+-        SkinDropView.fileURLs(from: sender, kurocatOnly: true).isEmpty ? [] : .copy
++        let all = SkinDropView.fileURLs(from: sender, kurocatOnly: false)
++        guard !all.isEmpty else { return [] }
++        if all.allSatisfy({ FD.isSkin($0) }) { return .copy }   // 皮肤：走原有导入
++        onDropFilesEnter?(all.filter { !FD.isSkin($0) }, physics)
++        return .copy
+     }
+ 
+     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+         draggingEntered(sender)
+     }
+ 
++    override func draggingExited(_ sender: NSDraggingInfo?) {
++        onDropFilesExit?(physics)
++    }
++
+     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+-        let urls = SkinDropView.fileURLs(from: sender, kurocatOnly: true)
++        let urls = SkinDropView.fileURLs(from: sender, kurocatOnly: false)
+         guard !urls.isEmpty else { return false }
+-        // Import after the drag session ends so an error alert never blocks the drag source.
+-        DispatchQueue.main.async { [weak self] in self?.onDropSkinFiles?(urls) }
++        if urls.allSatisfy({ FD.isSkin($0) }) {
++            // Import after the drag session ends so an error alert never blocks the drag source.
++            DispatchQueue.main.async { [weak self] in self?.onDropSkinFiles?(urls) }
++            return true
++        }
++        onDropFilesCommit?(urls.filter { !FD.isSkin($0) }, physics)
+         return true
+     }
+ 
+diff --git a/build.sh b/build.sh
+index 008cc05..fce6482 100755
+--- a/build.sh
++++ b/build.sh
+@@ -97,6 +97,13 @@ SWIFT_SOURCES=(
+     "$ROOT/Sources/CatRenderer.swift"
+     "$ROOT/Sources/KeySound.swift"
+     "$ROOT/Sources/CoatPatterns.swift"
++    "$ROOT/Sources/FileDrop.swift"
++    "$ROOT/Sources/MindPalace.swift"
++    "$ROOT/Sources/MindPalaceFiling.swift"
++    "$ROOT/Sources/FDOrganize.swift"
++    "$ROOT/Sources/FDLLM.swift"
++    "$ROOT/Sources/FDClip.swift"
++    "$ROOT/Sources/FDIdle.swift"
+     "$ROOT/Sources/OverlayWindow.swift"
+     "$ROOT/Sources/AppDelegate.swift"
+     "$ROOT/Sources/main.swift"

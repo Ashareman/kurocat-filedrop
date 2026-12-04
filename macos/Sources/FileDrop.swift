@@ -1,0 +1,1342 @@
+//
+//  FileDrop.swift
+//  在 KuroCat 之上加的一层：把文件拖到猫身上，猫张嘴，选客户，自动归档。
+//  不改 KuroCat 原有任何行为：皮肤拖放、打字动画、皮肤工坊照旧。
+//
+
+import AppKit
+import Carbon
+import CryptoKit
+import PDFKit
+
+// MARK: - 配置
+
+enum FD {
+    static let home = FileManager.default.homeDirectoryForCurrentUser
+    static var desktop: URL { home.appendingPathComponent("Desktop") }
+    static var clientRoot: URL { desktop.appendingPathComponent("客户项目") }
+    /// 知识库路径来自 `~/.filedrop/vault.json` 的 path；没有就退回桌面的「知识库」
+    static var vault: URL {
+        let cfg = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".filedrop/vault.json")
+        if let d = try? Data(contentsOf: cfg),
+           let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+           let p = o["path"] as? String, !p.isEmpty {
+            return URL(fileURLWithPath: p)
+        }
+        return desktop.appendingPathComponent("知识库")
+    }
+    static var inbox: URL { vault.appendingPathComponent("00_收件箱") }
+    static var state: URL { home.appendingPathComponent(".filedrop") }
+
+    static let skipDirs: Set<String> = ["9-本地文件", "C", "高 频"]
+
+    /// 别名表来自 `~/.filedrop/alias.json`（{ "型号或代号": "客户目录名" }）。
+    /// 仓库里不放真实客户名，开源版默认为空。
+    static let alias: [String: String] = {
+        let p = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".filedrop/alias.json")
+        guard let d = try? Data(contentsOf: p),
+              let m = try? JSONSerialization.jsonObject(with: d) as? [String: String] else { return [:] }
+        return m
+    }()
+
+    static let stop: Set<String> = Set("""
+    pdf doc docx xlsx xls ppt pptx pptm zip rar tar gz 7z png jpg jpeg html md txt patch diff dtsi
+    v1 v2 v3 v4 v5 v10 ver version rev draft final copy the and for with from inc ltd
+    项目 指南 手册 说明 文档 文件 资料 测试 报告 记录 列表 更新 需求 版本 客户 硬件 设计
+    使用 兼容 原理图 位号图 提交 问题 分析 发布 正式 海外 国内 微信 图片 截图 屏幕
+    试结 测试结论 fibocom
+    """.split(whereSeparator: { $0.isWhitespace }).map(String.init))
+
+    /// KuroCat 自己的皮肤格式，交给原有逻辑，不要抢
+    static func isSkin(_ u: URL) -> Bool {
+        let e = u.pathExtension.lowercased()
+        return e == "kurocat" || e == "kurokb"
+    }
+
+    private static let logQueue = DispatchQueue(label: "fd.log", qos: .utility)
+    private static var logHandle: FileHandle?
+    private static let tsFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter(); return f
+    }()
+
+    static func log(_ msg: String) {
+        let line = "[\(tsFormatter.string(from: Date()))] \(msg)\n"
+        guard let data = line.data(using: .utf8) else { return }
+        logQueue.async {
+            if logHandle == nil {
+                if !FileManager.default.fileExists(atPath: state.path) {
+                    try? FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+                }
+                let f = state.appendingPathComponent("filedrop.log")
+                if !FileManager.default.fileExists(atPath: f.path) {
+                    FileManager.default.createFile(atPath: f.path, contents: nil)
+                }
+                logHandle = try? FileHandle(forWritingTo: f)
+                logHandle?.seekToEndOfFile()
+            }
+            logHandle?.write(data)
+        }
+    }
+
+    static func display(_ client: String) -> String {
+        if let r = client.range(of: #"^\d+-"#, options: .regularExpression) {
+            return String(client[r.upperBound...])
+        }
+        return client
+    }
+}
+
+// MARK: - 正文抽取
+
+enum FDText {
+    /// 抽前 maxChars 个字符。抽不到就返回空，不报错。
+    static func extract(_ url: URL, maxChars: Int = 4000) -> String {
+        let ext = url.pathExtension.lowercased()
+
+        switch ext {
+        case "txt", "md", "csv", "json", "xml", "log", "html", "htm", "plist", "diff", "patch":
+            guard let s = try? String(contentsOf: url, encoding: .utf8) else { return "" }
+            return ext == "html" || ext == "htm" ? stripTags(s, maxChars) : String(s.prefix(maxChars))
+
+        case "pdf":
+            guard let doc = PDFDocument(url: url) else { return "" }
+            var out = ""
+            for i in 0..<min(doc.pageCount, 3) {
+                if let t = doc.page(at: i)?.string { out += t + "\n" }
+                if out.count >= maxChars { break }
+            }
+            return String(out.prefix(maxChars))
+
+        case "docx":
+            let xml = unzipEntry(url, "word/document.xml", limit: 400_000)
+            return stripTags(xml.replacingOccurrences(of: "</w:p>", with: "\n"), maxChars)
+
+        case "xlsx":
+            var xml = unzipEntry(url, "xl/sharedStrings.xml", limit: 400_000)
+            if xml.isEmpty { xml = unzipEntry(url, "xl/worksheets/sheet1.xml", limit: 400_000) }
+            return stripTags(xml.replacingOccurrences(of: "</si>", with: "\n"), maxChars)
+
+        case "zip":
+            return extractZipText(url, maxChars)
+
+        case "pptx":
+            var out = ""
+            for i in 1...min(4, 4) {
+                let xml = unzipEntry(url, "ppt/slides/slide\(i).xml", limit: 300_000)
+                if xml.isEmpty { continue }
+                out += stripTags(xml.replacingOccurrences(of: "</a:p>", with: "\n"), maxChars)
+                if out.count >= maxChars { break }
+            }
+            return String(out.prefix(maxChars))
+
+        default:
+            return ""
+        }
+    }
+
+    /// zip：列条目，挑第一个文本类文件读
+    private static func extractZipText(_ url: URL, _ maxChars: Int) -> String {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        p.arguments = ["-l", url.path]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = Pipe()
+        do { try p.run() } catch { return "" }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard let listing = String(data: data, encoding: .utf8) else { return "" }
+
+        let wanted = ["log", "txt", "md", "csv", "json", "xml", "ini", "cfg", "dtsi", "dts", "diff", "patch"]
+        var pick: String?
+        for line in listing.components(separatedBy: "\n") {
+            let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+            guard parts.count >= 4 else { continue }
+            let name = parts.last.map(String.init) ?? ""
+            let ext = (name as NSString).pathExtension.lowercased()
+            if wanted.contains(ext) { pick = name; break }
+        }
+        guard let entry = pick else { return "" }
+        return stripTags(unzipEntry(url, entry, limit: 200_000), maxChars)
+    }
+
+    /// 用 /usr/bin/unzip 读 zip 里的单个条目（docx/xlsx/pptx 都是 zip）
+    private static func unzipEntry(_ url: URL, _ entry: String, limit: Int) -> String {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        p.arguments = ["-p", url.path, entry]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = Pipe()
+        do { try p.run() } catch { return "" }
+        var data = Data()
+        let h = pipe.fileHandleForReading
+        while true {
+            let chunk = h.availableData
+            if chunk.isEmpty { break }
+            data.append(chunk)
+            if data.count >= limit { break }
+        }
+        p.waitUntilExit()
+        return String(data: data.prefix(limit), encoding: .utf8) ?? ""
+    }
+
+    private static func stripTags(_ s: String, _ maxChars: Int) -> String {
+        var t = s
+        t = t.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+        t = t.replacingOccurrences(of: "&amp;", with: "&")
+        t = t.replacingOccurrences(of: "&lt;", with: "<")
+        t = t.replacingOccurrences(of: "&gt;", with: ">")
+        t = t.replacingOccurrences(of: "&quot;", with: "\"")
+        t = t.replacingOccurrences(of: "&#39;", with: "'")
+        t = t.replacingOccurrences(of: "[ \\t]+", with: " ", options: .regularExpression)
+        t = t.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
+        return String(t.prefix(maxChars))
+    }
+}
+
+// MARK: - 分词与打分
+
+final class FDMatcher {
+    static let shared = FDMatcher()
+
+    private var corpus: [String: Set<String>] = [:]
+    private var df: [String: Int] = [:]
+    private var builtAt = Date.distantPast
+
+    private func addToken(_ t: String, _ out: inout Set<String>) {
+        guard t.count >= 2 else { return }
+        if t.allSatisfy({ $0.isNumber }) { return }
+        if t.count >= 8, t.allSatisfy({ $0.isHexDigit }) { return }
+        out.insert(t)
+    }
+
+    func tokens(_ s: String) -> Set<String> {
+        var out = Set<String>()
+        let lower = s.lowercased()
+        var cur = ""
+        for ch in lower {
+            if ch.isASCII && (ch.isLetter || ch.isNumber) { cur.append(ch) }
+            else { addToken(cur, &out); cur = "" }
+        }
+        addToken(cur, &out)
+
+        var run: [Unicode.Scalar] = []
+        func flush() {
+            if run.count >= 2 {
+                for i in 0..<(run.count - 1) {
+                    out.insert(String(String.UnicodeScalarView([run[i], run[i + 1]])))
+                }
+            }
+            run.removeAll()
+        }
+        for sc in lower.unicodeScalars {
+            if sc.value >= 0x4E00 && sc.value <= 0x9FFF { run.append(sc) } else { flush() }
+        }
+        flush()
+        return out.subtracting(FD.stop)
+    }
+
+    private var building = false
+    private let buildQueue = DispatchQueue(label: "fd.index.build", qos: .utility)
+
+    private static var cacheFile: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".filedrop/index.json")
+    }
+
+    /// 启动时秒读上次的索引，避免最开始几秒判定退化
+    @discardableResult
+    private func loadCachedIndex() -> Bool {
+        guard corpus.isEmpty,
+              let data = try? Data(contentsOf: FDMatcher.cacheFile),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: [String]] else { return false }
+        var c: [String: Set<String>] = [:]
+        for (k, v) in o { c[k] = Set(v) }
+        guard !c.isEmpty else { return false }
+        corpus = c
+        var d: [String: Int] = [:]
+        for bag in c.values { for t in bag { d[t, default: 0] += 1 } }
+        df = d
+        builtAt = Date().addingTimeInterval(-5000)   // 标记为旧，稍后仍会后台刷新
+        FD.log("索引：从缓存载入 \(c.count) 个目录")
+        return true
+    }
+
+    private func saveIndex() {
+        var o: [String: [String]] = [:]
+        for (k, v) in corpus { o[k] = Array(v) }
+        guard let d = try? JSONSerialization.data(withJSONObject: o) else { return }
+        try? d.write(to: FDMatcher.cacheFile)
+    }
+
+    /// 永不阻塞主线程：过期就丢到后台重建，本次先用旧索引
+    func buildIfNeeded() {
+        if corpus.isEmpty { loadCachedIndex() }
+        if Date().timeIntervalSince(builtAt) < 600 && !corpus.isEmpty { return }
+        guard !building else { return }
+        building = true
+        buildQueue.async { [weak self] in
+            guard let self else { return }
+            let t0 = Date()
+            let (c, d) = self.scanCorpus()
+            DispatchQueue.main.async {
+                self.corpus = c
+                self.df = d
+                self.builtAt = Date()
+                self.building = false
+                self.saveIndex()
+                let total = c.values.reduce(0) { $0 + $1.count }
+                FD.log(String(format: "索引重建：%d 个目录 / %d 词条，%.2fs",
+                              c.count, total, Date().timeIntervalSince(t0)))
+            }
+        }
+    }
+
+    /// 纯扫描，不碰实例状态，可在后台跑
+    private func scanCorpus() -> ([String: Set<String>], [String: Int]) {
+        let fm = FileManager.default
+        let names = (try? fm.contentsOfDirectory(atPath: FD.clientRoot.path)) ?? []
+        var c: [String: Set<String>] = [:]
+        for name in names where !FD.skipDirs.contains(name) {
+            let dir = FD.clientRoot.appendingPathComponent(name)
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else { continue }
+            var bag = Set<String>()
+            var budget = 6000
+            guard let en = fm.enumerator(at: dir, includingPropertiesForKeys: nil,
+                                         options: [.skipsHiddenFiles]) else { continue }
+            for case let u as URL in en {
+                if u.pathComponents.count - dir.pathComponents.count > 3 { en.skipDescendants(); continue }
+                bag.formUnion(tokens(u.lastPathComponent))
+                budget -= 1
+                if budget <= 0 { break }
+            }
+            c[name] = bag.subtracting(FD.stop)
+        }
+        var d: [String: Int] = [:]
+        for bag in c.values { for t in bag { d[t, default: 0] += 1 } }
+        return (c, d)
+    }
+
+    private func idf(_ t: String) -> Double {
+        let n = Double(max(corpus.count, 1))
+        return log((n + 1) / (Double(df[t] ?? 0) + 1)) + 0.2
+    }
+
+    private func weight(_ t: String) -> Double {
+        let p = #"^[a-z]{2,4}\d{2,4}$|^\d{2,4}[a-z]{2,4}$"#
+        return t.range(of: p, options: .regularExpression) != nil ? idf(t) * 3.0 : idf(t)
+    }
+
+    struct Ranked { let client: String; let score: Double }
+    typealias Scored = (String, Double, [(String, Double)])
+
+    /// 只按文件名打分
+    private func nameScores(_ fileName: String) -> (aliasToken: String?, list: [Scored]) {
+        // 已带 [分类] 前缀的先剥掉，否则前缀本身会污染匹配
+        let clean = FDRename.stripped(fileName)
+        let ts = tokens(clean)
+        let lower = clean.lowercased()
+        var aliasClient: String?
+        var aliasToken: String?
+        for (k, v) in FD.alias where lower.contains(k) && corpus[v] != nil { aliasToken = k; aliasClient = v; break }
+
+        var out: [Scored] = []
+        for (client, bag) in corpus {
+            var hits: [(String, Double)] = []
+            var sum = 0.0
+            for t in ts where bag.contains(t) {
+                let w = weight(t); hits.append((t, w)); sum += w
+            }
+            if let a = aliasClient, a == client { sum += 12 }
+            let learned = FDLearn.bonus(fileName: fileName, candidate: client)
+            if learned > 0 { sum += learned }
+            if sum > 0 { out.append((client, sum, hits.sorted { $0.1 > $1.1 })) }
+        }
+        out.sort { $0.1 > $1.1 }
+        return (aliasToken, out)
+    }
+
+    /// 只按正文打分（稀有词，上限 26）
+    private func contentScores(_ text: String) -> [Scored] {
+        guard text.count > 20 else { return [] }
+        var rare = Set<String>()
+        for t in tokens(text) where t.count >= 3 && idf(t) >= 2.2 { rare.insert(t) }
+        guard !rare.isEmpty else { return [] }
+
+        var out: [Scored] = []
+        for (client, bag) in corpus {
+            var hits: [(String, Double)] = []
+            var sum = 0.0
+            for t in rare where bag.contains(t) {
+                let w = idf(t); sum += w; hits.append((t, w))
+            }
+            if sum > 0 { out.append((client, min(sum, 26) * 0.7, hits.sorted { $0.1 > $1.1 })) }
+        }
+        out.sort { $0.1 > $1.1 }
+        return out
+    }
+
+    struct Explain {
+        var aliasKey: String?
+        var aliasClient: String?
+        var candidates: [(String, Double)] = []
+        var confidence: String = "待定"
+        var lines: [String] = []
+        var contentChars: Int = 0
+        var contentHits: [String] = []
+    }
+
+    struct Decision {
+        var client: String?
+        var score: Double = 0
+        var source: String = "无"        // 文件名 / 正文 / 文件名+正文
+        var confidence: String = "待定"
+        var candidates: [(String, Double)] = []
+        var nameHits: [String] = []
+        var contentHits: [String] = []
+        var aliasKey: String?
+        var nameIsFormat = false
+    }
+
+    /// 决策：文件名格式优先，正文只在文件名看不出时参与
+    func decide(_ fileName: String, content: String?) -> Decision {
+        buildIfNeeded()
+        var d = Decision()
+
+        let (aliasToken, nList) = nameScores(fileName)
+        let aliasClient = aliasToken.flatMap { FD.alias[$0] }
+        d.aliasKey = aliasToken
+        let cList = content == nil ? [] : contentScores(content!)
+
+        let nTop = nList.first
+        let nSecond = nList.count > 1 ? nList[1].1 : 0
+
+        // 文件名「格式特征」：命中某个只在单一家客户目录里出现过的词
+        var nameIsFormat = false
+        if let t = nTop {
+            let strongToken = t.2.contains { idf($0.0) >= 2.44 }   // df ≤ 1
+            let leading = nSecond == 0 || t.1 > nSecond * 1.5
+            nameIsFormat = strongToken && leading && t.1 >= 4
+            d.nameIsFormat = nameIsFormat
+        }
+        let nameDecisive = (aliasClient != nil) || nameIsFormat
+
+        var merged: [String: Double] = [:]
+        var nameMap: [String: [(String, Double)]] = [:]
+        var contentMap: [String: [(String, Double)]] = [:]
+        for x in nList { merged[x.0, default: 0] += x.1; nameMap[x.0] = x.2 }
+        for x in cList { merged[x.0, default: 0] += x.1; contentMap[x.0] = x.2 }
+
+        if nameDecisive, let t = nTop {
+            d.client = t.0
+            d.score = t.1
+            d.source = "文件名"
+            d.candidates = nList.prefix(3).map { ($0.0, ($0.1 * 100).rounded() / 100) }
+            d.nameHits = t.2.prefix(4).map { $0.0 }
+            d.confidence = (aliasClient != nil || t.1 >= 12) ? "强" : "中"
+        } else {
+            let list = merged.sorted { $0.value > $1.value }
+            if let top = list.first {
+                d.client = top.key
+                d.score = top.value
+                let hasName = (nameMap[top.key]?.isEmpty == false)
+                let hasContent = (contentMap[top.key]?.isEmpty == false)
+                d.source = hasName && hasContent ? "文件名+正文" : (hasName ? "文件名" : "正文")
+                d.candidates = list.prefix(3).map { ($0.key, ($0.value * 100).rounded() / 100) }
+                d.nameHits = (nameMap[top.key] ?? []).prefix(4).map { $0.0 }
+                d.contentHits = (contentMap[top.key] ?? []).prefix(3).map { $0.0 }
+                let second = list.count > 1 ? list[1].value : 0
+                if top.value >= 12 && top.value > second * 1.8 { d.confidence = "强" }
+                else if top.value >= 6 { d.confidence = "中" }
+                else { d.confidence = "弱" }
+            }
+        }
+
+        let gate: Double = d.nameIsFormat ? 4 : 6
+        if (d.client == nil) || d.score < gate {
+            d.client = nil
+            d.confidence = "待定"
+            d.source = "无"
+        }
+        return d
+    }
+
+    // 兼容：给格子排序用
+    func scoreAll(_ fileName: String, content: String?) -> [Scored] {
+        let d = decide(fileName, content: content)
+        guard let c = d.client else { return [] }
+        var out: [Scored] = [(c, d.score, d.nameHits.map { ($0, 1.0) })]
+        for x in d.candidates.dropFirst() { out.append((x.0, x.1, [])) }
+        return out
+    }
+
+    /// 把判断过程摊开，供屏幕上逐行打印
+    func explain(_ fileName: String, content: String? = nil) -> Explain {
+        var e = Explain()
+        let d = decide(fileName, content: content)
+        e.candidates = d.candidates
+        e.confidence = d.confidence
+        e.aliasKey = d.aliasKey
+        e.contentChars = content?.count ?? 0
+
+        e.lines.append("▸ 收到 \(fileName)")
+        if !d.nameHits.isEmpty {
+            e.lines.append("▸ 文件名命中 \(d.nameHits.joined(separator: " · "))")
+        } else {
+            e.lines.append("▸ 文件名里没有可用线索")
+        }
+        if let k = d.aliasKey, let c = FD.alias[k] {
+            e.lines.append("▸ 别名「\(k)」→ \(FD.display(c))")
+        }
+        if e.contentChars > 0 {
+            e.lines.append("▸ 读了正文 \(e.contentChars) 字")
+            if !d.contentHits.isEmpty {
+                e.lines.append("▸ 正文线索 \(d.contentHits.joined(separator: " · "))")
+            }
+        }
+
+        if let c = d.client {
+            let rivals = d.candidates.prefix(3).enumerated()
+                .map { i, x in "\(i + 1).\(FD.display(x.0)) \(Int(x.1))" }
+                .joined(separator: "   ")
+            e.lines.append("▸ \(d.source)定案 \(rivals)")
+            let second = d.candidates.count > 1 ? d.candidates[1].1 : 0
+            if second > 0 {
+                e.lines.append("▸ 领先 \(String(format: "%.0f", d.score / max(second, 0.01))) 倍 → 置信\(d.confidence)")
+            } else {
+                e.lines.append("▸ 没有竞争者 → 置信\(d.confidence)")
+            }
+            if d.source == "文件名" && e.contentChars > 0 {
+                e.lines.append("▸ 文件名格式已经够明确，正文不改判")
+            }
+            _ = c
+        } else {
+            e.lines.append("▸ 证据不够，待定")
+        }
+        return e
+    }
+
+    /// 5 个格子：最近的 5 个客户目录，AI 有把握就把首选顶到第一位
+    private static var dirCache: [(String, Date)] = []
+    private static var dirCachedAt = Date.distantPast
+
+    /// 客户目录列表缓存 60 秒，别每次拖拽都扫盘
+    private static func clientDirs() -> [(String, Date)] {
+        if Date().timeIntervalSince(dirCachedAt) < 60, !dirCache.isEmpty { return dirCache }
+        let fm = FileManager.default
+        let names = (try? fm.contentsOfDirectory(atPath: FD.clientRoot.path)) ?? []
+        var cands: [(String, Date)] = []
+        for n in names where !FD.skipDirs.contains(n) {
+            let u = FD.clientRoot.appendingPathComponent(n)
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: u.path, isDirectory: &isDir), isDir.boolValue else { continue }
+            let m = (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            cands.append((n, m))
+        }
+        cands.sort { $0.1 > $1.1 }
+        dirCache = cands
+        dirCachedAt = Date()
+        return cands
+    }
+
+    func slots(for fileName: String?, content: String? = nil) -> [String] {
+        let cands = FDMatcher.clientDirs()
+        var slots = cands.prefix(5).map { $0.0 }
+
+        if let f = fileName, let best = scoreAll(f, content: content).first {
+            slots.removeAll { $0 == best.0 }
+            slots.insert(best.0, at: 0)
+            if slots.count > 5 { slots.removeLast() }
+        }
+        return slots
+    }
+}
+
+// MARK: - 改名
+
+enum FDRename {
+    /// 已有的 `[xxx] ` 前缀，重复归档时先剥掉，避免 [硬件] [硬件] 套娃
+    static func stripped(_ name: String) -> String {
+        var n = name
+        while let r = n.range(of: #"^\[[^\]]{1,12}\]\s*"#, options: .regularExpression) {
+            n.removeSubrange(r)
+        }
+        return n.trimmingCharacters(in: .whitespaces)
+    }
+
+    static func prefixed(_ name: String, with label: String) -> String {
+        let base = stripped(name)
+        guard !label.isEmpty else { return base }
+        return "[\(label)] \(base)"
+    }
+}
+
+// MARK: - 归档
+
+enum FDArchiver {
+    static func sha256(_ u: URL) -> String? {
+        guard let h = try? FileHandle(forReadingFrom: u) else { return nil }
+        defer { try? h.close() }
+        var hasher = SHA256()
+        while true {
+            let d = h.readData(ofLength: 1 << 20)
+            if d.isEmpty { break }
+            hasher.update(data: d)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func cleanName(_ raw: String) -> String {
+        let ext = (raw as NSString).pathExtension
+        var base = ext.isEmpty ? raw : (raw as NSString).deletingPathExtension
+        let junk = [#"\s*\(\d+\)\s*$"#, #"\s*（\d+）\s*$"#, #"\s*副本\s*$"#, #"\s+copy\s*$"#]
+        for _ in 0..<3 {
+            for p in junk {
+                base = base.replacingOccurrences(of: p, with: "",
+                                                 options: [.regularExpression, .caseInsensitive])
+            }
+        }
+        base = base.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+        base = base.trimmingCharacters(in: .whitespaces)
+        return ext.isEmpty ? base : base + "." + ext
+    }
+
+    static func uniqueName(_ name: String, in dir: URL) -> String {
+        let ext = (name as NSString).pathExtension
+        let base = ext.isEmpty ? name : (name as NSString).deletingPathExtension
+        var i = 2
+        while i < 500 {
+            let c = ext.isEmpty ? "\(base)-\(i)" : "\(base)-\(i).\(ext)"
+            if !FileManager.default.fileExists(atPath: dir.appendingPathComponent(c).path) { return c }
+            i += 1
+        }
+        return ext.isEmpty ? "\(base)-\(Int(Date().timeIntervalSince1970))"
+                           : "\(base)-\(Int(Date().timeIntervalSince1970)).\(ext)"
+    }
+
+    enum Result {
+        case moved(URL)
+        case duplicate(URL)
+        case failed(String)
+    }
+
+    static func archive(_ src: URL, into dir: URL, prefix: String? = nil, force: Bool = false) -> Result {
+        let fm = FileManager.default
+        guard FDLayout.ensure(dir) != nil else { return .failed("建不了目录：\(dir.lastPathComponent)") }
+
+        var cleaned = cleanName(src.lastPathComponent)
+        if let p = prefix, !p.isEmpty { cleaned = FDRename.prefixed(cleaned, with: p) }
+        var name = cleaned
+        var dest = dir.appendingPathComponent(name)
+
+        if fm.fileExists(atPath: dest.path) {
+            let a = (try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1
+            let b = (try? src.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -2
+            if a == b, sha256(dest) == sha256(src) {
+                if !force { return .duplicate(dest) }
+            }
+            name = uniqueName(name, in: dir)
+            dest = dir.appendingPathComponent(name)
+        }
+
+        do {
+            try fm.moveItem(at: src, to: dest)
+        } catch {
+            do {
+                try fm.copyItem(at: src, to: dest)
+                try fm.removeItem(at: src)
+            } catch {
+                return .failed(error.localizedDescription)
+            }
+        }
+        appendNote(file: name, path: dir.path.replacingOccurrences(of: FDLayout.root.path + "/", with: ""))
+        return .moved(dest)
+    }
+
+    static func appendNote(file: String, path: String) {
+        let fm = FileManager.default
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+        let tf = DateFormatter(); tf.dateFormat = "HH:mm"
+        let day = df.string(from: Date())
+        let md = FD.inbox.appendingPathComponent("\(day).md")
+        let line = "- \(tf.string(from: Date())) [[\(file)]] → \(path)\n"
+        if fm.fileExists(atPath: md.path) {
+            if let h = try? FileHandle(forWritingTo: md) {
+                h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); try? h.close()
+            }
+        } else {
+            try? fm.createDirectory(at: FD.inbox, withIntermediateDirectories: true)
+            try? ("# \(day)\n\n" + line).write(to: md, atomically: true, encoding: .utf8)
+        }
+    }
+}
+
+// MARK: - 剪贴板
+
+enum FDClipboard {
+    static func read() -> [URL] {
+        let pb = NSPasteboard.general
+        if let urls = pb.readObjects(forClasses: [NSURL.self],
+                                     options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            return urls
+        }
+        if let s = pb.string(forType: .string) {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.hasPrefix("file://"), let u = URL(string: t),
+               FileManager.default.fileExists(atPath: u.path) { return [u] }
+            let lines = t.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            let hit = lines.filter { !$0.isEmpty && FileManager.default.fileExists(atPath: $0) }
+            if !hit.isEmpty { return hit.map { URL(fileURLWithPath: $0) } }
+        }
+        if pb.canReadObject(forClasses: [NSImage.self], options: nil),
+           let imgs = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage],
+           let img = imgs.first, let tiff = img.tiffRepresentation,
+           let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            let df = DateFormatter(); df.dateFormat = "yyyyMMdd-HHmmss"
+            let u = FileManager.default.temporaryDirectory
+                .appendingPathComponent("剪贴板-\(df.string(from: Date())).png")
+            if (try? png.write(to: u)) != nil { return [u] }
+        }
+        return []
+    }
+}
+
+// MARK: - 五个格子
+
+final class FDSlotView: NSView {
+    var slots: [String] = []
+    var highlight: Int?
+    var stageTitle: String = ""
+    var onPick: ((Int) -> Void)?
+    var onDropPick: (([URL], Int) -> Void)?
+
+    static let slotW: CGFloat = 56
+    static let slotH: CGFloat = 72
+    static let gap: CGFloat = 8
+    static let pad: CGFloat = 10
+    static var panelW: CGFloat { pad * 2 + slotW * 5 + gap * 4 }
+    static let headerH: CGFloat = 30
+    static var panelH: CGFloat { slotH + pad * 2 + headerH }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let bg = NSBezierPath(roundedRect: bounds, xRadius: 14, yRadius: 14)
+        NSColor(srgbRed: 0.09, green: 0.10, blue: 0.12, alpha: 0.93).setFill()
+        bg.fill()
+
+        if !stageTitle.isEmpty {
+            let a: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                .foregroundColor: NSColor(white: 1, alpha: 0.55)
+            ]
+            NSAttributedString(string: stageTitle, attributes: a)
+                .draw(at: NSPoint(x: FDSlotView.pad + 2, y: bounds.maxY - 22))
+        }
+
+        for (i, client) in slots.prefix(5).enumerated() {
+            let x = FDSlotView.pad + CGFloat(i) * (FDSlotView.slotW + FDSlotView.gap)
+            let r = NSRect(x: x, y: FDSlotView.pad, width: FDSlotView.slotW, height: FDSlotView.slotH)
+            let p = NSBezierPath(roundedRect: r, xRadius: 10, yRadius: 10)
+            if highlight == i {
+                NSColor(srgbRed: 0.24, green: 0.55, blue: 1.0, alpha: 1).setFill()
+            } else if i == 0 {
+                NSColor(srgbRed: 0.19, green: 0.30, blue: 0.50, alpha: 1).setFill()
+            } else {
+                NSColor(white: 1, alpha: 0.08).setFill()
+            }
+            p.fill()
+            if i == 0 && highlight != 0 {
+                NSColor(srgbRed: 0.32, green: 0.64, blue: 1.0, alpha: 1).setStroke()
+                p.lineWidth = 1.6; p.stroke()
+            }
+
+            let title = client
+            let big = NSAttributedString(string: String(title.prefix(1)), attributes: [
+                .font: NSFont.systemFont(ofSize: 22, weight: .semibold),
+                .foregroundColor: NSColor.white
+            ])
+            let bb = big.boundingRect(with: r.size, options: .usesLineFragmentOrigin)
+            big.draw(at: NSPoint(x: r.midX - bb.width / 2, y: r.midY - 4))
+
+            let small = NSAttributedString(string: String(title.prefix(7)), attributes: [
+                .font: NSFont.systemFont(ofSize: 8.5),
+                .foregroundColor: NSColor(white: 1, alpha: 0.75)
+            ])
+            let bs = small.boundingRect(with: r.size, options: .usesLineFragmentOrigin)
+            small.draw(at: NSPoint(x: r.midX - bs.width / 2, y: r.minY + 9))
+        }
+    }
+
+    private func index(at p: NSPoint) -> Int? {
+        for i in 0..<min(slots.count, 5) {
+            let x = FDSlotView.pad + CGFloat(i) * (FDSlotView.slotW + FDSlotView.gap)
+            if p.x >= x, p.x <= x + FDSlotView.slotW,
+               p.y >= FDSlotView.pad, p.y <= FDSlotView.pad + FDSlotView.slotH { return i }
+        }
+        return nil
+    }
+
+    // 拖放
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        highlight = index(at: convert(sender.draggingLocation, from: nil))
+        needsDisplay = true
+        return .copy
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        highlight = nil; needsDisplay = true
+    }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        defer { highlight = nil; needsDisplay = true }
+        guard let urls = sender.draggingPasteboard.readObjects(
+                forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+              !urls.isEmpty else { return false }
+        let idx = index(at: convert(sender.draggingLocation, from: nil)) ?? 0
+        guard idx < slots.count else { return false }
+        onDropPick?(urls, idx)
+        return true
+    }
+    override func mouseUp(with event: NSEvent) {
+        if let i = index(at: convert(event.locationInWindow, from: nil)) { onPick?(i) }
+    }
+}
+
+// MARK: - 思考过程面板
+
+final class FDThoughtPanel {
+    private var panel: NSPanel?
+    private var text: NSTextView?
+    private var pending: [String] = []
+    private var timer: Timer?
+    private var hideWork: DispatchWorkItem?
+
+    static let w: CGFloat = 430
+    static let maxH: CGFloat = 330
+
+    func build() {
+        guard panel == nil else { return }
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: FDThoughtPanel.w, height: 120),
+                        styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: false)
+        p.level = .floating
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.ignoresMouseEvents = true
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: FDThoughtPanel.w, height: 120))
+        host.wantsLayer = true
+        host.layer?.backgroundColor = NSColor(srgbRed: 0.07, green: 0.08, blue: 0.10, alpha: 0.96).cgColor
+        host.layer?.cornerRadius = 12
+        host.layer?.borderWidth = 1
+        host.layer?.borderColor = NSColor(white: 1, alpha: 0.08).cgColor
+
+        let tv = NSTextView(frame: NSRect(x: 14, y: 12, width: FDThoughtPanel.w - 28, height: 96))
+        tv.isEditable = false
+        tv.drawsBackground = false
+        tv.font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+        tv.textColor = NSColor(srgbRed: 0.82, green: 0.85, blue: 0.90, alpha: 1)
+        tv.textContainerInset = .zero
+        host.addSubview(tv)
+        p.contentView = host
+        panel = p
+        text = tv
+    }
+
+    func position(beside anchor: NSRect) {
+        guard let panel else { return }
+        var x = anchor.minX - FDThoughtPanel.w - 12
+        var y = anchor.midY - panel.frame.height / 2
+        if let sc = NSScreen.screens.first(where: { $0.frame.intersects(anchor) }) {
+            let vf = sc.visibleFrame
+            if x < vf.minX + 8 { x = anchor.maxX + 12 }
+            y = min(max(y, vf.minY + 8), vf.maxY - panel.frame.height - 8)
+        }
+        panel.setFrameOrigin(NSPoint(x: x, y: y))
+    }
+
+    func reset(lines: [String], beside anchor: NSRect) {
+        build()
+        hideWork?.cancel()
+        timer?.invalidate()
+        pending = lines
+        text?.string = ""
+        resize()
+        position(beside: anchor)
+        panel?.orderFrontRegardless()
+        panel?.alphaValue = 1
+        startTicker()
+    }
+
+    /// 后到的内容（比如正文读完）也排队，不要插到前面
+    func enqueue(_ lines: [String]) {
+        guard !lines.isEmpty else { return }
+        hideWork?.cancel()
+        pending.append(contentsOf: lines)
+        if timer == nil || !(timer?.isValid ?? false) { startTicker() }
+    }
+
+    private func startTicker() {
+        timer?.invalidate()
+        let t = Timer(timeInterval: 0.16, repeats: true) { [weak self] tt in
+            guard let self else { tt.invalidate(); return }
+            guard !self.pending.isEmpty else { tt.invalidate(); self.scheduleHide(); return }
+            self.append(self.pending.removeFirst())
+        }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    func append(_ line: String) {
+        guard let tv = text, let store = tv.textStorage else { return }
+        let attr = NSAttributedString(string: line + "\n", attributes: [
+            .font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular),
+            .foregroundColor: line.hasPrefix("✓") ? NSColor.systemGreen
+                             : (line.hasPrefix("→") ? NSColor.systemTeal : NSColor(srgbRed: 0.82, green: 0.85, blue: 0.90, alpha: 1))
+        ])
+        store.append(attr)
+        tv.scrollToEndOfDocument(nil)
+        resize()
+        if var f = panel?.frame {
+            f.size.height = measuredHeight()
+            panel?.setFrame(f, display: true)
+        }
+    }
+
+    private func measuredHeight() -> CGFloat {
+        guard let tv = text else { return 120 }
+        let n = max(1, tv.string.components(separatedBy: "\n").count - 1)
+        return min(max(CGFloat(n) * 16.5 + 26, 90), FDThoughtPanel.maxH)
+    }
+
+    private func resize() {
+        let h = measuredHeight()
+        if let tv = text {
+            tv.frame.size = NSSize(width: FDThoughtPanel.w - 28, height: max(40, h - 24))
+        }
+        guard let p = panel, abs(p.frame.height - h) > 0.5 else { return }
+        var f = p.frame
+        f.origin.y += f.height - h
+        f.size.height = h
+        p.setFrame(f, display: true)
+    }
+
+    private func scheduleHide() {
+        hideWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.fadeOut() }
+        hideWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 7.0, execute: w)
+    }
+
+    private func fadeOut() {
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.45
+            panel?.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            self?.panel?.orderOut(nil)
+        })
+    }
+
+    func snapshot(to path: String) {
+        guard let v = panel?.contentView,
+              let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        if let d = rep.representation(using: .png, properties: [:]) {
+            try? d.write(to: URL(fileURLWithPath: path))
+            FD.log("思考快照 → \(path)")
+        }
+    }
+
+    func cancel() {
+        timer?.invalidate(); timer = nil
+        pending = []
+        hideWork?.cancel()
+        panel?.orderOut(nil)
+    }
+}
+
+// MARK: - 控制器
+
+final class FDController {
+    static let shared = FDController()
+
+    private var panel: NSPanel?
+    private var slotView: FDSlotView?
+    private var pending: [URL] = []
+    private var hideAt: Date?
+    private var hotRef: EventHotKeyRef?
+    private var hotInstalled = false
+    private var lastKey = ""
+    private var lastPresent = Date.distantPast
+    private var lastTraceKey = ""
+    private var dragged: [URL] = []
+    private var lastVerdict: FDLLM.Verdict?
+    private var lastPlanLabel: String = ""
+    let thought = FDThoughtPanel()
+
+    /// KuroCat 提供的两个能力，直接沿用
+    var toast: ((String) -> Void)?
+    /// 拖放后确保猫还看得见（防止某些状态下被隐藏）
+    var ensureCatVisible: (() -> Void)?
+    var catFrame: (() -> NSRect)?
+    var revealCat: (() -> Void)?
+    private var pressWatch: Timer?
+    var anchorProvider: (() -> NSRect)?
+
+    // MARK: 面板
+
+    private enum Stage { case category, detail(String) }
+    private var stage: Stage = .category
+    private var lastFileName: String?
+    private var lastContent: String?
+
+    func present(for fileName: String?, pending urls: [URL] = []) {
+        let key = (fileName ?? "") + "|" + urls.map { $0.lastPathComponent }.joined()
+        // draggingUpdated 每秒会调几十次，同一个文件不重复摆面板
+        if key == lastKey, let p = panel, p.isVisible,
+           Date().timeIntervalSince(lastPresent) < 20 { return }
+        lastKey = key
+        lastPresent = Date()
+        pending = urls
+        let slots = FDMatcher.shared.slots(for: fileName)
+
+        if panel == nil { buildPanel() }
+        guard let panel, let view = slotView else { return }
+        lastFileName = fileName
+        if case .category = stage {
+            view.slots = FDLayout.categories.map { $0.name }
+            view.stageTitle = "这一步：放哪一类"
+        }
+        view.needsDisplay = true
+
+        let anchor = anchorProvider?() ?? NSRect(x: 400, y: 400, width: 200, height: 200)
+        var x = anchor.midX - FDSlotView.panelW / 2
+        var y = anchor.minY - FDSlotView.panelH - 12
+        if let sc = NSScreen.screens.first(where: { $0.frame.intersects(anchor) }) {
+            let vf = sc.visibleFrame
+            if y < vf.minY + 8 { y = anchor.maxY + 12 }
+            x = min(max(x, vf.minX + 8), vf.maxX - FDSlotView.panelW - 8)
+        }
+        panel.setFrame(NSRect(x: x, y: y, width: FDSlotView.panelW, height: FDSlotView.panelH),
+                       display: true)
+        panel.orderFrontRegardless()
+        hideAt = Date().addingTimeInterval(25)
+        FD.log("展示格子：\(slots.joined(separator: ", "))")
+    }
+
+    func dismiss() {
+        panel?.orderOut(nil)
+        pending = []
+        dragged = []
+        hideAt = nil
+        lastKey = ""
+        stage = .category
+    }
+
+    private func buildPanel() {
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: FDSlotView.panelW, height: FDSlotView.panelH),
+                        styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: false)
+        p.level = .floating
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        let v = FDSlotView(frame: NSRect(x: 0, y: 0, width: FDSlotView.panelW, height: FDSlotView.panelH))
+        v.registerForDraggedTypes([.fileURL])
+        v.onPick = { [weak self] i in self?.pick(i) }
+        v.onDropPick = { [weak self] urls, i in
+            self?.dragged = urls
+            self?.pick(i)
+        }
+        p.contentView = v
+        panel = p
+        slotView = v
+    }
+
+    private func showStage() {
+        guard let v = slotView else { return }
+        switch stage {
+        case .category:
+            v.slots = FDLayout.categories.map { $0.name }
+            v.stageTitle = "这一步：放哪一类"
+        case .detail(let cat):
+            v.slots = FDOrganize.subCandidates(category: cat, fileName: lastFileName, content: lastContent)
+            v.stageTitle = "\(cat) · 再选一层"
+        }
+        v.needsDisplay = true
+    }
+
+    /// 点一下格子
+    func pick(_ i: Int) {
+        guard let v = slotView, i < v.slots.count else { return }
+        let name = v.slots[i]
+        switch stage {
+        case .category:
+            stage = .detail(name)
+            showStage()
+            FD.log("选了类别 \(name)")
+        case .detail(let cat):
+            guard let base = FDLayout.dir(for: cat) else { return }
+            // 客户资料再往下按文档类型归纳一层
+            let dir = cat == "客户资料"
+                ? base.appendingPathComponent(name)
+                      .appendingPathComponent(FDOrganize.docType(lastFileName ?? "", content: lastContent))
+                : base.appendingPathComponent(name)
+            let urls = dragged.isEmpty ? pending : dragged
+            guard !urls.isEmpty else { return }
+            if let f = urls.first(where: { !FD.isSkin($0) }) {
+                FDLearn.record(fileName: f.lastPathComponent,
+                               suggested: lastVerdict.map { "\($0.category)/\($0.target)" } ?? lastPlanLabel,
+                               chosen: "\(cat)/\(name)",
+                               via: "manual")
+            }
+            dismiss()
+            commit(urls, to: dir, label: "\(cat)/\(name)", source: "手动")
+        }
+    }
+
+    func snapshotSlots(to path: String) {
+        guard let v = panel?.contentView,
+              let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        if let d = rep.representation(using: .png, properties: [:]) {
+            try? d.write(to: URL(fileURLWithPath: path))
+            FD.log("槽位快照 → \(path)")
+        }
+    }
+
+    /// 落在猫身上：直接用 AI 给的完整方案
+    func commitToTop(_ urls: [URL]) {
+        let files = urls.filter { !FD.isSkin($0) }
+        guard let first = files.first else { return }
+        let content = lastContent
+        let matched = FDMatcher.shared.decide(first.lastPathComponent, content: content).client
+        let plan = FDOrganize.plan(fileName: first.lastPathComponent, content: content,
+                                   clientMatched: matched)
+        var category = plan.category
+        var sub = plan.sub
+
+        // AI 有结论且类别合法，就以它为准
+        if let v = lastVerdict, FDLayout.dir(for: v.category) != nil,
+           !v.target.isEmpty, v.confidence != "low" {
+            category = v.category
+            sub = v.target
+            if v.category == "客户资料" {
+                sub = "\(v.target)/\(FDOrganize.docType(first.lastPathComponent, content: content))"
+            }
+        }
+        guard let base = FDLayout.dir(for: category) else { return }
+        let dir = base.appendingPathComponent(sub)
+        FDLearn.record(fileName: first.lastPathComponent,
+                       suggested: lastPlanLabel.isEmpty ? plan.sub : lastPlanLabel,
+                       chosen: "\(category)/\(sub)",
+                       via: lastVerdict == nil ? "rule" : "llm")
+        dismiss()
+        commit(files, to: dir, label: "\(category)/\(sub)",
+               source: lastVerdict == nil ? "规则" : "AI")
+    }
+
+    func commit(_ urls: [URL], to dir: URL, label: String, source: String = "规则") {
+        let files = urls.filter { !FD.isSkin($0) }
+        guard !files.isEmpty else { return }
+        FD.log("归档 \(files.count) 个 → \(dir.path)")
+        DispatchQueue.global(qos: .userInitiated).async {
+            var ok = 0, dup = 0
+            var err: String?
+            for u in files {
+                switch FDArchiver.archive(u, into: dir,
+                                          prefix: (label as NSString).lastPathComponent) {
+                case .moved(let dest):
+                    ok += 1
+                    FDArchiveLog.append(FDArchiveRecord(file: dest.lastPathComponent,
+                                                        from: u.lastPathComponent, to: label,
+                                                        fullPath: dest.path,
+                                                        source: source,
+                                                        confidence: "", time: Date()))
+                case .duplicate: dup += 1
+                case .failed(let m): err = m
+                }
+            }
+            DispatchQueue.main.async {
+                var msg = ""
+                if ok > 0 {
+                    msg = "已归档 \(ok) 个 → \(label)"
+                    UserDefaults.standard.set(dir.path, forKey: "FD.lastDest")
+                }
+                if dup > 0 { msg += (msg.isEmpty ? "" : "，") + "\(dup) 个已存在" }
+                if let e = err, ok == 0 {
+                    msg = "归档失败：\(e)"
+                    if e.contains("许可") || e.lowercased().contains("permission") {
+                        msg = "没权限写目标文件夹，去系统设置给 KuroCat 完全磁盘访问权限"
+                        FD.log("提示：归档被 TCC 拦，需要给 com.chanke.kurocat 完全磁盘访问权限")
+                    }
+                }
+                self.ensureCatVisible?()
+                self.toast?(msg.isEmpty ? "没有可归档的文件" : msg)
+                FD.log(msg)
+                if ok > 0 { self.traceResult("✓ 已移动 \(ok) 个进 \(label)") }
+                if dup > 0 { self.traceResult("= \(dup) 个内容相同，没重复放") }
+                if let e = err, ok == 0 { self.traceResult("✗ \(e)") }
+            }
+        }
+    }
+
+    // MARK: 拖入钩子（由 CatCanvasView 调用）
+
+    func draggingChanged(_ urls: [URL], physics: CatPhysics?) {
+        let files = urls.filter { !FD.isSkin($0) }
+        guard let first = files.first else { return }
+        physics?.fdMouthHold = 1.0
+
+        let key = files.map { $0.lastPathComponent }.joined(separator: "|")
+        stage = .category
+        lastContent = nil
+        lastVerdict = nil
+        dragged = files
+        present(for: first.lastPathComponent)
+        guard key != lastTraceKey else { return }
+        lastTraceKey = key
+
+        // 先按文件名给一版结论
+        var e = FDMatcher.shared.explain(first.lastPathComponent)
+        if files.count > 1 {
+            e.lines.insert("▸ 这次拖了 \(files.count) 个，按第一个判断", at: 1)
+        }
+        let anchor = panel?.frame ?? (NSScreen.main?.visibleFrame ?? .zero)
+        let firstName = e.candidates.first?.0
+        e.lines.append(firstName.map { "→ 先按文件名放进 \(FD.display($0))" } ?? "→ 文件名看不出，正在读正文")
+        thought.reset(lines: e.lines, beside: anchor)
+        ensureCatVisible?()
+
+        // 后台读正文，读完再修正结论
+        let name = first.lastPathComponent
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let text = FDText.extract(first)
+            guard let self, text.count > 20 else { return }
+            let e2 = FDMatcher.shared.explain(name, content: text)
+            DispatchQueue.main.async {
+                guard self.lastTraceKey == key else { return }
+                self.lastContent = text
+                var add: [String] = ["▸ 扫了正文 \(text.count) 字"]
+                if !e2.contentHits.isEmpty {
+                    add.append("▸ 正文线索 \(e2.contentHits.prefix(3).joined(separator: " · "))")
+                }
+                if let newTop = e2.candidates.first?.0 {
+                    if let old = firstName, old != newTop {
+                        add.append("→ 正文改判 → \(FD.display(newTop))")
+                    } else if firstName == nil {
+                        add.append("→ 正文定案 → \(FD.display(newTop))")
+                    } else {
+                        add.append("→ 正文确认 \(FD.display(newTop))")
+                    }
+                }
+                let matched = FDMatcher.shared.decide(name, content: text).client
+                let plan = FDOrganize.plan(fileName: name, content: text, clientMatched: matched)
+                self.lastPlanLabel = "\(plan.category)/\(plan.sub)"
+                add.append("→ 规则方案：\(plan.category)/\(plan.sub)（\(plan.reason)）")
+                self.thought.enqueue(add)
+
+                // 只在规则没把握、且本地模型可用时问第二次
+                let conf = FDMatcher.shared.decide(name, content: text).confidence
+                guard conf != "强", FDLLM.available else {
+                    self.thought.enqueue(["▸ AI 复核：\(conf == "强" ? "规则已很确定，不需要" : "本地没有可用模型，跳过")"])
+                    return
+                }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let clients = FDMatcher.shared.slots(for: name, content: text)
+                    let allowed = Array(Set(FDLayout.categories.flatMap {
+                        FDOrganize.allowedTargets(category: $0.name)
+                    }))
+                    let v = FDLLM.classify(fileName: name, content: text,
+                                           clients: clients, allowed: allowed,
+                                           hint: "\(plan.category)/\(plan.sub)")
+                    DispatchQueue.main.async {
+                        guard let v else {
+                            self.thought.enqueue(["▸ AI 复核：调用失败，按规则走"])
+                            return
+                        }
+                        self.lastVerdict = v
+                        FD.log("AI \(name) | 规则 \(plan.category)/\(plan.sub) | AI \(v.category)/\(v.target) [\(v.confidence)]")
+                        var line = "▸ AI 复核：\(v.category)"
+                        if !v.target.isEmpty { line += "/\(v.target)" }
+                        line += "（\(v.confidence)）"
+                        if !v.reason.isEmpty { line += " · \(v.reason)" }
+                        var out = [line]
+                        let aiLabel = v.category + (v.target.isEmpty ? "" : "/\(v.target)")
+                        if aiLabel != "\(plan.category)/\(plan.sub)" {
+                            out.append("→ AI 与规则不一致，松手时按 AI 走")
+                        } else {
+                            out.append("→ AI 与规则一致")
+                        }
+                        self.thought.enqueue(out)
+                    }
+                }
+                self.showStage()   // 按当前阶段重绘，别把类别格子冲掉
+            }
+        }
+    }
+
+    /// 归档后在思考面板末尾补结果
+    func traceResult(_ line: String) {
+        thought.enqueue([line])
+    }
+
+    func draggingEnded(physics: CatPhysics?) {
+        physics?.fdMouthHold = 0
+        lastTraceKey = ""
+        ensureCatVisible?()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            self?.dismiss()
+        }
+    }
+
+    // MARK: 拖拽靠近时强制现身
+
+    func startPressWatch() {
+        pressWatch?.invalidate()
+        let t = Timer(timeInterval: 0.35, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            // 只要有鼠标键按着（很可能正在拖东西），且靠近猫，就把猫亮出来
+            guard NSEvent.pressedMouseButtons != 0 else { return }
+            guard let f = self.catFrame?() else { return }
+            let m = NSEvent.mouseLocation
+            if f.insetBy(dx: -220, dy: -220).contains(m) { self.revealCat?() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        pressWatch = t
+    }
+
+    // MARK: 快捷键 ⌥⌘V
+
+    func installHotKey() {
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
+                                 eventKind: UInt32(kEventHotKeyPressed))
+        let id = EventHotKeyID(signature: OSType(0x46445250), id: 1)
+        let st = RegisterEventHotKey(UInt32(kVK_ANSI_V), UInt32(cmdKey | optionKey), id,
+                                     GetApplicationEventTarget(), 0, &hotRef)
+        FD.log("快捷键 ⌥⌘V 注册 status=\(st)")
+        guard st == noErr, !hotInstalled else { return }
+        hotInstalled = true
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+            DispatchQueue.main.async { FDController.shared.pasteFromClipboard() }
+            return noErr
+        }, 1, &spec, nil, nil)
+    }
+
+    func pasteFromClipboard() {
+        let urls = FDClipboard.read()
+        guard !urls.isEmpty else {
+            toast?("剪贴板里没有文件")
+            return
+        }
+        anchorProvider?()
+        present(for: urls[0].lastPathComponent, pending: urls)
+        toast?("已读取 \(urls.count) 个文件，点一个格子")
+    }
+}

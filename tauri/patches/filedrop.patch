@@ -1,0 +1,103 @@
+diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
+index c182043..6e63d3c 100644
+--- a/src-tauri/Cargo.toml
++++ b/src-tauri/Cargo.toml
+@@ -24,6 +24,11 @@ cc = "1"
+ tauri-build = { version = "2", features = [] }
+ 
+ [dependencies]
++arboard = "3"
++sha2 = "0.10"
++zip = { version = "2", default-features = false, features = ["deflate"] }
++pdf-extract = "0.7"
++reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+ tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
+ serde = { version = "1", features = ["derive"] }
+ serde_json = "1"
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+index c3ca0ec..7aeed7b 100644
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -3,6 +3,8 @@
+ mod bubble_headroom;
+ mod cats;
+ mod companion_hooks;
++mod filedrop;
++mod todo;
+ mod config;
+ mod game_detect;
+ mod gamepad;
+@@ -9517,6 +9519,7 @@ pub fn run() {
+             peek_preview_edge: Arc::new(Mutex::new("none".to_string())),
+         })
+         .setup(move |app| {
++            filedrop::start_clip_watch(app.handle().clone());
+             handover_stage::init_main_thread();
+             bubble_headroom::init_main_thread();
+             let handle = app.handle().clone();
+@@ -9989,6 +9992,22 @@ pub fn run() {
+             Ok(())
+         })
+         .invoke_handler(tauri::generate_handler![
++            filedrop::fd_layout,
++            filedrop::fd_config,
++            filedrop::fd_clients,
++            filedrop::fd_move,
++            filedrop::fd_read_head,
++            filedrop::fd_set_drag,
++            filedrop::fd_log,
++            filedrop::fd_ai_classify,
++            filedrop::fd_extract,
++            todo::fd_todos,
++            todo::fd_todo_done,
++            todo::fd_idle_seconds,
++            filedrop::fd_archive_append,
++            filedrop::fd_archive_recent,
++            filedrop::fd_clip_save,
++            filedrop::fd_clip_seen,
+             obs::load_local_whale_avatar,
+             get_settings,
+             trackpad_unavailable,
+diff --git a/src/main.ts b/src/main.ts
+index 4e3cb0d..f612a78 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -18,6 +18,7 @@ import {
+ } from './agentCompanion';
+ import { applyPetInteraction, type PetInteractionEvent } from './petInteraction';
+ import { DEFAULT_BUILTIN_CATS, type CatSkinConfig } from './catSkins';
++import { initFileDrop } from './filedrop/ui';
+ import {
+   buildNameTagConfigForCat,
+   isNameTagMaterial,
+@@ -5000,4 +5001,30 @@ async function bootstrap(): Promise<void> {
+   }
+ }
+ 
++// 文件归位：拖拽时让猫张嘴（复用哈欠动画通道）
++let fdMouthTimer: number | undefined;
++function stopFdMouth(): void {
++  if (fdMouthTimer !== undefined) {
++    window.clearInterval(fdMouthTimer);
++    fdMouthTimer = undefined;
++  }
++}
++window.addEventListener('kurocat:filedrop', (e) => {
++  const type = (e as CustomEvent<{ type?: string }>).detail?.type;
++  const eng = getActiveTreatEngine();
++  if (!eng) return;
++  if (type === 'enter') {
++    stopFdMouth();
++    try { eng.triggerYawnDemo(); } catch { /* 忽略 */ }
++    // 拖得久就续一次，别让嘴闭上
++    fdMouthTimer = window.setInterval(() => {
++      try { (getActiveTreatEngine() ?? eng).triggerYawnDemo(); } catch { /* 忽略 */ }
++    }, 2300);
++  } else if (type === 'leave' || type === 'drop') {
++    stopFdMouth();
++  }
++});
++
+ void bootstrap();
++// 文件归位：拖文件到猫身上
++void initFileDrop();
