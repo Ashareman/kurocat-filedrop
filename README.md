@@ -9,7 +9,7 @@
 | macOS（Swift） | [chanke17/KuroCat](https://github.com/chanke17/KuroCat) | 功能完整 |
 | 跨平台（Tauri） | [qianyiai/KuroCat](https://github.com/qianyiai/KuroCat) | 已迁 8 项，缺看板/学习/快捷键 |
 
-两份都基于上游 **v1.7.1**。上游继续演进时，补丁可能需要手工对照合并。
+macOS 版对应 chanke17/KuroCat **v1.7.1**，Tauri 版对应 qianyiai/KuroCat **5.1.9**。上游继续演进时，补丁可能需要手工对照合并。
 
 ---
 
