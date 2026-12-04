@@ -9,7 +9,7 @@
 | macOS（Swift） | [chanke17/KuroCat](https://github.com/chanke17/KuroCat) | 功能完整 |
 | 跨平台（Tauri） | [qianyiai/KuroCat](https://github.com/qianyiai/KuroCat) | 已迁 8 项，缺看板/学习/快捷键 |
 
-macOS 版对应 chanke17/KuroCat **v1.7.1**，Tauri 版对应 qianyiai/KuroCat **5.1.9**。上游继续演进时，补丁可能需要手工对照合并。
+macOS 版对应 chanke17/KuroCat **v1.7.3**，Tauri 版对应 qianyiai/KuroCat **5.1.9**。上游继续演进时，补丁可能需要手工对照合并。
 
 ---
 
@@ -48,11 +48,13 @@ macOS 版对应 chanke17/KuroCat **v1.7.1**，Tauri 版对应 qianyiai/KuroCat *
 ## 安装 · macOS
 
 ```bash
-git clone https://github.com/chanke17/KuroCat.git kurocat-mac
+git clone --branch v1.7.3 https://github.com/chanke17/KuroCat.git kurocat-mac
 git clone <this-repo> filedrop
 ./filedrop/macos/apply.sh kurocat-mac
 cd kurocat-mac && ./build.sh && open KuroCat.app
 ```
+
+已在干净 v1.7.3 clone 上验证：打完补丁能直接编译出 `KuroCat.app`。
 
 首次启动要授权「输入监控」与「辅助功能」，否则猫不会跟着键盘动。
 

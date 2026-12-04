@@ -1,8 +1,8 @@
 diff --git a/Sources/AppDelegate.swift b/Sources/AppDelegate.swift
-index a1cbbbd..be954c2 100644
+index ff01292..d45b987 100644
 --- a/Sources/AppDelegate.swift
 +++ b/Sources/AppDelegate.swift
-@@ -36,6 +36,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+@@ -38,6 +38,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
  
      private var statusItem: NSStatusItem!
      private var overlayWindow: OverlayWindow!
@@ -13,7 +13,7 @@ index a1cbbbd..be954c2 100644
      private var outsideClickMonitors: [Any] = []
      private var renderTimer: Timer?
      private var renderCadence: RenderCadence = .paused
-@@ -125,6 +129,324 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+@@ -130,6 +134,324 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
              for url in urls { self?.importDroppedFile(from: url) }
          }
  
@@ -337,9 +337,9 @@ index a1cbbbd..be954c2 100644
 +
          // Wire dual-layer InputEngine -> CatPhysics
          let engine = InputEngine.shared
-         engine.onKeyDown = { [weak self] key, nativeCode in
-@@ -132,6 +454,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-                 guard let self else { return }
+         engine.suppressStats = { [weak self] in
+@@ -151,6 +473,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+                 }
                  let label = CatSettings.shared.showKeyBadges ? InputEngine.layoutBadge(for: key, nativeCode: nativeCode) : nil
                  self.overlayWindow.catView.physics.triggerKeyDown(key, badgeLabel: label)
 +                FDIdle.shared.noteKey()
@@ -347,7 +347,7 @@ index a1cbbbd..be954c2 100644
                  KeySoundEngine.shared.keyDown(wide: KeySoundEngine.isWide(key))
                  self.wakeToActive()
              }
-@@ -776,6 +1100,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+@@ -806,6 +1130,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
              menu.addItem(grantItem)
          }
  
@@ -393,7 +393,7 @@ index a1cbbbd..be954c2 100644
          // Live stats
          let statsTitle = L(
              "⌨️ 今日击键 \(engine.totalKeystrokesToday)  ·  KPM \(engine.currentKPM)  ·  摸猫 \(physics.totalPetSessions) 次",
-@@ -1181,6 +1544,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+@@ -1211,6 +1574,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
  
      // MARK: - Actions
  
@@ -442,7 +442,7 @@ index a1cbbbd..be954c2 100644
          if InputEngine.shared.status == .needsRestart {
              NSApp.activate(ignoringOtherApps: true)
 diff --git a/Sources/CatPhysics.swift b/Sources/CatPhysics.swift
-index 1e29ec7..0dfbb55 100644
+index 65a1f25..4bb3164 100644
 --- a/Sources/CatPhysics.swift
 +++ b/Sources/CatPhysics.swift
 @@ -802,6 +802,8 @@ final class CatPhysics {
@@ -454,7 +454,7 @@ index 1e29ec7..0dfbb55 100644
      private var yawnTimer: CGFloat = 0
      private(set) var isYawning = false
      private var hasYawnedThisIdle = false
-@@ -1236,6 +1238,9 @@ final class CatPhysics {
+@@ -1246,6 +1248,9 @@ final class CatPhysics {
          } else {
              yawnAmount = max(0, yawnAmount - dt * 4.0)
          }
@@ -465,7 +465,7 @@ index 1e29ec7..0dfbb55 100644
              let targetSleep = min(1.0, CGFloat((idleSeconds - 45) / 35.0))
              sleepiness += (targetSleep - sleepiness) * dt * 1.5
 diff --git a/Sources/OverlayWindow.swift b/Sources/OverlayWindow.swift
-index 541dde1..a1f6392 100644
+index 5f26524..cc13ba3 100644
 --- a/Sources/OverlayWindow.swift
 +++ b/Sources/OverlayWindow.swift
 @@ -257,6 +257,10 @@ final class CatCanvasView: NSView {
@@ -530,7 +530,7 @@ index 541dde1..a1f6392 100644
      }
  
 diff --git a/build.sh b/build.sh
-index 008cc05..fce6482 100755
+index 7abc4ef..a844cdb 100755
 --- a/build.sh
 +++ b/build.sh
 @@ -97,6 +97,13 @@ SWIFT_SOURCES=(
@@ -545,5 +545,5 @@ index 008cc05..fce6482 100755
 +    "$ROOT/Sources/FDClip.swift"
 +    "$ROOT/Sources/FDIdle.swift"
      "$ROOT/Sources/OverlayWindow.swift"
+     "$ROOT/Sources/NowPlayingMonitor.swift"
      "$ROOT/Sources/AppDelegate.swift"
-     "$ROOT/Sources/main.swift"
