@@ -257,6 +257,10 @@ final class CatCanvasView: NSView {
     var onUserInteraction: (() -> Void)?
     /// A `.kurocat` dropped onto the cat is imported and worn right away.
     var onDropSkinFiles: (([URL]) -> Void)?
+    /// FileDrop：普通文件拖进猫身
+    var onDropFilesEnter: (([URL], CatPhysics) -> Void)?
+    var onDropFilesExit: ((CatPhysics) -> Void)?
+    var onDropFilesCommit: (([URL], CatPhysics) -> Void)?
 
     /// Extra transparent space reserved above the cat canvas, so the hourly
     /// toast pill (60pt above the head) never gets clipped by the view bounds.
@@ -668,7 +672,13 @@ final class CatCanvasView: NSView {
         guard let win = window else { return }
         if pendingDoubleClickToggle {
             pendingDoubleClickToggle = false
-            CatSettings.shared.isEditMode.toggle()
+            let pt = canvasPoint(fromScreenPoint: NSEvent.mouseLocation)
+            let onHead = pt.map { $0.y < 210 && abs($0.x - CatPhysics.seatAnchor.x) < 82 } ?? false
+            if onHead {
+                MindPalace.shared.toggle()
+            } else {
+                CatSettings.shared.isEditMode.toggle()
+            }
             needsDisplay = true
             return
         }
@@ -745,18 +755,30 @@ final class CatCanvasView: NSView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        SkinDropView.fileURLs(from: sender, kurocatOnly: true).isEmpty ? [] : .copy
+        let all = SkinDropView.fileURLs(from: sender, kurocatOnly: false)
+        guard !all.isEmpty else { return [] }
+        if all.allSatisfy({ FD.isSkin($0) }) { return .copy }   // 皮肤：走原有导入
+        onDropFilesEnter?(all.filter { !FD.isSkin($0) }, physics)
+        return .copy
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         draggingEntered(sender)
     }
 
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        onDropFilesExit?(physics)
+    }
+
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        let urls = SkinDropView.fileURLs(from: sender, kurocatOnly: true)
+        let urls = SkinDropView.fileURLs(from: sender, kurocatOnly: false)
         guard !urls.isEmpty else { return false }
-        // Import after the drag session ends so an error alert never blocks the drag source.
-        DispatchQueue.main.async { [weak self] in self?.onDropSkinFiles?(urls) }
+        if urls.allSatisfy({ FD.isSkin($0) }) {
+            // Import after the drag session ends so an error alert never blocks the drag source.
+            DispatchQueue.main.async { [weak self] in self?.onDropSkinFiles?(urls) }
+            return true
+        }
+        onDropFilesCommit?(urls.filter { !FD.isSkin($0) }, physics)
         return true
     }
 

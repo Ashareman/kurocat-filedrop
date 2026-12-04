@@ -1,0 +1,412 @@
+//
+//  MindPalaceFiling.swift
+//  思维宫殿的「归位」模式：左边是目录星系，右边是刚归位的文件。
+//  文件拖到别的节点上 = 我判错了，请你改，并记住这次。
+//
+
+import AppKit
+
+// MARK: - 归档流水
+
+struct FDArchiveRecord {
+    let file: String
+    let from: String
+    let to: String          // 相对 Desktop 的路径，如 客户资料/客户A/硬件资料
+    let fullPath: String
+    let source: String      // 规则 / AI / 手动 / 纠正
+    let confidence: String
+    let time: Date
+}
+
+enum FDArchiveLog {
+    static var file: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".filedrop/archive.jsonl")
+    }
+
+    static func append(_ r: FDArchiveRecord) {
+        let row: [String: Any] = [
+            "t": ISO8601DateFormatter().string(from: r.time),
+            "file": r.file, "from": r.from, "to": r.to,
+            "path": r.fullPath, "source": r.source, "conf": r.confidence
+        ]
+        guard let d = try? JSONSerialization.data(withJSONObject: row),
+              var s = String(data: d, encoding: .utf8) else { return }
+        s += "\n"
+        let fm = FileManager.default
+        try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let h = try? FileHandle(forWritingTo: file) {
+            h.seekToEndOfFile(); h.write(s.data(using: .utf8)!); try? h.close()
+        } else {
+            try? s.write(to: file, atomically: true, encoding: .utf8)
+        }
+    }
+
+    /// 最近 n 条，新的在前
+    static func recent(_ n: Int = 40) -> [FDArchiveRecord] {
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
+        let iso = ISO8601DateFormatter()
+        var out: [FDArchiveRecord] = []
+        for line in text.split(separator: "\n").suffix(400) {
+            guard let d = line.data(using: .utf8),
+                  let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                  let f = o["file"] as? String, let to = o["to"] as? String else { continue }
+            out.append(FDArchiveRecord(file: f,
+                                       from: (o["from"] as? String) ?? "",
+                                       to: to,
+                                       fullPath: (o["path"] as? String) ?? "",
+                                       source: (o["source"] as? String) ?? "",
+                                       confidence: (o["conf"] as? String) ?? "",
+                                       time: iso.date(from: (o["t"] as? String) ?? "") ?? Date()))
+        }
+        return Array(out.reversed().prefix(n))
+    }
+}
+
+// MARK: - 目录树节点
+
+final class MPDirNode {
+    let path: String            // 相对 Desktop
+    let name: String
+    let depth: Int
+    var children: [MPDirNode] = []
+    var pos: CGPoint = .zero
+    weak var parent: MPDirNode?
+
+    init(path: String, name: String, depth: Int) {
+        self.path = path; self.name = name; self.depth = depth
+    }
+
+    var isLeaf: Bool { children.isEmpty }
+}
+
+enum MPDirTree {
+    /// 从 5 大类出发，扫两层真实目录
+    static func build() -> [MPDirNode] {
+        var roots: [MPDirNode] = []
+        for c in FDLayout.categories {
+            let root = MPDirNode(path: c.name, name: c.name, depth: 0)
+            let fm = FileManager.default
+            if let subs = try? fm.contentsOfDirectory(atPath: c.dir.path) {
+                for s in subs.sorted() where !s.hasPrefix(".") && !FD.skipDirs.contains(s) {
+                    var isDir: ObjCBool = false
+                    let p = c.dir.appendingPathComponent(s).path
+                    guard fm.fileExists(atPath: p, isDirectory: &isDir), isDir.boolValue else { continue }
+                    let n = MPDirNode(path: "\(c.name)/\(s)", name: s, depth: 1)
+                    n.parent = root
+                    root.children.append(n)
+                }
+            }
+            roots.append(root)
+        }
+        layout(roots)
+        return roots
+    }
+
+    /// 静态放射布局：五个类围一圈，子目录挂在外面
+    private static func layout(_ roots: [MPDirNode]) {
+        let n = max(roots.count, 1)
+        for (i, r) in roots.enumerated() {
+            let a = Double(i) / Double(n) * 2 * .pi - .pi / 2
+            r.pos = CGPoint(x: cos(a) * 150, y: sin(a) * 150)
+            let k = r.children.count
+            // 子目录越多，弧越开、圈越大，避免挤成一坨
+            let spread = min(0.35 + Double(k) * 0.085, .pi * 0.92)
+            let rad = 300.0 + Double(k) * 9.0
+            for (j, c) in r.children.enumerated() {
+                let t = k <= 1 ? 0 : (Double(j) / Double(k - 1) - 0.5) * 2
+                let ang = a + t * spread
+                c.pos = CGPoint(x: cos(ang) * rad, y: sin(ang) * rad)
+            }
+        }
+    }
+}
+
+// MARK: - 目录星系图
+
+final class MPFolderGraph: NSView {
+    var roots: [MPDirNode] = [] { didSet { needsDisplay = true } }
+    var onDrop: ((String, MPDirNode) -> Void)?
+    var onHover: ((MPDirNode?) -> Void)?
+
+    private var zoom: CGFloat = 0.62
+    private var pan: CGPoint = .zero
+    private var hovered: MPDirNode?
+    private var dragging = false
+    private var lastPoint: CGPoint = .zero
+    private var flashNode: MPDirNode?
+
+    private let palette: [NSColor] = [.systemTeal, .systemBlue, .systemPink, .systemGreen, .systemOrange]
+
+    override var isFlipped: Bool { true }
+    // 拖拽画布时别把整个窗口搬走
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    func reload() {
+        roots = MPDirTree.build()
+        needsDisplay = true
+    }
+
+    private func viewPoint(_ p: CGPoint) -> CGPoint {
+        CGPoint(x: bounds.midX + (p.x + pan.x) * zoom, y: bounds.midY + (p.y + pan.y) * zoom)
+    }
+
+    private func radius(_ n: MPDirNode) -> CGFloat {
+        n.depth == 0 ? 26 : 15
+    }
+
+    private func nodeAt(_ p: CGPoint) -> MPDirNode? {
+        for r in roots {
+            if hypot(viewPoint(r.pos).x - p.x, viewPoint(r.pos).y - p.y) < 34 * zoom { return r }
+            for c in r.children {
+                if hypot(viewPoint(c.pos).x - p.x, viewPoint(c.pos).y - p.y) < 22 * zoom { return c }
+            }
+        }
+        return nil
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(srgbRed: 0.055, green: 0.063, blue: 0.086, alpha: 1).setFill()
+        bounds.fill()
+        guard !roots.isEmpty else { return }
+
+        for (i, r) in roots.enumerated() {
+            let p = viewPoint(r.pos)
+            let col = palette[i % palette.count]
+            NSColor(white: 1, alpha: hovered === r ? 0.5 : 0.14).setStroke()
+            for c in r.children {
+                let q = viewPoint(c.pos)
+                let l = NSBezierPath(); l.move(to: p); l.line(to: q)
+                l.lineWidth = hovered === r ? 1.4 : 0.8
+                l.stroke()
+            }
+            _ = col
+        }
+
+        for (i, r) in roots.enumerated() {
+            let col = palette[i % palette.count]
+            for c in r.children {
+                let q = viewPoint(c.pos)
+                let rr = radius(c) * zoom
+                let hot = hovered === c
+                (hot ? col.blended(withFraction: 0.4, of: .white) ?? col : col.withAlphaComponent(0.85)).setFill()
+                NSBezierPath(ovalIn: NSRect(x: q.x - rr, y: q.y - rr, width: rr * 2, height: rr * 2)).fill()
+                if hot {
+                    NSColor.white.setStroke()
+                    let ring = NSBezierPath(ovalIn: NSRect(x: q.x - rr - 3, y: q.y - rr - 3,
+                                                           width: rr * 2 + 6, height: rr * 2 + 6))
+                    ring.lineWidth = 1.5; ring.stroke()
+                }
+                // 节点多的时候，子目录标签只在悬停时显示，否则全叠在一起
+                if hovered === c || hovered === r || r.children.count <= 8 || zoom > 1.05 {
+                    drawLabel(c.name, at: CGPoint(x: q.x, y: q.y + rr + 4), size: 10.5,
+                              alpha: hovered === c ? 1.0 : 0.62)
+                }
+            }
+            let p = viewPoint(r.pos)
+            let rr = radius(r) * zoom
+            (hovered === r ? col.blended(withFraction: 0.5, of: .white) ?? col : col).setFill()
+            NSBezierPath(ovalIn: NSRect(x: p.x - rr, y: p.y - rr, width: rr * 2, height: rr * 2)).fill()
+            drawLabel(r.name, at: CGPoint(x: p.x, y: p.y + rr + 5), size: 12.5, alpha: 0.95)
+        }
+
+        // 提示条
+        let tip = NSAttributedString(string: "把右边的文件拖到节点上 = 改归到这里", attributes: [
+            .font: NSFont.systemFont(ofSize: 11),
+            .foregroundColor: NSColor(white: 1, alpha: 0.35)
+        ])
+        tip.draw(at: NSPoint(x: 18, y: bounds.maxY - 26))
+    }
+
+    private func drawLabel(_ text: String, at p: CGPoint, size: CGFloat, alpha: CGFloat) {
+        var t = text
+        if t.count > 12 { t = String(t.prefix(11)) + "…" }
+        let s = NSAttributedString(string: t, attributes: [
+            .font: NSFont.systemFont(ofSize: size),
+            .foregroundColor: NSColor(white: 1, alpha: alpha)
+        ])
+        let bb = s.boundingRect(with: NSSize(width: 240, height: 40), options: .usesLineFragmentOrigin)
+        s.draw(at: CGPoint(x: p.x - bb.width / 2, y: p.y))
+    }
+
+    // MARK: 交互
+
+    override func mouseDown(with event: NSEvent) { lastPoint = convert(event.locationInWindow, from: nil); dragging = false }
+
+    override func mouseDragged(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        if !dragging, hypot(p.x - lastPoint.x, p.y - lastPoint.y) > 3 { dragging = true }
+        if dragging {
+            pan.x += (p.x - lastPoint.x) / zoom
+            pan.y += (p.y - lastPoint.y) / zoom
+            lastPoint = p
+            needsDisplay = true
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) { dragging = false }
+
+    override func mouseMoved(with event: NSEvent) {
+        let n = nodeAt(convert(event.locationInWindow, from: nil))
+        if n !== hovered { hovered = n; onHover?(n); needsDisplay = true }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for t in trackingAreas { removeTrackingArea(t) }
+        addTrackingArea(NSTrackingArea(rect: bounds,
+                                       options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        let wx = (p.x - bounds.midX) / zoom - pan.x
+        let wy = (p.y - bounds.midY) / zoom - pan.y
+        let f = event.hasPreciseScrollingDeltas ? 1 + event.scrollingDeltaY * 0.01 : 1 + event.scrollingDeltaY * 0.06
+        zoom = min(2.4, max(0.22, zoom * f))
+        pan.x = (p.x - bounds.midX) / zoom - wx
+        pan.y = (p.y - bounds.midY) / zoom - wy
+        needsDisplay = true
+    }
+
+    // 拖放目标
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let n = nodeAt(convert(sender.draggingLocation, from: nil))
+        if n !== hovered { hovered = n; needsDisplay = true }
+        return n == nil ? [] : .copy
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) { hovered = nil; needsDisplay = true }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        defer { hovered = nil; needsDisplay = true }
+        guard let node = nodeAt(convert(sender.draggingLocation, from: nil)) else { return false }
+        // 用私有的拖动类型拿「哪条记录」
+        guard let s = sender.draggingPasteboard.string(forType: .string), !s.isEmpty else { return false }
+        onDrop?(s, node)
+        flashNode = node
+        return true
+    }
+}
+
+// MARK: - 右侧文件列表
+
+final class MPFilingList: NSView {
+    var records: [FDArchiveRecord] = [] { didSet { build() } }
+    var onBeginDrag: ((FDArchiveRecord, NSEvent) -> Void)?
+
+    private var rows: [MPFilingRow] = []
+    private let rowH: CGFloat = 52
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    private func build() {
+        rows.forEach { $0.removeFromSuperview() }
+        subviews.filter { $0 is NSTextField }.forEach { $0.removeFromSuperview() }
+        rows = []
+        if records.isEmpty {
+            let t = NSTextField(labelWithString: "还没有归位记录。\n拖文件到猫身上，这里就会出现流水；\n判错了，拖到左边正确的节点上即可改判。")
+            t.font = NSFont.systemFont(ofSize: 12)
+            t.textColor = NSColor(white: 1, alpha: 0.35)
+            t.frame = NSRect(x: 18, y: 22, width: max(bounds.width - 36, 200), height: 76)
+            addSubview(t)
+        }
+        for (i, r) in records.enumerated() {
+            let row = MPFilingRow(frame: NSRect(x: 8, y: CGFloat(i) * rowH, width: bounds.width - 16, height: rowH - 6),
+                                  record: r)
+            row.onDrag = { [weak self] rec, ev in self?.beginDrag(rec, ev) }
+            addSubview(row)
+            rows.append(row)
+        }
+        frame.size.height = max(CGFloat(records.count) * rowH + 8, 130)
+        needsDisplay = true
+    }
+
+    private func beginDrag(_ rec: FDArchiveRecord, _ ev: NSEvent) {
+        let pb = NSPasteboard(name: .drag)
+        pb.clearContents()
+        pb.setString(rec.file, forType: .string)     // 用文件名当载荷，图那边按名字找记录
+        let item = NSDraggingItem(pasteboardWriter: NSString(string: rec.file))
+        item.setDraggingFrame(NSRect(x: 0, y: 0, width: 220, height: 28),
+                              contents: dragImage(rec.file))
+        beginDraggingSession(with: [item], event: ev, source: DragSource())
+    }
+
+    private func dragImage(_ text: String) -> NSImage {
+        let img = NSImage(size: NSSize(width: 220, height: 28))
+        img.lockFocus()
+        NSColor(srgbRed: 0.16, green: 0.20, blue: 0.28, alpha: 0.96).setFill()
+        NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: 220, height: 28), xRadius: 6, yRadius: 6).fill()
+        let t = text.count > 24 ? String(text.prefix(23)) + "…" : text
+        NSAttributedString(string: t, attributes: [
+            .font: NSFont.systemFont(ofSize: 11.5),
+            .foregroundColor: NSColor.white
+        ]).draw(at: NSPoint(x: 10, y: 8))
+        img.unlockFocus()
+        return img
+    }
+}
+
+private final class DragSource: NSObject, NSDraggingSource {
+    func draggingSession(_ session: NSDraggingSession,
+                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+}
+
+final class MPFilingRow: NSView {
+    let record: FDArchiveRecord
+    var onDrag: ((FDArchiveRecord, NSEvent) -> Void)?
+    private var hover = false { didSet { needsDisplay = true } }
+
+    init(frame: NSRect, record: FDArchiveRecord) {
+        self.record = record
+        super.init(frame: frame)
+        registerForDraggedTypes([.string])
+        addTrackingArea(NSTrackingArea(rect: bounds,
+                                       options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func mouseEntered(with event: NSEvent) { hover = true }
+    override func mouseExited(with event: NSEvent) { hover = false }
+    override func mouseDragged(with event: NSEvent) { onDrag?(record, event) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if hover {
+            NSColor(white: 1, alpha: 0.06).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
+        }
+        var name = record.file
+        if name.count > 26 { name = String(name.prefix(25)) + "…" }
+        NSAttributedString(string: name, attributes: [
+            .font: NSFont.systemFont(ofSize: 12.5),
+            .foregroundColor: NSColor(white: 1, alpha: 0.9)
+        ]).draw(at: NSPoint(x: 10, y: bounds.maxY - 22))
+
+        NSAttributedString(string: record.to, attributes: [
+            .font: NSFont.systemFont(ofSize: 10.5),
+            .foregroundColor: NSColor(white: 1, alpha: 0.42)
+        ]).draw(at: NSPoint(x: 10, y: bounds.maxY - 36))
+
+        // 来源角标
+        let label = record.source.isEmpty ? "—" : record.source
+        let color: NSColor = label == "AI" ? .systemBlue
+                          : label == "手动" ? .systemPurple
+                          : label == "纠正" ? .systemOrange
+                          : NSColor(white: 1, alpha: 0.22)
+        let w: CGFloat = label.count > 2 ? 34 : 26
+        let tag = NSRect(x: bounds.maxX - w - 8, y: bounds.maxY - 26, width: w, height: 15)
+        color.setFill()
+        NSBezierPath(roundedRect: tag, xRadius: 4, yRadius: 4).fill()
+        let s = NSAttributedString(string: label, attributes: [
+            .font: NSFont.systemFont(ofSize: 8.5, weight: .medium),
+            .foregroundColor: NSColor.white
+        ])
+        let bb = s.boundingRect(with: tag.size, options: .usesLineFragmentOrigin)
+        s.draw(at: NSPoint(x: tag.midX - bb.width / 2, y: tag.midY - bb.height / 2))
+    }
+}

@@ -802,6 +802,8 @@ final class CatPhysics {
     private(set) var musicIntensity: CGFloat = 0 // 0 = no headphones, 1 = wearing headphones & vibing
     private(set) var musicPhase: CGFloat = 0     // continuous beat phase (~112 BPM)
     private(set) var yawnAmount: CGFloat = 0 // 0 = closed, 1 = peak wide yawn before sleep
+    /// FileDrop：拖文件到猫身上时强制张嘴（1 = 全开），松开归零
+    var fdMouthHold: CGFloat = 0
     private var yawnTimer: CGFloat = 0
     private(set) var isYawning = false
     private var hasYawnedThisIdle = false
@@ -1245,6 +1247,9 @@ final class CatPhysics {
             }
         } else {
             yawnAmount = max(0, yawnAmount - dt * 4.0)
+        }
+        if fdMouthHold > 0.01 {
+            yawnAmount = max(yawnAmount, fdMouthHold)
         }
         if activeKeys.isEmpty && idleSeconds > 45 {
             let targetSleep = min(1.0, CGFloat((idleSeconds - 45) / 35.0))
