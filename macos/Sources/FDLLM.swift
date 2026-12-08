@@ -102,6 +102,54 @@ enum FDLLM {
     }
 
     /// 同步调用（后台队列里用），失败返回 nil
+    /// 通用一问一答：给 prompt，返回纯文本。失败返回 nil。
+    static func ask(_ prompt: String, timeout: TimeInterval = 20) -> String? {
+        let cfg = FDLLMConfig.load()
+        guard cfg.enabled else { return nil }
+
+        let urlStr: String
+        var payload: [String: Any]
+        if cfg.provider == "ollama" {
+            urlStr = cfg.baseURL + "/api/generate"
+            payload = ["model": cfg.model, "prompt": prompt, "stream": false]
+        } else {
+            urlStr = cfg.baseURL.hasSuffix("/v1") ? cfg.baseURL + "/chat/completions"
+                                                  : cfg.baseURL + "/v1/chat/completions"
+            payload = ["model": cfg.model,
+                       "messages": [["role": "user", "content": prompt]],
+                       "temperature": 0.2]
+        }
+        guard let u = URL(string: urlStr),
+              let data = try? JSONSerialization.data(withJSONObject: payload) else { return nil }
+
+        var req = URLRequest(url: u)
+        req.httpMethod = "POST"
+        req.httpBody = data
+        req.timeoutInterval = timeout
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !cfg.apiKey.isEmpty {
+            req.setValue("Bearer \(cfg.apiKey)", forHTTPHeaderField: "Authorization")
+        }
+
+        let sem = DispatchSemaphore(value: 0)
+        var out: String?
+        URLSession.shared.dataTask(with: req) { d, _, _ in
+            defer { sem.signal() }
+            guard let d else { return }
+            if let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                if let choices = o["choices"] as? [[String: Any]],
+                   let msg = choices.first?["message"] as? [String: Any],
+                   let c = msg["content"] as? String {
+                    out = c
+                } else if let c = o["response"] as? String {
+                    out = c
+                }
+            }
+        }.resume()
+        _ = sem.wait(timeout: .now() + timeout + 2)
+        return out?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func classify(fileName: String, content: String?, clients: [String],
                          allowed: [String], hint: String) -> Verdict? {
         let cfg = FDLLMConfig.load()

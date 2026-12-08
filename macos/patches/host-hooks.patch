@@ -1,5 +1,21 @@
+diff --git a/Resources/Info.plist b/Resources/Info.plist
+index 5292f3e..26e7a9c 100644
+--- a/Resources/Info.plist
++++ b/Resources/Info.plist
+@@ -49,6 +49,11 @@
+ 	<string>11.0</string>
+ 	<key>LSUIElement</key>
+ 	<true/>
++	<key>NSAppTransportSecurity</key>
++	<dict>
++		<key>NSAllowsLocalNetworking</key>
++		<true/>
++	</dict>
+ 	<key>NSHighResolutionCapable</key>
+ 	<true/>
+ 	<key>NSInputMonitoringUsageDescription</key>
 diff --git a/Sources/AppDelegate.swift b/Sources/AppDelegate.swift
-index ff01292..d45b987 100644
+index ff01292..76646cb 100644
 --- a/Sources/AppDelegate.swift
 +++ b/Sources/AppDelegate.swift
 @@ -38,6 +38,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -13,7 +29,7 @@ index ff01292..d45b987 100644
      private var outsideClickMonitors: [Any] = []
      private var renderTimer: Timer?
      private var renderCadence: RenderCadence = .paused
-@@ -130,6 +134,324 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+@@ -130,6 +134,336 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
              for url in urls { self?.importDroppedFile(from: url) }
          }
  
@@ -44,6 +60,11 @@ index ff01292..d45b987 100644
 +        }
 +        fd.startPressWatch()
 +
++        // 气泡跟随猫
++        clipBubble.anchorProvider = { [weak self] in
++            self?.overlayWindow.frame ?? .zero
++        }
++
 +        // 复制东西时猫头冒💡
 +        clipBubble.onSave = { text in
 +            let rel = FDClip.saveToVault(text)
@@ -52,6 +73,13 @@ index ff01292..d45b987 100644
 +        clipBubble.onTodo = { text in
 +            let one = FDClip.saveAsTodo(text)
 +            self.overlayWindow.catView.showToast(text: "已存成待办 · \(one.prefix(18))")
++        }
++        clipBubble.onAsk = { text in
++            MindPalace.shared.openSearch(text)
++        }
++        clipBubble.onWeekly = { text in
++            _ = FDWeekly.appendMaterial(text)
++            self.overlayWindow.catView.showToast(text: "已记入本周素材 · \(FDWeekly.weekKey())")
 +        }
 +        clipWatcher.onClip = { [weak self] text in
 +            guard let self else { return }
@@ -338,7 +366,7 @@ index ff01292..d45b987 100644
          // Wire dual-layer InputEngine -> CatPhysics
          let engine = InputEngine.shared
          engine.suppressStats = { [weak self] in
-@@ -151,6 +473,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+@@ -151,6 +485,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                  }
                  let label = CatSettings.shared.showKeyBadges ? InputEngine.layoutBadge(for: key, nativeCode: nativeCode) : nil
                  self.overlayWindow.catView.physics.triggerKeyDown(key, badgeLabel: label)
@@ -347,7 +375,7 @@ index ff01292..d45b987 100644
                  KeySoundEngine.shared.keyDown(wide: KeySoundEngine.isWide(key))
                  self.wakeToActive()
              }
-@@ -806,6 +1130,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+@@ -806,6 +1142,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
              menu.addItem(grantItem)
          }
  
@@ -387,13 +415,30 @@ index ff01292..d45b987 100644
 +        nowItem.target = self
 +        idleSub.addItem(nowItem)
 +        idleItem.submenu = idleSub
++
++        // 检索知识库
++        let findItem = NSMenuItem(title: "🔍 检索知识库", action: #selector(openSearchPalace), keyEquivalent: "f")
++        findItem.keyEquivalentModifierMask = [.command]
++        findItem.target = self
++        menu.addItem(findItem)
++
++        // 周报
++        let weeklyItem = NSMenuItem(title: "📅 本周周报", action: nil, keyEquivalent: "")
++        let weeklySub = NSMenu()
++        let genItem = NSMenuItem(title: "整理本周（生成周报）", action: #selector(generateWeekly), keyEquivalent: "")
++        genItem.target = self
++        weeklySub.addItem(genItem)
++        let openMaterial = NSMenuItem(title: "打开本周素材", action: #selector(openWeeklyMaterial), keyEquivalent: "")
++        openMaterial.target = self
++        weeklySub.addItem(openMaterial)
++        weeklyItem.submenu = weeklySub
 +        menu.addItem(idleItem)
 +        menu.addItem(.separator())
 +
          // Live stats
          let statsTitle = L(
              "⌨️ 今日击键 \(engine.totalKeystrokesToday)  ·  KPM \(engine.currentKPM)  ·  摸猫 \(physics.totalPetSessions) 次",
-@@ -1211,6 +1574,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+@@ -1211,6 +1603,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
  
      // MARK: - Actions
  
@@ -417,6 +462,27 @@ index ff01292..d45b987 100644
 +        FDIdle.shared.minutes = sender.tag == 0 ? -1 : sender.tag
 +        FDIdle.shared.reset()
 +        FD.log("空闲提醒改为 \(sender.tag == 0 ? "关闭" : "\(sender.tag) 分钟")")
++    }
++
++    @objc func openSearchPalace() {
++        MindPalace.shared.openSearch()
++    }
++
++    @objc func generateWeekly() {
++        guard let f = FDWeekly.generate() else {
++            overlayWindow.catView.showToast(text: "周报生成失败，看日志")
++            return
++        }
++        overlayWindow.catView.showToast(text: "周报已生成：\(f.lastPathComponent)")
++        NSWorkspace.shared.open(f)
++    }
++
++    @objc func openWeeklyMaterial() {
++        let f = FDWeekly.materialFile()
++        if !FileManager.default.fileExists(atPath: f.path) {
++            _ = FDWeekly.appendMaterial("（本周第一条素材）", source: "手动")
++        }
++        NSWorkspace.shared.open(f)
 +    }
 +
 +    @objc func showIdleNow() {
@@ -529,11 +595,124 @@ index 5f26524..cc13ba3 100644
          return true
      }
  
+diff --git a/Sources/main.swift b/Sources/main.swift
+index 9a343cc..a8861ea 100644
+--- a/Sources/main.swift
++++ b/Sources/main.swift
+@@ -2,6 +2,108 @@ import Foundation
+ import AppKit
+ 
+ // Support headless multi-pose preview rendering for visual verification
++// 调试：KuroCat --clip-shot /tmp/c.png "要问的内容"
++if let idx = CommandLine.arguments.firstIndex(of: "--clip-shot"),
++   idx + 1 < CommandLine.arguments.count {
++    let path = CommandLine.arguments[idx + 1]
++    let text = (idx + 2 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 2] : "SX126 低温起振失败怎么排查"
++    let app = NSApplication.shared
++    app.setActivationPolicy(.accessory)
++    let b = FDClipBubble()
++    b.debugShow(text, to: path)
++    RunLoop.current.run(until: Date().addingTimeInterval(1.2))
++    exit(0)
++}
++
++// 调试：KuroCat --palace-zoom 0.35 /tmp/p.png
++if let idx = CommandLine.arguments.firstIndex(of: "--palace-zoom"),
++   idx + 2 < CommandLine.arguments.count {
++    let z = CGFloat(Double(CommandLine.arguments[idx + 1]) ?? 0.55)
++    let path = CommandLine.arguments[idx + 2]
++    let app = NSApplication.shared
++    app.setActivationPolicy(.accessory)
++    MindPalace.shared.debugZoom(z, to: path)
++    RunLoop.current.run(until: Date().addingTimeInterval(3.0))
++    exit(0)
++}
++
++// 调试：KuroCat --palace-tab 2 /tmp/p.png 射频
++if let idx = CommandLine.arguments.firstIndex(of: "--palace-tab"),
++   idx + 2 < CommandLine.arguments.count {
++    let i = Int(CommandLine.arguments[idx + 1]) ?? 0
++    let path = CommandLine.arguments[idx + 2]
++    let q = (idx + 3 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 3] : "射频"
++    let app = NSApplication.shared
++    app.setActivationPolicy(.accessory)
++    MindPalace.shared.debugTab(i, query: q, to: path)
++    RunLoop.current.run(until: Date().addingTimeInterval(3.2))
++    exit(0)
++}
++
++// 调试：KuroCat --palace-shot /tmp/p.png 射频
++if let idx = CommandLine.arguments.firstIndex(of: "--palace-shot"),
++   idx + 1 < CommandLine.arguments.count {
++    let path = CommandLine.arguments[idx + 1]
++    let q = (idx + 2 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 2] : "射频"
++    let app = NSApplication.shared
++    app.setActivationPolicy(.accessory)
++    MindPalace.shared.debugShotSearch(q, to: path)
++    RunLoop.current.run(until: Date().addingTimeInterval(3.0))
++    print("snapshot: \(path)")
++    exit(0)
++}
++
++// 命令行检索：KuroCat --search 射频
++if let idx = CommandLine.arguments.firstIndex(of: "--search"),
++   idx + 1 < CommandLine.arguments.count {
++    _ = NSApplication.shared
++    let q = CommandLine.arguments[idx + 1]
++    MPIndex.shared.buildIfNeeded()
++    let ids = MPIndex.shared.search(q)
++    let notes = MPIndex.shared.notes
++    print("命中 \(ids.count) 篇（库 \(notes.count) 篇）")
++    for i in ids.prefix(10) where i < notes.count {
++        let n = notes[i]
++        print("  · \(n.title)  [\(n.folder)]")
++        print("    \(MPIndex.shared.snippet(n, q))")
++    }
++    exit(0)
++}
++
++// 命令行拼答案：KuroCat --answer 射频
++if let idx = CommandLine.arguments.firstIndex(of: "--answer"),
++   idx + 1 < CommandLine.arguments.count {
++    _ = NSApplication.shared
++    let q = CommandLine.arguments[idx + 1]
++    MPIndex.shared.buildIfNeeded()
++    let ids = MPIndex.shared.ask(q)
++    let notes = MPIndex.shared.notes
++    let refs = ids.prefix(6).compactMap { i -> String? in
++        guard i < notes.count else { return nil }
++        return "- [\(notes[i].title)] \(MPIndex.shared.snippet(notes[i], q))"
++    }.joined(separator: "\n")
++    let prompt = """
++    你在帮用户查他自己的知识库。只根据下面给出的笔记片段回答，不许编造。
++    要求：中文，3–5 条要点，每条一句话；末尾用 [[笔记标题]] 标来源；没写的就说「笔记里没写到」。
++    问题：\(q)
++    片段：
++    \(refs)
++    """
++    if let a = FDLLM.ask(prompt) { print(a) } else { print("模型不可用") }
++    exit(0)
++}
++
++// 命令行直接生成周报：KuroCat --weekly
++if CommandLine.arguments.contains("--weekly") {
++    _ = NSApplication.shared
++    if let f = FDWeekly.generate() {
++        print(f.path)
++        exit(0)
++    }
++    FileHandle.standardError.write("周报生成失败，见 ~/.filedrop/filedrop.log\n".data(using: .utf8)!)
++    exit(1)
++}
++
+ if let idx = CommandLine.arguments.firstIndex(of: "--render-preview"),
+    idx + 1 < CommandLine.arguments.count {
+     let outPath = CommandLine.arguments[idx + 1]
 diff --git a/build.sh b/build.sh
-index 7abc4ef..a844cdb 100755
+index 7abc4ef..74a00ce 100755
 --- a/build.sh
 +++ b/build.sh
-@@ -97,6 +97,13 @@ SWIFT_SOURCES=(
+@@ -97,6 +97,16 @@ SWIFT_SOURCES=(
      "$ROOT/Sources/CatRenderer.swift"
      "$ROOT/Sources/KeySound.swift"
      "$ROOT/Sources/CoatPatterns.swift"
@@ -544,6 +723,9 @@ index 7abc4ef..a844cdb 100755
 +    "$ROOT/Sources/FDLLM.swift"
 +    "$ROOT/Sources/FDClip.swift"
 +    "$ROOT/Sources/FDIdle.swift"
++    "$ROOT/Sources/FDTheme.swift"
++    "$ROOT/Sources/FDWeekly.swift"
++    "$ROOT/Sources/FDTutor.swift"
      "$ROOT/Sources/OverlayWindow.swift"
      "$ROOT/Sources/NowPlayingMonitor.swift"
      "$ROOT/Sources/AppDelegate.swift"

@@ -203,21 +203,59 @@ enum FDClip {
 
 // MARK: - 💡 气泡
 
+/// 能感知鼠标进出的容器（无边框面板里普通 NSView 收不到 hover）
+final class FDClipHostView: NSView {
+    var onHover: ((Bool) -> Void)?
+    override func updateTrackingAreas() {
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds,
+                                       options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+    override func mouseEntered(with event: NSEvent) { onHover?(true) }
+    override func mouseExited(with event: NSEvent) { onHover?(false) }
+}
+
 final class FDClipBubble {
     private var panel: NSPanel?
     private var text = ""
     private var timer: Timer?
+    /// 猫当前位置（AppDelegate 注入），气泡跟着走
+    var anchorProvider: (() -> NSRect)?
+    private var follow: Timer?
+    private var tick: Timer?
+    private var remaining: Double = 8
+    private var hovering = false
+    private var hintLabel: NSTextField?
+    private var bubbleH: CGFloat = 128
 
     var onSave: ((String) -> Void)?
     var onTodo: ((String) -> Void)?
+    var onWeekly: ((String) -> Void)?
+    var onAsk: ((String) -> Void)?
 
     static let w: CGFloat = 372
 
     var visible: Bool { panel?.isVisible ?? false }
 
+    /// 调试：直接弹一次并截图
+    func debugShow(_ text: String, to path: String) {
+        build()
+        show(text, near: NSRect(x: 600, y: 300, width: 360, height: 380))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let v = self?.panel?.contentView,
+                  let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+            v.cacheDisplay(in: v.bounds, to: rep)
+            if let d = rep.representation(using: .png, properties: [:]) {
+                try? d.write(to: URL(fileURLWithPath: path))
+                FD.log("气泡快照 → \(path)")
+            }
+        }
+    }
+
     func build() {
         guard panel == nil else { return }
-        let h: CGFloat = 128
+        let h: CGFloat = 168
         let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: FDClipBubble.w, height: h),
                         styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: false)
@@ -226,12 +264,17 @@ final class FDClipBubble {
         p.backgroundColor = .clear
         p.hasShadow = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let host = NSView(frame: NSRect(x: 0, y: 0, width: FDClipBubble.w, height: h))
+        let host = FDClipHostView(frame: NSRect(x: 0, y: 0, width: FDClipBubble.w, height: h))
         host.wantsLayer = true
-        host.layer?.backgroundColor = NSColor(srgbRed: 0.09, green: 0.10, blue: 0.13, alpha: 0.97).cgColor
+        host.layer?.backgroundColor = FDTheme.panel.withAlphaComponent(0.97).cgColor
         host.layer?.cornerRadius = 13
         host.layer?.borderWidth = 1
         host.layer?.borderColor = NSColor(white: 1, alpha: 0.1).cgColor
+        host.onHover = { [weak self] inside in
+            guard let self else { return }
+            self.hovering = inside
+            self.hintLabel?.stringValue = inside ? "已暂停 · 移开继续" : "8 秒后收起"
+        }
         p.contentView = host
         panel = p
     }
@@ -276,28 +319,76 @@ final class FDClipBubble {
         if let dup = duplicate {
             let warn = NSTextField(labelWithString: dup)
             warn.font = NSFont.systemFont(ofSize: 10.5)
-            warn.textColor = NSColor(srgbRed: 1, green: 0.72, blue: 0.33, alpha: 1)
+            warn.textColor = FDTheme.warn
             warn.lineBreakMode = .byTruncatingTail
             warn.frame = NSRect(x: 44, y: h - 72, width: FDClipBubble.w - 60, height: 15)
             root.addSubview(warn)
         }
 
-        let b1 = actionButton("收进知识库", x: 14, y: 14, w: 150, accent: NSColor(srgbRed: 0.2, green: 0.42, blue: 0.95, alpha: 1))
+        let b1 = actionButton("收进知识库", x: 14, y: 62, w: 132, accent: FDTheme.accent)
         b1.target = self; b1.action = #selector(saveTapped)
         root.addSubview(b1)
 
-        let b2 = actionButton("存成待办", x: 174, y: 14, w: 120, accent: NSColor(srgbRed: 0.16, green: 0.55, blue: 0.42, alpha: 1))
+        let b2 = actionButton("存成待办", x: 152, y: 62, w: 100, accent: FDTheme.raised)
         b2.target = self; b2.action = #selector(todoTapped)
         root.addSubview(b2)
 
-        let hint = NSTextField(labelWithString: "8 秒后收起")
-        hint.font = NSFont.systemFont(ofSize: 9.5)
-        hint.textColor = NSColor(white: 1, alpha: 0.28)
-        hint.alignment = .right
-        hint.frame = NSRect(x: FDClipBubble.w - 78, y: 18, width: 62, height: 12)
-        root.addSubview(hint)
+        let b3 = actionButton("记入周报", x: 258, y: 62, w: 100, accent: FDTheme.raised)
+        b3.target = self; b3.action = #selector(weeklyTapped)
+        root.addSubview(b3)
 
-        // 位置：猫头正上方，放不下就放下方
+        let ask = actionButton("怎么不问问神奇的猫猫呢？", x: 14, y: 20, w: FDClipBubble.w - 28, accent: FDTheme.accentSoft)
+        ask.target = self
+        ask.action = #selector(askTapped)
+        // 描边款：底色很淡，避免和上面的主按钮抢
+        ask.layer?.borderWidth = 1
+        ask.layer?.borderColor = FDTheme.accent.withAlphaComponent(0.55).cgColor
+        ask.attributedTitle = NSAttributedString(string: "怎么不问问神奇的猫猫呢？", attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+            .foregroundColor: FDTheme.accent
+        ])
+        root.addSubview(ask)
+
+        let hint = NSTextField(labelWithString: "8 秒后收起")
+        hint.font = NSFont.systemFont(ofSize: 9)
+        hint.textColor = FDTheme.text3
+        hint.alignment = .right
+        hint.frame = NSRect(x: FDClipBubble.w - 110, y: 6, width: 96, height: 11)
+        root.addSubview(hint)
+        hintLabel = hint
+
+        bubbleH = h
+        place(catFrame)
+        panel.orderFrontRegardless()
+
+        follow?.invalidate()
+        follow = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in
+            guard let self, let p = self.panel, p.isVisible else { return }
+            guard let a = self.anchorProvider?(), a != .zero else { return }
+            self.place(a)
+        }
+        if let f = follow { RunLoop.main.add(f, forMode: .common) }
+
+        // 倒计时：鼠标在气泡上就暂停，移开继续
+        timer?.invalidate()
+        tick?.invalidate()
+        remaining = 8
+        hovering = false
+        let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            guard !self.hovering else { return }
+            self.remaining -= 0.25
+            if self.remaining <= 0 { self.autoDismiss() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        tick = t
+        timer = t
+    }
+
+    /// 气泡位置：猫头上方 40，出屏就收回可见区
+    private func place(_ catFrame: NSRect) {
+        guard let panel else { return }
+        let h = bubbleH
         var x = catFrame.midX - FDClipBubble.w / 2
         var y = catFrame.maxY - 40
         if let sc = NSScreen.screens.first(where: { $0.frame.intersects(catFrame) }) {
@@ -305,13 +396,8 @@ final class FDClipBubble {
             y = min(max(y, vf.minY + 8), vf.maxY - h - 8)
             x = min(max(x, vf.minX + 8), vf.maxX - FDClipBubble.w - 8)
         }
-        panel.setFrame(NSRect(x: x, y: y, width: FDClipBubble.w, height: h), display: true)
-        panel.orderFrontRegardless()
-
-        timer?.invalidate()
-        let t = Timer(timeInterval: 8, repeats: false) { [weak self] _ in self?.autoDismiss() }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+        let target = NSRect(x: x, y: y, width: FDClipBubble.w, height: h)
+        if !panel.frame.equalTo(target) { panel.setFrame(target, display: false) }
     }
 
     private func actionButton(_ title: String, x: CGFloat, y: CGFloat, w: CGFloat, accent: NSColor) -> NSButton {
@@ -339,12 +425,26 @@ final class FDClipBubble {
         hide(userActed: true)
     }
 
+    @objc private func askTapped() {
+        onAsk?(text)
+        hide(userActed: true)
+    }
+
+    @objc private func weeklyTapped() {
+        onWeekly?(text)
+        hide(userActed: true)
+    }
+
     @objc private func dismissed() { hide(userActed: true) }
 
     /// 超时消失不该静默，否则第二次复制就弹不出来了
     private func autoDismiss() { hide(userActed: false) }
 
     func hide(userActed: Bool) {
+        follow?.invalidate()
+        follow = nil
+        tick?.invalidate()
+        tick = nil
         timer?.invalidate()
         panel?.orderOut(nil)
         if userActed { FDClipWatcher.shared.pause() }

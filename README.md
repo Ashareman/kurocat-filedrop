@@ -1,122 +1,139 @@
-# KuroCat · 文件归位
+# 文件归位 · KuroCat 一键拓展包
 
-把文件拖到桌面上的猫身上，它判断该放哪儿，两下点击归位。
+把文件拖到桌面猫身上，它判断该放哪儿，两下点击归位。
 
-这是给两个开源桌面猫项目加的**扩展层**，不含它们本身的代码：
-
-| 目标 | 上游 | 状态 |
-|---|---|---|
-| macOS（Swift） | [chanke17/KuroCat](https://github.com/chanke17/KuroCat) | 功能完整 |
-| 跨平台（Tauri） | [qianyiai/KuroCat](https://github.com/qianyiai/KuroCat) | 已迁 8 项，缺看板/学习/快捷键 |
-
-macOS 版对应 chanke17/KuroCat **v1.7.3**，Tauri 版对应 qianyiai/KuroCat **5.1.9**。上游继续演进时，补丁可能需要手工对照合并。
+**目标版本：KuroCat v1.7.3**（chanke17/KuroCat）
 
 ---
 
-## 它能做什么
+## 一键安装
 
-**拖文件到猫身上**，猫张嘴，同时弹出两级选择：先选五大类，再选客户或主题。目录不存在会自动建。
+```bash
+git clone --branch v1.7.3 https://github.com/chanke17/KuroCat.git kurocat
+./macos/apply.sh kurocat
+cd kurocat && ./build.sh && open KuroCat.app
+```
+
+`apply.sh` 只做两件事：把 10 个新源码文件放进 `Sources/`，给 6 个宿主文件打补丁（731 行）。不覆盖、不删除任何原有文件。
+
+已在干净 v1.7.3 clone 上验证：打完补丁直接编译出 `KuroCat.app`。
+
+---
+
+## 功能
+
+### 归档
+
+**拖文件到猫身上**，猫张嘴，弹出两级选择：先选五大类，再选客户或主题。目录不存在自动建。
 
 ```
 拖入  规格书_散热方案_V2.pdf
-落到  客户资料 / 客户A / 硬件资料/
+落到  客户资料 / 客户A / 硬件资料 /
 改名  [硬件资料] 规格书_散热方案_V2.pdf
 ```
 
-**它会读正文**。PDF、docx、xlsx、pptx、zip 都能抽取，文件名没信息也能判。
+读正文（PDF / docx / xlsx / pptx / zip）辅助判断；判断过程逐行显示在猫旁边的气泡里。
 
-**判断过程写在屏幕上**，逐行滚出，不是事后编一个理由：
+判错了可以改：拖到正确节点上真的挪过去；同一个词 + 同一个目标改过 2 次，以后同类自动照办。
+
+### 知识库问答（宫殿 → 检索）
+
+不用打关键词，直接问一句话：
 
 ```
-▸ 收到 需求说明_客户A_0921.pptx
-▸ 命中 需求 · 说明 → 客户A
-▸ 打分 1.客户A 21   2.客户B 6
-▸ 领先 3 倍 → 置信强
-▸ 扫了正文 1113 字
-→ 正文确认 客户A
-✓ 已移动 1 个进 客户资料/客户A/汇报与会议
+SX126 低温起振失败怎么排查
+CE 认证要准备哪些文件
 ```
 
-**判错了可以改**。拖到正确的目录节点上，它真的挪过去并记住：同一个词 + 同一个目标被改过 2 次，以后同类文件直接按你改的走。
+左图点亮命中节点、光线连到右侧依据；右栏顶部是**基于你自己笔记的回答**，每条结论后面标 `[[笔记标题]]`，可点开原文。
 
-**停手三分钟**，猫旁边递几张待办，点方框即完成，源头那行一起勾掉。
+**只答笔记里有的。** 没覆盖就直接说「你的笔记里没有覆盖这一点」，允许补一条通用建议，但必须标明不是你的资料。
 
-**复制文字**，猫头冒 💡，可一键收进知识库或存成待办。
+### 周报
 
----
+复制东西时点「记入周报」，攒进 `00_收件箱/周报素材/2026-W49.md`；周五右键猫 → 「本周周报」→「整理本周」，生成：
 
-## 安装 · macOS
+```
+## 这周收进来的 / 做完的 / 还挂着 / 归档 / 下周建议
+```
+
+也可以命令行：`KuroCat --weekly`。
+
+### 剪贴板
+
+复制文字 → 猫头冒 💡，四个动作：
+
+- 收进知识库
+- 存成待办
+- 记入周报
+- **怎么不问问神奇的猫猫呢？** —— 直接把这段当问题问猫，跳到问答页
+
+鼠标移上去倒计时暂停，移开继续。
+
+### 空闲待办
+
+停手 3 分钟，猫旁边递三张待办（知识库未勾选项、飞书、生活清单）。点方框即完成，源头那行一起勾掉。卡片跟着猫走。
+
+### 思维宫殿
+
+四个页签：
+
+| 页签 | 作用 |
+|---|---|
+| 知识库 | 双链星系图，滚轮三级缩放：目录球 / 目录+重点 / 全部 |
+| 归位 | 目录星系图，拖文件到节点上改判 |
+| 检索 | 知识库问答 |
+| 导师 | 内嵌 DeepTutor（需自备 Docker 与镜像） |
+
+### 导师（可选）
+
+在宫殿「导师」页点「启动」，会在本机拉起 DeepTutor 容器（`127.0.0.1:3782`），把它的 Web 界面嵌进窗口。
+
+需要先装 Docker 并拉取镜像：
 
 ```bash
-git clone --branch v1.7.3 https://github.com/chanke17/KuroCat.git kurocat-mac
-git clone <this-repo> filedrop
-./filedrop/macos/apply.sh kurocat-mac
-cd kurocat-mac && ./build.sh && open KuroCat.app
+docker pull ghcr.io/hkuds/deeptutor:latest
 ```
 
-已在干净 v1.7.3 clone 上验证：打完补丁能直接编译出 `KuroCat.app`。
-
-首次启动要授权「输入监控」与「辅助功能」，否则猫不会跟着键盘动。
-
-## 安装 · 跨平台
-
-```bash
-git clone https://github.com/qianyiai/KuroCat.git kurocat-tauri
-cd kurocat-tauri && npm ci
-./filedrop/tauri/apply.sh .
-npm run tauri dev
-```
-
-同一个 bundle id 只能跑一个实例，测试前先退出已安装的官方版。
+地址与镜像名可在 `~/.filedrop/tutor.json` 改。
 
 ---
 
 ## 配置
 
-全部在 `~/.filedrop/`，纯文本，改完重启生效。两个平台读写同一份。
+全部在 `~/.filedrop/`，纯文本，改完重启生效。
 
 | 文件 | 作用 |
 |---|---|
-| `alias.json` | 型号/项目代号 → 客户目录名，如 `{"POSEIDON": "客户A"}` |
-| `categories.json` | 五大类的显示名与实际目录名 |
-| `llm.json` | AI 复核的模型配置（可关） |
+| `alias.json` | 型号/代号 → 客户目录名 |
+| `categories.json` | 五大类显示名与目录名 |
+| `llm.json` | AI 复核与问答的模型配置（可关） |
 | `vault.json` | 知识库路径 |
-| `life-todos.md` | 生活清单，写 `- [ ] 内容` |
+| `life-todos.md` | 生活清单 |
 | `archive.jsonl` | 归档流水 |
 | `clip-history.jsonl` | 剪藏判重 |
+| `tutor.json` | DeepTutor 地址与镜像 |
 
-**本仓库不含任何真实客户名。** 别名表默认为空，需要自己填。
+**不含任何真实客户名。** 别名表默认为空，需要自己填。
+
+---
+
+## 界面规范
+
+设计 token 集中在 `Sources/FDTheme.swift`，规则见 `DESIGN.md`：单一强调色（猫琥珀）、统一冷灰中性色、禁用紫蓝渐变与发光、数字用等宽。
+
+**任何界面新写死颜色都算 bug。**
 
 ---
 
 ## 隐私
 
-- 判断在本地完成，不上传文件本体
-- 只有走 AI 复核时，正文前 1200 字会发给模型；关掉 `llm.json` 里的开关，规则层照常工作
+- 判断在本地完成，文件本体不出机器
+- 只有走 AI 复核/问答时，正文片段会发给模型；关掉 `llm.json` 的开关，规则层照常工作
 - 没有遥测
 
 ---
 
-## 目录
+## 许可
 
-```
-macos/
-├── apply.sh
-├── Sources/            新增的 7 个 Swift 文件（判定、拖放、看板、待办、剪贴板…）
-└── patches/host-hooks.patch   对上游 4 个文件的挂接点
-tauri/
-├── apply.sh
-├── patches/filedrop.patch     对上游 3 个文件的挂接点
-├── src/filedrop/              前端：规则表、面板、气泡、待办卡片
-└── src-tauri/src/             Rust：归位、抽取、AI、流水、剪藏、待办
-shared/
-├── rules.json         两端的规则真相源（别名、停用词、类型权重）
-├── golden.jsonl       金标用例（12 条，两端都跑）
-└── parity.md          能力对齐表
-```
-
----
-
-## 许可证
-
-MIT。上游猫本体版权归各自作者；本仓库的扩展层同样以 MIT 发布，见 [LICENSE](LICENSE)。
+MIT。宿主 [chanke17/KuroCat](https://github.com/chanke17/KuroCat) 版权归其作者，本扩展层同样以 MIT 发布。
