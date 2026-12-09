@@ -161,6 +161,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         fd.startPressWatch()
 
+        // 气泡跟随猫
+        clipBubble.anchorProvider = { [weak self] in
+            self?.overlayWindow.frame ?? .zero
+        }
+
         // 复制东西时猫头冒💡
         clipBubble.onSave = { text in
             let rel = FDClip.saveToVault(text)
@@ -169,6 +174,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         clipBubble.onTodo = { text in
             let one = FDClip.saveAsTodo(text)
             self.overlayWindow.catView.showToast(text: "已存成待办 · \(one.prefix(18))")
+        }
+        clipBubble.onAsk = { text in
+            MindPalace.shared.openSearch(text)
+        }
+        clipBubble.onWeekly = { text in
+            _ = FDWeekly.appendMaterial(text)
+            self.overlayWindow.catView.showToast(text: "已记入本周素材 · \(FDWeekly.weekKey())")
         }
         clipWatcher.onClip = { [weak self] text in
             guard let self else { return }
@@ -217,6 +229,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         idle.start()
         idle.warmUp()
+
+        // 豆包（办公模式）· 2026-12-09：第一次启动弹一次画像引导；保存或点「以后再说」后不再弹
+        if FDProfile.needsOnboarding {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                guard let self, FDProfile.needsOnboarding else { return }
+                self.presentProfile(firstRun: true)
+            }
+        }
 
         if ProcessInfo.processInfo.environment["KUROCAT_CLIPTEST"] != nil {
             func put(_ t: String) {
@@ -1166,6 +1186,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         nowItem.target = self
         idleSub.addItem(nowItem)
         idleItem.submenu = idleSub
+
+        // 检索知识库
+        let findItem = NSMenuItem(title: "🔍 检索知识库", action: #selector(openSearchPalace), keyEquivalent: "f")
+        findItem.keyEquivalentModifierMask = [.command]
+        findItem.target = self
+        menu.addItem(findItem)
+
+        // 豆包（办公模式）· 2026-12-09：个人画像入口（首次启动也会自动弹一次）
+        let who = FDProfile.load().name
+        let profileItem = NSMenuItem(title: who.isEmpty ? "👤 个人画像…" : "👤 个人画像 · \(who)",
+                                     action: #selector(openProfile), keyEquivalent: "")
+        profileItem.target = self
+        menu.addItem(profileItem)
+
+        // 周报
+        let weeklyItem = NSMenuItem(title: "📅 本周周报", action: nil, keyEquivalent: "")
+        let weeklySub = NSMenu()
+        let genItem = NSMenuItem(title: "整理本周（生成周报）", action: #selector(generateWeekly), keyEquivalent: "")
+        genItem.target = self
+        weeklySub.addItem(genItem)
+        let openMaterial = NSMenuItem(title: "打开本周素材", action: #selector(openWeeklyMaterial), keyEquivalent: "")
+        openMaterial.target = self
+        weeklySub.addItem(openMaterial)
+        weeklyItem.submenu = weeklySub
         menu.addItem(idleItem)
         menu.addItem(.separator())
 
@@ -1542,6 +1586,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ctrl.onLanguageChanged = { [weak self] in
                 self?.wakeToActive(immediateRedraw: true)
             }
+            // 豆包（办公模式）· 2026-12-09：设置 → 系统 → 个人画像
+            ctrl.onOpenProfile = { [weak self] in
+                self?.openProfile()
+            }
             releaseOnClose(ctrl.window) { [weak self] in self?.settingsWindow = nil }
             settingsWindow = ctrl
         }
@@ -1594,6 +1642,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         FDIdle.shared.minutes = sender.tag == 0 ? -1 : sender.tag
         FDIdle.shared.reset()
         FD.log("空闲提醒改为 \(sender.tag == 0 ? "关闭" : "\(sender.tag) 分钟")")
+    }
+
+    @objc func openSearchPalace() {
+        MindPalace.shared.openSearch()
+    }
+
+    /// 豆包（办公模式）· 2026-12-09：打开个人画像面板
+    @objc func openProfile() {
+        presentProfile(firstRun: false)
+    }
+
+    private func presentProfile(firstRun: Bool) {
+        FDProfileWindowController.shared.onSaved = { [weak self] msg in
+            self?.overlayWindow.catView.showToast(text: msg)
+        }
+        FDProfileWindowController.shared.present(firstRun: firstRun)
+    }
+
+    @objc func generateWeekly() {
+        guard let f = FDWeekly.generate() else {
+            overlayWindow.catView.showToast(text: "周报生成失败，看日志")
+            return
+        }
+        overlayWindow.catView.showToast(text: "周报已生成：\(f.lastPathComponent)")
+        NSWorkspace.shared.open(f)
+    }
+
+    @objc func openWeeklyMaterial() {
+        let f = FDWeekly.materialFile()
+        if !FileManager.default.fileExists(atPath: f.path) {
+            _ = FDWeekly.appendMaterial("（本周第一条素材）", source: "手动")
+        }
+        NSWorkspace.shared.open(f)
     }
 
     @objc func showIdleNow() {

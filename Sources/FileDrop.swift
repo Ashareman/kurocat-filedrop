@@ -16,7 +16,11 @@ enum FD {
     static var desktop: URL { home.appendingPathComponent("Desktop") }
     static var clientRoot: URL { desktop.appendingPathComponent("客户项目") }
     /// 知识库路径来自 `~/.filedrop/vault.json` 的 path；没有就退回桌面的「知识库」
+    /// 豆包（办公模式）· 2026-12-09：`FILEDROP_VAULT` 只给命令行测试用，指向临时库，不动真实知识库
     static var vault: URL {
+        if let p = ProcessInfo.processInfo.environment["FILEDROP_VAULT"], !p.isEmpty {
+            return URL(fileURLWithPath: p)
+        }
         let cfg = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".filedrop/vault.json")
         if let d = try? Data(contentsOf: cfg),

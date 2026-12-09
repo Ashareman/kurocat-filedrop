@@ -1578,6 +1578,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     var getAutoStart: (() -> Bool)?
     var setAutoStart: ((Bool) -> Void)?
     var onLanguageChanged: (() -> Void)?
+    /// 豆包（办公模式）· 2026-12-09：系统页签里的「个人画像」入口
+    var onOpenProfile: (() -> Void)?
 
     private var activeTab: Int = 0
     private var skinPopup: NSPopUpButton?
@@ -2132,7 +2134,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 card.addSubview(pVolVal); purrValLabel = pVolVal
             }
         } else {
-            addCard(rows: 9) { card, rh in
+            addCard(rows: 10) { card, rh in
                 card.addSubview(makeLabel(tr("全屏应用上方置顶显示", "Always On Top Over Fullscreen", "Поверх полноэкранных приложений"), yPos: 3, width: 360))
                 let fsSw = makeSwitch(s.fullScreenOverlay, action: #selector(onToggleFullscreenOverlay), yPos: 3)
                 card.addSubview(fsSw); fullscreenOverlaySwitch = fsSw
@@ -2195,6 +2197,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 lgSeg.selectedSegment = AppLanguage.allCases.firstIndex(of: s.appLanguage) ?? 0
                 lgSeg.frame = NSRect(x: cardW - 16 - 230, y: r8 + 8, width: 230, height: 24)
                 card.addSubview(lgSeg); langSeg = lgSeg
+                addRowDivider(card, yPos: r8 + rh)
+
+                // 豆包（办公模式）· 2026-12-09：个人画像入口
+                let r9 = 3 + rh * 9
+                card.addSubview(makeLabel(tr("个人画像（组织架构 / 职业信息 / 学习目标）",
+                                             "Profile (org / career / learning goal)",
+                                             "Профиль (орг. структура / карьера / цель обучения)"), yPos: r9, width: 300))
+                let pfBtn = makeBtn(tr("编辑…", "Edit…", "Изменить…"),
+                                    variant: .secondary,
+                                    action: #selector(onTapProfile),
+                                    frame: NSRect(x: cardW - 16 - 84, y: r9 + 7, width: 84, height: 26),
+                                    fontSize: 12)
+                card.addSubview(pfBtn)
             }
         }
 
@@ -2273,6 +2288,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     @objc private func onTapSkinManager() {
         onOpenSkinManager?()
+    }
+
+    /// 豆包（办公模式）· 2026-12-09
+    @objc private func onTapProfile() {
+        onOpenProfile?()
     }
 
     @objc private func onKBSelected() {

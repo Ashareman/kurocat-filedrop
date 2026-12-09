@@ -1,0 +1,834 @@
+<!DOCTYPE html>
+<!--
+author: 豆包（办公模式）
+updated_by: 豆包（办公模式）
+updated: 2026-12-09
+说明：Event Horizon 风格「知识库」UI 网页原型，仅用于评估是否在 KuroCat（macOS Swift）落地；数据来自 KuroCat `--kb-export` 导出（155 篇笔记 / 6 个客户项目），未接入应用、不随应用分发。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>知识库 · Event Horizon 风格原型</title>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
+<style>
+:root{
+  --bg:#050908; --bg2:#070e0b; --line:#143527; --line2:#1f5a41;
+  --green:#3ddc84; --cyan:#5fe3d0; --amber:#f5c451; --red:#f0655a; --violet:#a78bfa;
+  --text:#e6f5ec; --text2:#8fb3a1; --text3:#5d7f6e;
+  --mono:"JetBrains Mono","SF Mono",Menlo,Consolas,"PingFang SC","Noto Sans Mono CJK SC","Microsoft YaHei",monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--text);font:12px/1.55 var(--mono);display:flex;flex-direction:column;overflow:hidden;-webkit-font-smoothing:antialiased}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:#17382b;border-radius:4px}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ── 顶栏 ── */
+.top{height:40px;flex:none;display:flex;align-items:stretch;border-bottom:1px solid var(--line);background:linear-gradient(#08110d,#050a08)}
+.brand{display:flex;align-items:center;gap:8px;padding:0 14px;border-right:1px solid var(--line);white-space:nowrap}
+.brand b{color:#eafff4;letter-spacing:1px}
+.brand i{width:9px;height:9px;border-radius:50%;background:#000;box-shadow:0 0 0 1.5px #ffb45e,0 0 10px 2px rgba(255,150,60,.7)}
+.tabs{display:flex;align-items:stretch}
+.tab{display:flex;align-items:center;gap:6px;padding:0 14px;color:var(--text2);cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap;letter-spacing:.5px;user-select:none}
+.tab:hover{color:var(--text);background:rgba(61,220,132,.05)}
+.tab.on{color:#eafff4;border-bottom-color:var(--green);background:rgba(61,220,132,.07)}
+.tab small{color:var(--text3);font-size:11px}
+.tab.side-on{color:#eafff4;border-bottom-color:var(--cyan)}
+.spacer{flex:1}
+.actions{display:flex;align-items:center;gap:6px;padding:0 12px}
+.btn{height:24px;padding:0 10px;border:1px solid var(--line2);background:transparent;color:var(--text2);font:inherit;cursor:pointer;border-radius:2px;white-space:nowrap}
+.btn:hover{color:#eafff4;border-color:var(--green);background:rgba(61,220,132,.08)}
+.btn.amber{color:var(--amber);border-color:#6b5320}
+.btn.amber:hover{background:rgba(245,196,81,.1);border-color:var(--amber)}
+
+/* ── 主体 ── */
+.body{flex:1;min-height:0;display:flex}
+.side{width:214px;flex:none;border-right:1px solid var(--line);background:#060c0a;overflow:auto;padding:6px 0 14px}
+.side h5{display:flex;align-items:center;gap:6px;padding:12px 12px 5px;color:var(--text3);font-size:10.5px;font-weight:500;letter-spacing:1.5px}
+.side h5 i{width:7px;height:7px;border-radius:50%}
+.side h5 small{margin-left:auto;color:var(--text3);font-size:10px}
+.row{display:flex;align-items:center;gap:9px;padding:7px 12px;cursor:pointer;border-left:2px solid transparent}
+.row:hover{background:rgba(61,220,132,.06)}
+.row.on{background:rgba(61,220,132,.1);border-left-color:var(--green)}
+.rm{flex:1;min-width:0}
+.nm{display:flex;align-items:center;gap:6px;color:var(--text);font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{color:var(--text3);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rr{display:flex;flex-direction:column;align-items:flex-end;gap:3px;flex:none}
+.cnt{color:var(--text3);font-size:10.5px}
+.badge{display:inline-block;padding:0 6px;height:16px;line-height:16px;border-radius:8px;background:var(--amber);color:#1a1303;font-size:10px;font-weight:700;white-space:nowrap}
+.dot{width:6px;height:6px;border-radius:50%;display:inline-block;flex:none}
+.dot.ok{background:var(--green);box-shadow:0 0 6px var(--green)}
+.dot.warn{background:var(--amber);box-shadow:0 0 6px var(--amber)}
+.planet{width:13px;height:13px;border-radius:50%;border:1.5px solid var(--c);position:relative;display:inline-block;flex:none;box-shadow:0 0 7px var(--c)}
+.planet:after{content:"";position:absolute;left:-5px;right:-5px;top:4px;height:4px;border:1px solid var(--c);border-radius:50%;transform:rotate(-18deg);opacity:.85}
+.frow{display:flex;align-items:center;gap:8px;padding:5px 12px;cursor:pointer;color:var(--text2)}
+.frow:hover{background:rgba(61,220,132,.06);color:var(--text)}
+.frow.on{color:#eafff4;background:rgba(61,220,132,.1)}
+.frow .fn{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+.view{flex:1;min-height:0;display:none;position:relative}
+.view.on{display:flex;flex-direction:column}
+.gbar{flex:none;padding:9px 14px 8px;border-bottom:1px solid var(--line);background:#060c0a}
+.gstat{color:var(--text2);font-size:11.5px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+.gstat b{color:#eafff4}
+.gstat .sep{color:var(--line2)}
+.grow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lab{color:var(--text3);font-size:10.5px;letter-spacing:1px;white-space:nowrap}
+.search{flex:1;min-width:180px;height:26px;border:1px solid var(--line2);background:#040806;color:var(--text);font:inherit;padding:0 10px;border-radius:2px;outline:none}
+.search:focus{border-color:var(--green);box-shadow:0 0 0 2px rgba(61,220,132,.12)}
+.pill{height:22px;padding:0 10px;border:1px solid var(--line2);border-radius:11px;background:transparent;color:var(--text2);font:inherit;font-size:11px;cursor:pointer;white-space:nowrap}
+.pill:hover{color:var(--text);border-color:var(--green)}
+.pill.on{background:#1c7a50;border-color:#1c7a50;color:#eafff4}
+.cwrap{flex:1;min-height:0;position:relative}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab}
+.legend{position:absolute;left:12px;bottom:10px;display:flex;gap:14px;align-items:center;color:var(--text3);font-size:10.5px;pointer-events:none;flex-wrap:wrap;max-width:calc(100% - 230px)}
+.legend span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.lg-hub{width:10px;height:10px;border-radius:50%;border:1.5px solid var(--cyan)}
+.lg-proj{width:16px;height:0;border-top:1.5px dashed var(--green)}
+.lg-link{width:16px;height:0;border-top:1px solid rgba(61,220,132,.5)}
+.lg-1{width:9px;height:9px;border-radius:2px;border:1.5px solid var(--cyan)}
+.lg-2{width:9px;height:9px;border-radius:2px;border:1.5px solid #f6d365}
+.tip{position:absolute;left:50%;top:12px;transform:translateX(-50%);padding:4px 10px;border:1px solid var(--line2);background:rgba(5,9,8,.9);color:var(--text2);font-size:11px;border-radius:2px;pointer-events:none;white-space:nowrap;transition:opacity .5s}
+
+/* ── 右侧详情 ── */
+.drawer{width:340px;flex:none;border-left:1px solid var(--line);background:#060c0a;overflow:auto;padding:14px 14px 28px}
+.d-title{display:flex;align-items:center;gap:9px;font-size:16px;font-weight:700;color:#eafff4}
+.d-sub{color:var(--text3);font-size:10.5px;margin-top:2px;word-break:break-all}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.chip{padding:1px 7px;border:1px solid var(--line2);border-radius:2px;color:var(--text2);font-size:10.5px;white-space:nowrap}
+.chip.on{border-color:var(--c,var(--green));color:var(--c,var(--green));background:rgba(61,220,132,.06)}
+.alert{border:1px solid;border-radius:3px;padding:8px 10px;margin-top:11px}
+.alert.amber{border-color:#6b5320;background:rgba(245,196,81,.07)}
+.alert.red{border-color:#6a2a25;background:rgba(240,101,90,.07)}
+.alert-h{font-weight:700;letter-spacing:.5px;margin-bottom:4px}
+.alert.amber .alert-h{color:var(--amber)}
+.alert.red .alert-h{color:var(--red)}
+.alert-h b{margin-left:4px}
+.todo,.risk{padding:5px 0 5px 0;border-top:1px solid rgba(255,255,255,.06)}
+.todo:first-of-type,.risk:first-of-type{border-top:none}
+.todo{cursor:pointer}
+.todo:hover .tx{color:#fff}
+.todo .box{color:var(--amber);margin-right:6px}
+.todo .tx{color:var(--text);font-weight:500}
+.todo .src,.risk{color:var(--text3);font-size:10.5px}
+.risk{color:#f3b3ad}
+.none{color:var(--text3);font-size:11px;padding:2px 0}
+section{margin-top:13px}
+section h4{display:flex;align-items:center;gap:8px;color:var(--green);font-size:11px;font-weight:700;letter-spacing:1px;padding-top:10px;border-top:1px solid var(--line)}
+section h4 small{color:var(--text3);font-weight:400;letter-spacing:0}
+.f{padding:6px 0 2px}
+.f .k{color:var(--text3);font-size:10.5px}
+.f .v{color:var(--text);word-break:break-word}
+.f.m .v{color:#3f5b4d}
+.bucket{margin-top:8px}
+.bk{color:var(--cyan);font-size:10.5px;letter-spacing:.5px;margin-bottom:2px}
+.req{padding:4px 0;border-top:1px solid #0c1f17}
+.req .rt{color:var(--text);font-weight:500}
+.req .rd{color:var(--text2);font-size:11px;word-break:break-word}
+.comm{padding:5px 0;border-top:1px solid #0c1f17}
+.comm .cd{color:var(--cyan);font-size:10.5px}
+.comm .cp{color:var(--text2);font-size:11px;word-break:break-word}
+.nrow{display:flex;align-items:center;gap:7px;padding:5px 0;border-top:1px solid #0c1f17;cursor:pointer}
+.nrow:hover .nt{color:#fff}
+.nrow .nt{flex:1;min-width:0;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nrow .nf{color:var(--text3);font-size:10px;white-space:nowrap}
+.nrow .dot.s{background:var(--green)}
+.nrow .dot.m{background:transparent;border:1px solid var(--text3)}
+.hintbox{margin-top:11px;padding:8px 10px;border:1px dashed var(--line2);color:var(--text2);font-size:11px;border-radius:3px}
+
+/* ── 总览 ── */
+.pad{padding:16px 18px 26px;overflow:auto;flex:1;min-height:0}
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.card{border:1px solid var(--line);background:var(--bg2);padding:10px 12px}
+.card .k{color:var(--text3);font-size:10px;letter-spacing:1.5px}
+.card .v{font-size:21px;font-weight:700;color:#eafff4;line-height:1.3}
+.card .v.warn{color:var(--amber)}
+.card .v.err{color:var(--red)}
+.card .s{color:var(--text3);font-size:10.5px}
+h3{color:var(--green);font-size:11px;letter-spacing:1.5px;font-weight:700;margin:18px 0 8px}
+.tbl{width:100%;border-collapse:collapse}
+.tbl th{color:var(--text3);font-weight:500;text-align:left;font-size:10.5px;letter-spacing:1px;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+.tbl td{padding:7px 8px;border-bottom:1px solid #0c1f17;white-space:nowrap}
+.tbl tbody tr{cursor:pointer}
+.tbl tbody tr:hover td{background:rgba(61,220,132,.06)}
+.tbl .num{text-align:right}
+.tbl .warn{color:var(--amber);font-weight:700}
+.tbl .stage{color:var(--text2);max-width:260px;overflow:hidden;text-overflow:ellipsis}
+.two{display:grid;grid-template-columns:1.25fr 1fr;gap:18px}
+
+/* ── 待办 ── */
+.tgroup{margin-top:12px;border:1px solid var(--line);background:var(--bg2)}
+.th{display:flex;align-items:center;gap:9px;padding:8px 12px;border-bottom:1px solid var(--line);cursor:pointer;font-weight:700;color:#eafff4}
+.th:hover{background:rgba(61,220,132,.05)}
+.th small{color:var(--text3);font-weight:400}
+.th .badge{margin-left:auto}
+.trow{display:flex;align-items:flex-start;gap:9px;padding:7px 12px;border-top:1px solid #0c1f17;cursor:pointer}
+.trow:hover{background:rgba(61,220,132,.05)}
+.trow .box{color:var(--amber);flex:none}
+.trow .tx{flex:1;color:var(--text)}
+.trow .src{color:var(--text3);font-size:10.5px;white-space:nowrap;max-width:36%;overflow:hidden;text-overflow:ellipsis}
+
+/* ── 时间线 ── */
+.tl-axis{position:relative;height:20px;margin-left:150px;border-bottom:1px solid var(--line)}
+.tl-axis span{position:absolute;top:2px;color:var(--text3);font-size:10px;transform:translateX(-50%);white-space:nowrap}
+.lane{display:flex;align-items:center;height:27px;border-bottom:1px solid #0c1f17}
+.lane .ln{width:150px;flex:none;padding-left:4px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lane .ln small{color:var(--text3)}
+.lane .tr{flex:1;position:relative;height:100%}
+.tick{position:absolute;top:8px;width:3px;height:11px;border-radius:1px;background:var(--green);opacity:.85;cursor:pointer}
+.tick:hover{opacity:1;box-shadow:0 0 6px var(--green);top:6px;height:15px}
+.tick.hub{background:var(--amber);height:15px;top:6px}
+
+/* ── 底栏 ── */
+.status{height:28px;flex:none;border-top:1px solid var(--line);background:#050a08;display:flex;align-items:center;gap:14px;padding:0 12px;color:var(--text2);font-size:11px;white-space:nowrap}
+.status b{color:#eafff4}
+.status .live{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 7px var(--green)}
+.status .tag{padding:0 7px;height:18px;line-height:18px;border:1px solid var(--line2);border-radius:2px;color:var(--text2)}
+.status .tag.amber{color:var(--amber);border-color:#6b5320}
+.toast{position:fixed;left:50%;bottom:44px;transform:translateX(-50%);padding:7px 14px;border:1px solid var(--green);background:rgba(5,9,8,.95);color:#eafff4;border-radius:3px;font-size:11.5px;opacity:0;pointer-events:none;transition:opacity .25s;z-index:9;white-space:nowrap}
+.toast.on{opacity:1}
+@media (max-width:1180px){.drawer{width:290px}.side{width:186px}.cards{grid-template-columns:repeat(2,1fr)}.two{grid-template-columns:1fr}}
+@media (max-width:900px){.side{display:none}.brand{display:none}}
+</style>
+</head>
+<body>
+
+<!-- ===== 顶栏 ===== -->
+<header class="top">
+  <div class="brand"><i></i><b>KUROCAT</b><span style="color:var(--text3)">知识库</span></div>
+  <nav class="tabs" id="sideTabs">
+    <div class="tab side-on" data-side="cust"><span>客户</span><small id="cntCust"></small></div>
+    <div class="tab" data-side="dir"><span>目录</span><small id="cntDir"></small></div>
+  </nav>
+  <nav class="tabs" id="mainTabs" style="margin-left:6px">
+    <div class="tab" data-view="overview"><span>总览</span></div>
+    <div class="tab on" data-view="graph"><span>知识图谱</span></div>
+    <div class="tab" data-view="todos"><span>待办</span><small id="cntTodo"></small></div>
+    <div class="tab" data-view="timeline"><span>时间线</span></div>
+  </nav>
+  <div class="spacer"></div>
+  <div class="actions">
+    <button class="btn" id="btnReload">重新读库</button>
+    <button class="btn" id="btnShot">截图</button>
+    <button class="btn amber" id="btnDemo">演示</button>
+    <button class="btn" id="btnInfo">说明</button>
+  </div>
+</header>
+
+<div class="body">
+  <!-- ===== 左侧：客户 / 目录 ===== -->
+  <aside class="side" id="side"></aside>
+
+  <main>
+    <!-- ===== 视图：知识图谱 ===== -->
+    <section class="view on" id="view-graph">
+      <div class="gbar">
+        <div class="gstat" id="gstat"></div>
+        <div class="grow">
+          <input class="search" id="q" placeholder="搜笔记名 / 路径（回车定位唯一结果）" spellcheck="false">
+          <span class="lab">类型</span>
+          <button class="pill on" data-type="all">全部</button>
+          <button class="pill" data-type="cust">客户</button>
+          <button class="pill" data-type="note">笔记</button>
+          <span class="lab" style="margin-left:6px">聚合</span>
+          <button class="pill on" data-cluster="none">无</button>
+          <button class="pill" data-cluster="cust">客户项目</button>
+          <button class="pill" data-cluster="folder">目录</button>
+        </div>
+      </div>
+      <div class="cwrap">
+        <canvas id="cv"></canvas>
+        <div class="tip" id="tip">点击节点看详情 · 滚轮缩放 · 拖动平移 · 双击看邻居 · Esc 回全图</div>
+        <div class="legend" id="legend">
+          <span><i class="lg-hub"></i>客户枢纽</span>
+          <span><i class="lg-proj"></i>同一客户项目</span>
+          <span><i class="lg-link"></i>双链</span>
+          <span><i class="lg-1"></i>选中后 1 跳</span>
+          <span><i class="lg-2"></i>2 跳</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== 视图：总览 ===== -->
+    <section class="view" id="view-overview"><div class="pad" id="overview"></div></section>
+
+    <!-- ===== 视图：待办 ===== -->
+    <section class="view" id="view-todos"><div class="pad" id="todos"></div></section>
+
+    <!-- ===== 视图：时间线 ===== -->
+    <section class="view" id="view-timeline"><div class="pad" id="timeline"></div></section>
+  </main>
+
+  <!-- ===== 右侧：详情 ===== -->
+  <aside class="drawer" id="drawer"></aside>
+</div>
+
+<!-- ===== 底栏 ===== -->
+<footer class="status">
+  <span class="live"></span><span>知识库 <b id="stNotes"></b> 篇</span>
+  <span>双链 <b id="stLinks"></b></span>
+  <span>客户项目 <b id="stCust"></b></span>
+  <span>待办 <b id="stTodo" style="color:var(--amber)"></b></span>
+  <span id="stFocus"></span>
+  <span class="spacer" style="flex:1"></span>
+  <span class="tag" id="stData"></span>
+  <span class="tag">原型 · 未接入应用</span>
+  <button class="btn" id="btnUni" style="height:20px">宇宙视图</button>
+</footer>
+<div class="toast" id="toast"></div>
+
+<script>
+'use strict';
+/* ===== 数据：KuroCat --kb-export 导出的真实索引（笔记 + 布局坐标 + 客户归集） ===== */
+const KB = {"customers":[{"comms":[{"date":"2025-11-11","form":"微信","point":"提供蓝牙 Controller/Host QDID 与 QN"},{"date":"2025-07-07","form":"工具记录","point":"PCAT 读取 NV 73849（LPA）"}],"groups":[{"fields":[{"label":"客户代号 / 全称","missing":false,"value":"BBPOS"},{"label":"行业 / 产品形态","missing":false,"value":"支付终端/POS（待确认）"},{"label":"国家 / 地区（目标市场）","missing":false,"value":"待确认（海外为主？）"},{"label":"关键联系人 / 联系方式","missing":false,"value":"Sean Zhang（客户侧技术，负责认证/协议对接）"},{"label":"决策链","missing":true,"value":""},{"label":"技术能力","missing":false,"value":"较强——有自建编译环境、自研整机、需自行申报 BQB"},{"label":"成立时间","missing":true,"value":""},{"label":"公司地址","missing":true,"value":""},{"label":"官网","missing":true,"value":""},{"label":"年营业额","missing":true,"value":""},{"label":"经营模式","missing":true,"value":""},{"label":"主营产品","missing":true,"value":""},{"label":"主力市场","missing":true,"value":""},{"label":"研发人力","missing":true,"value":""},{"label":"安卓开发经验","missing":true,"value":""},{"label":"立项背景","missing":true,"value":""}],"hint":"评估表「基本信息 · 客户信息」","title":"客户信息"},{"fields":[{"label":"年均出货量 / 年用量","missing":true,"value":""},{"label":"生命周期","missing":true,"value":""},{"label":"市场区域","missing":true,"value":""},{"label":"市场容量","missing":true,"value":""},{"label":"终端产品形态","missing":false,"value":"支付终端 / POS（据产品线命名 WISEPOS 推断，待确认）"},{"label":"产品关键特性","missing":true,"value":""},{"label":"关键技术难点","missing":true,"value":""},{"label":"一供 / 二供与竞品","missing":true,"value":""}],"hint":"评估表「客户项目机会」","title":"客户项目机会"},{"fields":[{"label":"主用产品线（库内）","missing":false,"value":"SOC"},{"label":"芯片平台 / 主用平台","missing":false,"value":"高通 trinket / QCM6125（BSP SC139-W-22-V0），工程代号 bbpos"},{"label":"频段 / 区域","missing":true,"value":""},{"label":"存储配置","missing":true,"value":""},{"label":"天线","missing":true,"value":""},{"label":"操作系统","missing":true,"value":""},{"label":"接口 / 封装 / 供电","missing":true,"value":""},{"label":"SIM / eSIM","missing":true,"value":""},{"label":"其它特殊要求","missing":true,"value":""}],"hint":"评估表「项目选型」「客户目标产品信息」","title":"项目选型 / 目标产品"},{"fields":[{"label":"当前阶段","missing":false,"value":"8 量产 / 版本迭代"},{"label":"ROM 版本线 / 交付产品","missing":true,"value":""},{"label":"试产 / 量产节点","missing":true,"value":""},{"label":"信息来源","missing":false,"value":"OneNote 笔记本「工作/BBPOS.one」导出（2026-11-19），工程代号与 ROM 版本串来自编译日志"},{"label":"置信度","missing":false,"value":"中"},{"label":"档案状态","missing":false,"value":"草稿"}],"hint":"评估表「项目计划」「交付产品」","title":"项目计划与交付"}],"hub":101,"key":"BBPOS","ledger":[{"label":"主用平台","value":"高通 trinket / QCM6125（BSP SC139-W-22-V0），工程代号 bbpos"},{"label":"产品线","value":"SOC 智能模组"},{"label":"阶段","value":"8 量产 / 持续版本迭代（2025-11 仍在维护）"},{"label":"ROM 版本线","value":"BBPOS_WISEPOS_CFD01.0.0.1.*"},{"label":"关联客户/项目","value":"艾体 Q390（用 LC610N / MTC 线，与本客户关系待确认）"}],"line":"MCS","mentions":[0,1,2,12,18,22,45,84,107,126,127,150,153],"names":["BBPOS"],"rawLine":"SOC","reqs":[{"rows":[{"detail":"客户需要蓝牙 Controller + Host 两套 QDID/QN；我们首轮只给 controller，客户追问后才补 host：笔记-蓝牙QN与QDID申报号码","note":58,"topic":"BQB 认证"},{"detail":"新规需改 BDF 功能位，改后重测：笔记-SRRC新规BDF配置改动点","note":46,"topic":"SRRC"}],"title":"认证需求"},{"rows":[{"detail":"客户在自己环境编译，曾因缺 efuse.md5sum 报错：排查-编译报efuse错误","note":89,"topic":"自建编译"},{"detail":"量产固件需走完整 unlock → disable-verity → remount：笔记-adb权限解锁与完全remount流程","note":47,"topic":"解锁/调试"},{"detail":"ILITEK ILI9882U，固件推送路径已确认：笔记-触摸TP固件版本与升级失败","note":60,"topic":"TP 触摸"}],"title":"软件需求"}],"risk":"低","risks":["2026-11-19 用户确认：该客户当前风险不高。 以下为长期注意点。","客户自建编译环境：任何交付文件缺失都会变成\"编译不过\"，交付前必须按清单核对（尤其安全相关文件）。","认证与固件强绑定：客户自行改固件/BDF 会影响 SRRC/BQB 状态，需在交付说明里写明。","客户技术能力强：会追问到 controller/host 这种细节层级，答复前必须确认口径，不能只给半套信息。","平台 W 版本 GNSS 疑点：若客户产品依赖定位，需先确认该 BSP 是否支持 GNSS。"],"source":"OneNote 笔记本「工作/BBPOS.one」导出（2026-11-19），工程代号与 ROM 版本串来自编译日志","stage":"8 量产 / 版本迭代","status":"草稿","strong":[20,30,46,47,57,58,60,89,91,96,97,98,99,108],"todos":[{"note":101,"source":"客户页 · 待确认","text":"客户行业与产品形态（POS？WISEPOS 系列？）"},{"note":101,"source":"客户页 · 待确认","text":"量产机型与量级"},{"note":101,"source":"客户页 · 待确认","text":"与「艾体 Q390」的关系（同一客户的不同项目？还是不同客户？）"},{"note":101,"source":"客户页 · 待确认","text":"是否还有 MBB / MTC 线的在研项目"},{"note":89,"source":"排查-编译报efuse错误","text":"《BSP 交付说明》增加必检项：device/qcom/trinket/bbpos/efuse.md5sum 等安全相关文件"},{"note":45,"source":"笔记-SOC整包编译命令与代码提交流程","text":"bbpos_build_all.sh -h 的完整帮助输出"}],"updated":"2026-11-19"},{"comms":[],"groups":[{"fields":[{"label":"客户代号 / 全称","missing":false,"value":"Breville（内部常称「咖啡机项目」）"},{"label":"行业 / 产品形态","missing":false,"value":"智能厨电 / 咖啡机"},{"label":"国家 / 地区（目标市场）","missing":true,"value":""},{"label":"关键联系人 / 联系方式","missing":true,"value":""},{"label":"决策链","missing":true,"value":""},{"label":"技术能力","missing":false,"value":"中上——能做到基带级原理图评审、二供 PCB 导入、ESD 整改"},{"label":"成立时间","missing":true,"value":""},{"label":"公司地址","missing":true,"value":""},{"label":"官网","missing":true,"value":""},{"label":"年营业额","missing":true,"value":""},{"label":"经营模式","missing":true,"value":""},{"label":"主营产品","missing":true,"value":""},{"label":"主力市场","missing":true,"value":""},{"label":"研发人力","missing":true,"value":""},{"label":"安卓开发经验","missing":true,"value":""},{"label":"立项背景","missing":true,"value":""}],"hint":"评估表「基本信息 · 客户信息」","title":"客户信息"},{"fields":[{"label":"年均出货量 / 年用量","missing":true,"value":""},{"label":"生命周期","missing":true,"value":""},{"label":"市场区域","missing":true,"value":""},{"label":"市场容量","missing":true,"value":""},{"label":"终端产品形态","missing":false,"value":"智能厨电，咖啡机为主"},{"label":"产品关键特性","missing":true,"value":""},{"label":"关键技术难点","missing":true,"value":""},{"label":"一供 / 二供与竞品","missing":false,"value":"二供 PCB 导入计划拉通"}],"hint":"评估表「客户项目机会」","title":"客户项目机会"},{"fields":[{"label":"主用产品线（库内）","missing":false,"value":"SOC"},{"label":"芯片平台 / 主用平台","missing":true,"value":""},{"label":"频段 / 区域","missing":true,"value":""},{"label":"存储配置","missing":true,"value":""},{"label":"天线","missing":true,"value":""},{"label":"操作系统","missing":true,"value":""},{"label":"接口 / 封装 / 供电","missing":true,"value":""},{"label":"SIM / eSIM","missing":true,"value":""},{"label":"其它特殊要求","missing":true,"value":""}],"hint":"评估表「项目选型」「客户目标产品信息」","title":"项目选型 / 目标产品"},{"fields":[{"label":"当前阶段","missing":false,"value":"原理图评审 → 试产导入"},{"label":"ROM 版本线 / 交付产品","missing":true,"value":""},{"label":"试产 / 量产节点","missing":true,"value":""},{"label":"信息来源","missing":false,"value":"飞书标签群「Breville」+「姜涛」（2026-11-23 经 lark-cli 拉取会话清单）"},{"label":"置信度","missing":false,"value":"中"},{"label":"档案状态","missing":false,"value":"草稿"}],"hint":"评估表「项目计划」「交付产品」","title":"项目计划与交付"}],"hub":102,"key":"Breville","ledger":[{"label":"咖啡机 SC126-W","value":"SC126-W · 基带原理图评审阶段 · MC0353-239【Breville】【智能厨电】【咖啡机项目】【SC126-W】原理图评审-基带、咖啡机项目SC126-W"},{"label":"咖啡机 SQ806-W","value":"SQ806-W · 试产导入（二供 PCB） · SQ806-W二供pcb导入计划拉通、SQ806-W-00-00版本"},{"label":"SQ806-W ESD 打屏问题","value":"SQ806-W · 开放问题 · Breville 咖啡机项目SQ806-W ESD 导致LCD短暂花屏问题讨论"}],"line":"MCS","mentions":[1,18,111],"names":["Breville","铂富","咖啡机项目"],"rawLine":"SOC","reqs":[{"rows":[{"detail":"基带部分评审，评审单号 MC0353-239：进行中","note":-1,"topic":"SC126-W 原理图评审"},{"detail":"二供 PCB 导入计划拉通：进行中","note":-1,"topic":"SQ806-W 二供 PCB 导入"},{"detail":"ESD 打屏后 LCD 短暂花屏，需定位整改方案：未闭环","note":-1,"topic":"ESD 导致 LCD 花屏"}],"title":"硬件需求"}],"risk":"中","risks":["ESD 打屏问题没有定论：交付前必须复核 ESD 整改与屏蔽方案，不能只改软件掩盖。","双平台并行（SC126-W 与 SQ806-W）：文档和固件里必须写清型号，避免串版。","二供导入会影响一致性：二供 PCB 上线后需重新确认射频/ESD 表现是否与一供一致。","客户量级、验收标准、决策链仍未知，不能据此做交期承诺。"],"source":"飞书标签群「Breville」+「姜涛」（2026-11-23 经 lark-cli 拉取会话清单）","stage":"原理图评审 → 试产导入","status":"草稿","strong":[],"todos":[{"note":102,"source":"客户页 · 待确认","text":"客户代码 / 正式全称与主体"},{"note":102,"source":"客户页 · 待确认","text":"量产机型与年用量"},{"note":102,"source":"客户页 · 待确认","text":"关键联系人与决策链"},{"note":102,"source":"客户页 · 待确认","text":"SC126-W 与 SQ806-W 是同一机型的两代，还是两款并行产品"}],"updated":"2026-11-23"},{"comms":[],"groups":[{"fields":[{"label":"客户代号 / 全称","missing":false,"value":"辰松"},{"label":"行业 / 产品形态","missing":false,"value":"运动码表 / 可穿戴"},{"label":"国家 / 地区（目标市场）","missing":true,"value":""},{"label":"关键联系人 / 联系方式","missing":true,"value":""},{"label":"决策链","missing":false,"value":"待确认（有「辰松 前端对齐」「辰松内部沟通群」）"},{"label":"技术能力","missing":false,"value":"中上——能自测射频、做产线测试内容对齐、给传感器选型意见"},{"label":"成立时间","missing":true,"value":""},{"label":"公司地址","missing":true,"value":""},{"label":"官网","missing":true,"value":""},{"label":"年营业额","missing":true,"value":""},{"label":"经营模式","missing":true,"value":""},{"label":"主营产品","missing":true,"value":""},{"label":"主力市场","missing":true,"value":""},{"label":"研发人力","missing":true,"value":""},{"label":"安卓开发经验","missing":true,"value":""},{"label":"立项背景","missing":true,"value":""}],"hint":"评估表「基本信息 · 客户信息」","title":"客户信息"},{"fields":[{"label":"年均出货量 / 年用量","missing":true,"value":""},{"label":"生命周期","missing":true,"value":""},{"label":"市场区域","missing":true,"value":""},{"label":"市场容量","missing":true,"value":""},{"label":"终端产品形态","missing":false,"value":"运动码表（bike computer）整机"},{"label":"产品关键特性","missing":true,"value":""},{"label":"关键技术难点","missing":true,"value":""},{"label":"一供 / 二供与竞品","missing":true,"value":""}],"hint":"评估表「客户项目机会」","title":"客户项目机会"},{"fields":[{"label":"主用产品线（库内）","missing":false,"value":"SOC"},{"label":"芯片平台 / 主用平台","missing":true,"value":""},{"label":"频段 / 区域","missing":true,"value":""},{"label":"存储配置","missing":true,"value":""},{"label":"天线","missing":true,"value":""},{"label":"操作系统","missing":true,"value":""},{"label":"接口 / 封装 / 供电","missing":true,"value":""},{"label":"SIM / eSIM","missing":true,"value":""},{"label":"其它特殊要求","missing":true,"value":""}],"hint":"评估表「项目选型」「客户目标产品信息」","title":"项目选型 / 目标产品"},{"fields":[{"label":"当前阶段","missing":false,"value":"试产（11-25 试产版本对齐）"},{"label":"ROM 版本线 / 交付产品","missing":true,"value":""},{"label":"试产 / 量产节点","missing":true,"value":""},{"label":"信息来源","missing":false,"value":"飞书标签群「辰松」（2026-11-23 经 lark-cli 拉取，30 个会话）"},{"label":"置信度","missing":false,"value":"中"},{"label":"档案状态","missing":false,"value":"草稿"}],"hint":"评估表「项目计划」「交付产品」","title":"项目计划与交付"}],"hub":106,"key":"辰松","ledger":[{"label":"码表整机项目","value":"SN208 · 试产（SN208 11-25试产版本对齐）"},{"label":"传感器子系统","value":"SN208 · IMU / 地磁 / 气压计选型与工厂校准沟通中"},{"label":"BLE 通信","value":"SN208 · 连接失败 / 延迟问题开放"},{"label":"WiFi","value":"SN208 · 问题讨论中"},{"label":"电源效率","value":"SN208 · 优化中（另有 60%~70% 电量区间反复停重启充问题）"},{"label":"射频","value":"SN208 · 补充测试安排"}],"line":"MCS","mentions":[1,153],"names":["辰松","SN208","码表项目"],"rawLine":"SOC","reqs":[{"rows":[{"detail":"两个独立问题群，含 BT 需求上库到对外代码仓库：开放","note":-1,"topic":"BLE 连接失败/延迟"},{"detail":"SN208 USB 识别 ADB 异常：开放","note":-1,"topic":"USB/ADB"},{"detail":"广和通 audio 沟通：待确认","note":-1,"topic":"音频"},{"detail":"硬件版本适配需求群：进行中","note":-1,"topic":"硬件版本适配"}],"title":"软件需求"},{"rows":[{"detail":"型号料号确认 + 高通工厂校准流程：进行中","note":-1,"topic":"IMU/MAG/气压计"},{"detail":"电量 60%~70% 区间反复停/重启充，初判电阻不良：定位中","note":-1,"topic":"充电异常"}],"title":"硬件需求"},{"rows":[{"detail":"码表单板产线测试内容对齐：进行中","note":-1,"topic":"产线测试"}],"title":"测试需求"}],"risk":"中","risks":["问题密度最高（30 个群）：BLE、WiFi、充电、USB、射频同时开放，试产前必须收敛，否则会带病量产。","充电异常涉及硬件（电阻不良）：不要按软件问题处理，先拿到硬件版别与阻值实测。","传感器跨三方（辰松 + 广和通 + 高通工厂校准）：校准口径必须书面统一，口头对齐易反复。","对外代码仓库已开：BT 需求上库后改动即对外可见，交付前需按清单核对。","客户量级、验收标准未知。"],"source":"飞书标签群「辰松」（2026-11-23 经 lark-cli 拉取，30 个会话）","stage":"试产（11-25 试产版本对齐）","status":"草稿","strong":[],"todos":[{"note":106,"source":"客户页 · 待确认","text":"客户正式全称与主体"},{"note":106,"source":"客户页 · 待确认","text":"年用量与量产时间点"},{"note":106,"source":"客户页 · 待确认","text":"关键联系人与决策链"},{"note":106,"source":"客户页 · 待确认","text":"SN208 是高通哪个平台的具体版本（BSP / 版本串）"}],"updated":"2026-11-23"},{"comms":[],"groups":[{"fields":[{"label":"客户代号 / 全称","missing":false,"value":"信雅达（英文常作 Sunyard，待确认）"},{"label":"行业 / 产品形态","missing":false,"value":"金融 IT / 支付终端（待确认）"},{"label":"国家 / 地区（目标市场）","missing":true,"value":""},{"label":"关键联系人 / 联系方式","missing":true,"value":""},{"label":"决策链","missing":true,"value":""},{"label":"技术能力","missing":true,"value":""},{"label":"成立时间","missing":true,"value":""},{"label":"公司地址","missing":true,"value":""},{"label":"官网","missing":true,"value":""},{"label":"年营业额","missing":true,"value":""},{"label":"经营模式","missing":true,"value":""},{"label":"主营产品","missing":true,"value":""},{"label":"主力市场","missing":true,"value":""},{"label":"研发人力","missing":true,"value":""},{"label":"安卓开发经验","missing":true,"value":""},{"label":"立项背景","missing":true,"value":""}],"hint":"评估表「基本信息 · 客户信息」","title":"客户信息"},{"fields":[{"label":"年均出货量 / 年用量","missing":true,"value":""},{"label":"生命周期","missing":true,"value":""},{"label":"市场区域","missing":true,"value":""},{"label":"市场容量","missing":true,"value":""},{"label":"终端产品形态","missing":false,"value":"金融 IT / 支付终端（待确认）"},{"label":"产品关键特性","missing":true,"value":""},{"label":"关键技术难点","missing":true,"value":""},{"label":"一供 / 二供与竞品","missing":true,"value":""}],"hint":"评估表「客户项目机会」","title":"客户项目机会"},{"fields":[{"label":"主用产品线（库内）","missing":false,"value":"MTC"},{"label":"芯片平台 / 主用平台","missing":false,"value":"8910（具体模组型号待确认）"},{"label":"频段 / 区域","missing":true,"value":""},{"label":"存储配置","missing":true,"value":""},{"label":"天线","missing":true,"value":""},{"label":"操作系统","missing":true,"value":""},{"label":"接口 / 封装 / 供电","missing":true,"value":""},{"label":"SIM / eSIM","missing":true,"value":""},{"label":"其它特殊要求","missing":true,"value":""}],"hint":"评估表「项目选型」「客户目标产品信息」","title":"项目选型 / 目标产品"},{"fields":[{"label":"当前阶段","missing":false,"value":"支持中"},{"label":"ROM 版本线 / 交付产品","missing":true,"value":""},{"label":"试产 / 量产节点","missing":true,"value":""},{"label":"信息来源","missing":false,"value":"飞书标签群「姜涛」（2026-11-23 经 lark-cli 拉取，仅 1 个项目会话）"},{"label":"置信度","missing":false,"value":"低"},{"label":"档案状态","missing":false,"value":"草稿"}],"hint":"评估表「项目计划」「交付产品」","title":"项目计划与交付"}],"hub":103,"key":"信雅达","ledger":[{"label":"8910 项目技术支持","value":"8910 · 支持中 · 信雅达8910项目技术支持"}],"line":"MTC","mentions":[],"names":["信雅达","Sunyard"],"rawLine":"MTC","reqs":[],"risk":"待确认","risks":[],"source":"飞书标签群「姜涛」（2026-11-23 经 lark-cli 拉取，仅 1 个项目会话）","stage":"支持中","status":"草稿","strong":[],"todos":[{"note":103,"source":"客户页 · 待确认","text":"具体模组型号（8910 是芯片平台还是模组型号）"},{"note":103,"source":"客户页 · 待确认","text":"项目内容：新项目选型？已有项目问题支持？"},{"note":103,"source":"客户页 · 待确认","text":"客户主体全称与年用量"},{"note":103,"source":"客户页 · 待确认","text":"关键联系人与决策链"},{"note":103,"source":"客户页 · 待确认","text":"与「商雅达」是否为关联公司（名字相近，需确认，避免档案串号）"}],"updated":"2026-11-23"},{"comms":[],"groups":[{"fields":[{"label":"客户代号 / 全称","missing":false,"value":"商雅达"},{"label":"行业 / 产品形态","missing":true,"value":""},{"label":"国家 / 地区（目标市场）","missing":true,"value":""},{"label":"关键联系人 / 联系方式","missing":true,"value":""},{"label":"决策链","missing":true,"value":""},{"label":"技术能力","missing":true,"value":""},{"label":"成立时间","missing":true,"value":""},{"label":"公司地址","missing":true,"value":""},{"label":"官网","missing":true,"value":""},{"label":"年营业额","missing":true,"value":""},{"label":"经营模式","missing":true,"value":""},{"label":"主营产品","missing":true,"value":""},{"label":"主力市场","missing":true,"value":""},{"label":"研发人力","missing":true,"value":""},{"label":"安卓开发经验","missing":true,"value":""},{"label":"立项背景","missing":true,"value":""}],"hint":"评估表「基本信息 · 客户信息」","title":"客户信息"},{"fields":[{"label":"年均出货量 / 年用量","missing":true,"value":""},{"label":"生命周期","missing":true,"value":""},{"label":"市场区域","missing":true,"value":""},{"label":"市场容量","missing":true,"value":""},{"label":"终端产品形态","missing":true,"value":""},{"label":"产品关键特性","missing":true,"value":""},{"label":"关键技术难点","missing":true,"value":""},{"label":"一供 / 二供与竞品","missing":true,"value":""}],"hint":"评估表「客户项目机会」","title":"客户项目机会"},{"fields":[{"label":"主用产品线（库内）","missing":false,"value":"MTC"},{"label":"芯片平台 / 主用平台","missing":false,"value":"CAT1 系列，具体型号待确认"},{"label":"频段 / 区域","missing":true,"value":""},{"label":"存储配置","missing":true,"value":""},{"label":"天线","missing":true,"value":""},{"label":"操作系统","missing":true,"value":""},{"label":"接口 / 封装 / 供电","missing":true,"value":""},{"label":"SIM / eSIM","missing":true,"value":""},{"label":"其它特殊要求","missing":true,"value":""}],"hint":"评估表「项目选型」「客户目标产品信息」","title":"项目选型 / 目标产品"},{"fields":[{"label":"当前阶段","missing":false,"value":"支持中"},{"label":"ROM 版本线 / 交付产品","missing":true,"value":""},{"label":"试产 / 量产节点","missing":true,"value":""},{"label":"信息来源","missing":false,"value":"飞书标签群「姜涛」（2026-11-23 经 lark-cli 拉取，仅 1 个项目会话）"},{"label":"置信度","missing":false,"value":"低"},{"label":"档案状态","missing":false,"value":"草稿"}],"hint":"评估表「项目计划」「交付产品」","title":"项目计划与交付"}],"hub":104,"key":"商雅达","ledger":[{"label":"CAT1 项目支持","value":"CAT1（型号待确认） · 支持中 · 商雅达 CAT1项目支持"}],"line":"MTC","mentions":[127],"names":["商雅达"],"rawLine":"MTC","reqs":[],"risk":"待确认","risks":[],"source":"飞书标签群「姜涛」（2026-11-23 经 lark-cli 拉取，仅 1 个项目会话）","stage":"支持中","status":"草稿","strong":[94],"todos":[{"note":104,"source":"客户页 · 待确认","text":"具体 CAT1 型号（如 L610 / LC610N 系列中的哪一款）"},{"note":104,"source":"客户页 · 待确认","text":"项目内容与应用场景"},{"note":104,"source":"客户页 · 待确认","text":"客户主体全称与年用量"},{"note":104,"source":"客户页 · 待确认","text":"关键联系人与决策链"},{"note":104,"source":"客户页 · 待确认","text":"与「信雅达」是否有关联（名字相近，需确认，避免档案串号）"}],"updated":"2026-11-23"},{"comms":[{"date":"2024-04-22","form":"邮件（草稿）","point":"Q390 版本 06.84.04：OTA、PDP 激活、分区表 06.84.03"},{"date":"2023 下半年","form":"问题复盘","point":"印度卡无法注网：异步激活→双 PDP→回退，最终 06.86.46.32"},{"date":"2022-04","form":"问题反馈","point":"印度 DNS 解析到不可达 IPv6"}],"groups":[{"fields":[{"label":"客户代号 / 全称","missing":false,"value":"艾体威尔（内部常简称「艾体」）"},{"label":"行业 / 产品形态","missing":false,"value":"支付终端"},{"label":"国家 / 地区（目标市场）","missing":false,"value":"国内 + 印度（明确有印度本地运营商卡与 APN 要求）"},{"label":"关键联系人 / 联系方式","missing":true,"value":""},{"label":"决策链","missing":true,"value":""},{"label":"技术能力","missing":false,"value":"中上——能自己抓日志、改 APP 侧逻辑、按运营商要求调 APN"},{"label":"成立时间","missing":true,"value":""},{"label":"公司地址","missing":true,"value":""},{"label":"官网","missing":true,"value":""},{"label":"年营业额","missing":true,"value":""},{"label":"经营模式","missing":true,"value":""},{"label":"主营产品","missing":true,"value":""},{"label":"主力市场","missing":true,"value":""},{"label":"研发人力","missing":true,"value":""},{"label":"安卓开发经验","missing":true,"value":""},{"label":"立项背景","missing":true,"value":""}],"hint":"评估表「基本信息 · 客户信息」","title":"客户信息"},{"fields":[{"label":"年均出货量 / 年用量","missing":true,"value":""},{"label":"生命周期","missing":true,"value":""},{"label":"市场区域","missing":true,"value":""},{"label":"市场容量","missing":true,"value":""},{"label":"终端产品形态","missing":false,"value":"支付终端 / 智能终端（待确认）"},{"label":"产品关键特性","missing":true,"value":""},{"label":"关键技术难点","missing":true,"value":""},{"label":"一供 / 二供与竞品","missing":true,"value":""}],"hint":"评估表「客户项目机会」","title":"客户项目机会"},{"fields":[{"label":"主用产品线（库内）","missing":false,"value":"MTC"},{"label":"芯片平台 / 主用平台","missing":true,"value":""},{"label":"频段 / 区域","missing":true,"value":""},{"label":"存储配置","missing":true,"value":""},{"label":"天线","missing":true,"value":""},{"label":"操作系统","missing":true,"value":""},{"label":"接口 / 封装 / 供电","missing":true,"value":""},{"label":"SIM / eSIM","missing":true,"value":""},{"label":"其它特殊要求","missing":true,"value":""}],"hint":"评估表「项目选型」「客户目标产品信息」","title":"项目选型 / 目标产品"},{"fields":[{"label":"当前阶段","missing":false,"value":"8 量产 / 版本迭代"},{"label":"ROM 版本线 / 交付产品","missing":true,"value":""},{"label":"试产 / 量产节点","missing":true,"value":""},{"label":"信息来源","missing":false,"value":"OneNote《艾体 Q390》页 + KPI 工作文档《艾体威尔 印度问题》（2026-11-19 导入）"},{"label":"置信度","missing":false,"value":"中"},{"label":"档案状态","missing":false,"value":"草稿"}],"hint":"评估表「项目计划」「交付产品」","title":"项目计划与交付"}],"hub":105,"key":"艾体威尔","ledger":[{"label":"Q390（整机项目，模块 LC610N）","value":"MTC · 2024-04 起 · 06.57.12 → 06.84.04（分区表参考 06.84.03） · 量产 / 版本迭代 · 支持-艾体Q390-20240422-版本发布邮件草稿"},{"label":"L610-CN-60-90","value":"MTC · 2022-04 起 · 06.70.28（改为 IPv4 单栈同步激活） · 在用 · 笔记-艾体威尔印度问题"},{"label":"L610-CN-66-38（新 PA 型号）","value":"MTC · 2022–2023 · 06.86.46.29（存在 APN 错误）→ 06.86.46.32（修复） · 在用 · 笔记-艾体威尔印度问题"}],"line":"MTC","mentions":[1,127],"names":["艾体威尔","艾体","Aitewell"],"rawLine":"MTC","reqs":[{"rows":[{"detail":"印度 DNS 解析异常：解析到 IPv6 地址但实际不可达：竞品为 IPv4 单栈，故在 06.70.28 改为只能同步单栈激活","note":-1,"topic":"2022-04"},{"detail":"印度部分卡无法注网：模块 APN 与运营商要求不一致，且查不到哪里配错：临时方案：改异步激活、APP 侧手动配 APN","note":-1,"topic":"2023 下半年"},{"detail":"客户反馈异步激活会激活两个 PDP、拿到两个 IP，担心流量与资费：异步方案被否，必须单 IP","note":-1,"topic":"之后"},{"detail":"APN 配置错误的根因是 2022 年限制同步单栈 IPv4 的改动：回退 PDP 激活改动","note":-1,"topic":"定位"},{"detail":"版本差异：06.70.26 无此问题；06.86.46.29 有；升级到 06.86.46.32 解决：以 06.86.46.32 为交付基线","note":-1,"topic":"收尾"},{"detail":"客户明确要求支持 OTA 升级","note":-1,"topic":"关键需求与历史结论"},{"detail":"该版本合入了 PDP 激活相关改动","note":-1,"topic":"关键需求与历史结论"},{"detail":"发版必须写清：版本号 + 基线 + 分区表 + 升级方式（见 笔记-固件版本发布交付清单）","note":-1,"topic":"关键需求与历史结论"}],"title":"软件需求"},{"rows":[{"detail":"新 PA 型号 L610-CN-66-38 基于 06.70.28 迭代，合入同一改动：—","note":-1,"topic":"2022–2023"}],"title":"其它需求与交互"}],"risk":"低","risks":["2026-11-19 用户确认：该客户当前风险不高。 以下为历史雷区，写作「注意点」而非「当前风险」。","PDP 激活改动是这个客户的历史雷区：任何触及激活方式的改动，都要同时验证\"单 IP/单 PDP\"与\"印度 APN\"两个约束，否则会二次翻车。","海外运营商卡差异大：印度卡带 APN 强制要求，国内标准流程不一定适用。","型号并行：LC610N（Q390）与 L610-CN 系列同时存在，版本文档里必须写清型号，避免刷错。","信息缺口：客户量级、验收标准、当前主力项目仍未知，不能据此做承诺。"],"source":"OneNote《艾体 Q390》页 + KPI 工作文档《艾体威尔 印度问题》（2026-11-19 导入）","stage":"8 量产 / 版本迭代","status":"草稿","strong":[12,83,95,107],"todos":[{"note":105,"source":"承诺与待办 · 2024-04-22 · 我方","text":"Q390 版本 06.84.04 发版说明"}],"updated":"2026-11-19"}],"generated":1796791968,"notes":[{"deg":14,"folder":"00_收件箱","i":0,"mtime":1796294194,"out":[],"rel":"00_收件箱/2026-12-03.md","title":"2026-12-03","x":598.6436736194946,"y":536.8384906005332},{"deg":4,"folder":"00_收件箱","i":1,"mtime":1796377615,"out":[],"rel":"00_收件箱/2026-12-04.md","title":"2026-12-04","x":-88.36827293292777,"y":476.57309226306427},{"deg":1,"folder":"00_收件箱","i":2,"mtime":1796732547,"out":[],"rel":"00_收件箱/2026-12-08.md","title":"2026-12-08","x":520.1273548170611,"y":617.05775387647},{"deg":0,"folder":"00_收件箱","i":3,"mtime":1796781836,"out":[],"rel":"00_收件箱/剪藏待办.md","title":"剪藏待办","x":964.5664738429605,"y":68.9414660032744},{"deg":0,"folder":"00_收件箱","i":4,"mtime":1796652783,"out":[],"rel":"00_收件箱/周报素材/2026-W50.md","title":"2026-W50","x":966.7535921520939,"y":22.997831583586958},{"deg":3,"folder":"00_收件箱","i":5,"mtime":1795069836,"out":[130,154],"rel":"00_收件箱/收件箱说明.md","title":"收件箱说明","x":-442.2986681901125,"y":-114.09872832293593},{"deg":5,"folder":"01_产品线","i":6,"mtime":1795069745,"out":[109,62,116],"rel":"01_产品线/AIC_AI算力模组/_AIC_AI算力模组_MOC.md","title":"_AIC_AI算力模组_MOC","x":-168.15848232187145,"y":-315.77049716482435},{"deg":5,"folder":"01_产品线","i":7,"mtime":1795069745,"out":[62,88,116],"rel":"01_产品线/MBB_移动宽带/_MBB_移动宽带_MOC.md","title":"_MBB_移动宽带_MOC","x":-36.02282417845046,"y":-262.27193149656057},{"deg":18,"folder":"01_产品线","i":8,"mtime":1795076588,"out":[72,128,62,88,105,116,131],"rel":"01_产品线/MTC_物联网模组/_MTC_物联网模组_MOC.md","title":"_MTC_物联网模组_MOC","x":-77.6032184231643,"y":-55.6461785970248},{"deg":0,"folder":"01_产品线","i":9,"mtime":1795077978,"out":[],"rel":"01_产品线/MTC_物联网模组/勘误与已知问题/FAQ00892501-抓日志判断副卡槽注网实际使用的.md","title":"FAQ00892501-抓日志判断副卡槽注网实际使用的","x":821.5741505646838,"y":510.0561962376705},{"deg":0,"folder":"01_产品线","i":10,"mtime":1795077978,"out":[],"rel":"01_产品线/MTC_物联网模组/勘误与已知问题/FAQ00892507-并行操作sock_select接口和close接口触发dump分析.md","title":"FAQ00892507-并行操作sock_select接口和close接口触发dump分析","x":796.3913694122821,"y":548.5455267543002},{"deg":0,"folder":"01_产品线","i":11,"mtime":1795077978,"out":[],"rel":"01_产品线/MTC_物联网模组/勘误与已知问题/FAQ00892609-161模块文件名绝对路径最大长度限制.md","title":"FAQ00892609-161模块文件名绝对路径最大长度限制","x":678.2732435463149,"y":689.2654171548745},{"deg":8,"folder":"01_产品线","i":12,"mtime":1795076597,"out":[105,83,8,107],"rel":"01_产品线/MTC_物联网模组/型号卡/型号-LC610N.md","title":"型号-LC610N","x":-132.9961881499589,"y":169.6839722030463},{"deg":0,"folder":"01_产品线","i":13,"mtime":1795077978,"out":[],"rel":"01_产品线/MTC_物联网模组/应用笔记/FAQ00892402-CPlog分析之PDP激活失败原因.md","title":"FAQ00892402-CPlog分析之PDP激活失败原因","x":456.770587013747,"y":852.3508896197854},{"deg":0,"folder":"01_产品线","i":14,"mtime":1795077978,"out":[],"rel":"01_产品线/MTC_物联网模组/应用笔记/FAQ00892412-分区规划.md","title":"FAQ00892412-分区规划","x":330.9047878028141,"y":908.6492335360745},{"deg":0,"folder":"01_产品线","i":15,"mtime":1795077978,"out":[],"rel":"01_产品线/MTC_物联网模组/应用笔记/FAQ00892505-回调函数中为啥不能加阻塞函数.md","title":"FAQ00892505-回调函数中为啥不能加阻塞函数","x":931.9454221577325,"y":258.1068350814603},{"deg":0,"folder":"01_产品线","i":16,"mtime":1795074621,"out":[],"rel":"01_产品线/MTC_物联网模组/应用笔记/笔记-LE270开发记录.md","title":"笔记-LE270开发记录","x":415.72416419857836,"y":873.1064239243196},{"deg":3,"folder":"01_产品线","i":17,"mtime":1796202735,"out":[18,134],"rel":"01_产品线/SOC_智能模组/SQ80X-Android10/审阅-A5_LCD-54条提交.md","title":"审阅-A5_LCD-54条提交","x":-374.569207307948,"y":195.53682828913898},{"deg":4,"folder":"01_产品线","i":18,"mtime":1796202743,"out":[134,98],"rel":"01_产品线/SOC_智能模组/SQ80X-Android10/笔记-仓库状态.md","title":"笔记-仓库状态","x":-178.72491804094216,"y":242.51589343092488},{"deg":26,"folder":"01_产品线","i":19,"mtime":1796373869,"out":[72,89,60,44,50,41,39,62,88,116,130],"rel":"01_产品线/SOC_智能模组/_SOC_智能模组_MOC.md","title":"_SOC_智能模组_MOC","x":175.30584188195067,"y":-115.32394031491222},{"deg":7,"folder":"01_产品线","i":20,"mtime":1795076597,"out":[39,101,45,89],"rel":"01_产品线/SOC_智能模组/型号卡/型号-SC139-QCM6125-trinket.md","title":"型号-SC139-QCM6125-trinket","x":203.61993386026194,"y":153.61356365204588},{"deg":0,"folder":"01_产品线","i":21,"mtime":1795077978,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/FAQ00892415-更换密钥长度.md","title":"FAQ00892415-更换密钥长度","x":535.6728086281073,"y":805.1062354080968},{"deg":0,"folder":"01_产品线","i":22,"mtime":1795077978,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/FAQ00892504-BPSDK介绍.md","title":"FAQ00892504-BPSDK介绍","x":424.37972461660786,"y":676.5387057505485},{"deg":0,"folder":"01_产品线","i":23,"mtime":1795077978,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/FAQ00892508-编译完毕后生成烧录镜像.md","title":"FAQ00892508-编译完毕后生成烧录镜像","x":918.6181192002587,"y":302.12937505893024},{"deg":0,"folder":"01_产品线","i":24,"mtime":1795077978,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/FAQ00892509-熔丝后emmc是否被锁定.md","title":"FAQ00892509-熔丝后emmc是否被锁定","x":769.4068859859835,"y":585.7938647629153},{"deg":0,"folder":"01_产品线","i":25,"mtime":1795077978,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/FAQ00892510-XTT添加NV号段写入.md","title":"FAQ00892510-XTT添加NV号段写入","x":740.6817481662874,"y":621.7169421286931},{"deg":0,"folder":"01_产品线","i":26,"mtime":1795077978,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/FAQ00892511-热拔插功能控制.md","title":"FAQ00892511-热拔插功能控制","x":903.2125963903709,"y":345.4683978575831},{"deg":1,"folder":"01_产品线","i":27,"mtime":1795077978,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/FAQ00892512-goldencopy验证方法.md","title":"FAQ00892512-goldencopy验证方法","x":1057.0109555582385,"y":154.01871758342895},{"deg":0,"folder":"01_产品线","i":28,"mtime":1795077978,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/FAQ00892513-使用QRCT工具对比前后备份的qcn文件.md","title":"FAQ00892513-使用QRCT工具对比前后备份的qcn文件","x":573.3501043475881,"y":778.7239986292525},{"deg":0,"folder":"01_产品线","i":29,"mtime":1795077978,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/FAQ00892522-Wifionly版本BP相关解析.md","title":"FAQ00892522-Wifionly版本BP相关解析","x":287.32372387495707,"y":923.3560991812155},{"deg":3,"folder":"01_产品线","i":30,"mtime":1795077961,"out":[108,20,101],"rel":"01_产品线/SOC_智能模组/应用笔记/FAQ00892523-BPSDK上客户GitLab指南2.0.md","title":"FAQ00892523-BPSDK上客户GitLab指南2.0","x":323.6740028737753,"y":332.09067710933937},{"deg":0,"folder":"01_产品线","i":31,"mtime":1795077978,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/FAQ00892524-G-sensor调试说明.md","title":"FAQ00892524-G-sensor调试说明","x":609.7302913509066,"y":750.5800290479783},{"deg":0,"folder":"01_产品线","i":32,"mtime":1795077978,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/FAQ00892526-存储品牌更换是否需要更新软件版本？.md","title":"FAQ00892526-存储品牌更换是否需要更新软件版本？","x":373.7372349933157,"y":891.8867009750029},{"deg":1,"folder":"01_产品线","i":33,"mtime":1795077978,"out":[27],"rel":"01_产品线/SOC_智能模组/应用笔记/FAQ00892601-GoldenCopy操作SOP.md","title":"FAQ00892601-GoldenCopy操作SOP","x":955.8121019466271,"y":193.0871259018295},{"deg":0,"folder":"01_产品线","i":34,"mtime":1795077978,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/FAQ00892603-persist分区FAQ.md","title":"FAQ00892603-persist分区FAQ","x":866.3109236653145,"y":429.7054709154527},{"deg":0,"folder":"01_产品线","i":35,"mtime":1795077978,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/FAQ00892605-Sc126A13编译全流程.md","title":"FAQ00892605-Sc126A13编译全流程","x":710.280941773126,"y":656.233488897361},{"deg":0,"folder":"01_产品线","i":36,"mtime":1795077978,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/FAQ00892606-CBL开机逻辑.md","title":"FAQ00892606-CBL开机逻辑","x":844.8982576127455,"y":470.41294888583616},{"deg":0,"folder":"01_产品线","i":37,"mtime":1795077978,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/FAQ00892607-FSG变更.md","title":"FAQ00892607-FSG变更","x":153.08190679517975,"y":954.833670336604},{"deg":0,"folder":"01_产品线","i":38,"mtime":1795077978,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/FAQ00892608-EMMCUFS不能共用OTA包说明.md","title":"FAQ00892608-EMMCUFS不能共用OTA包说明","x":496.78364277236324,"y":829.6670539863226},{"deg":30,"folder":"01_产品线","i":39,"mtime":1795074690,"out":[47,61,49,54,53,45,89,40,50,41,57,60,48,44,58,59,46,56,128,19,88],"rel":"01_产品线/SOC_智能模组/应用笔记/_应用笔记索引.md","title":"_应用笔记索引","x":298.8676707088356,"y":-50.751251805590165},{"deg":5,"folder":"01_产品线","i":40,"mtime":1795072080,"out":[19,47,81],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-APN配置修改位置.md","title":"笔记-APN配置修改位置","x":248.50522723705228,"y":-16.65506616163553},{"deg":7,"folder":"01_产品线","i":41,"mtime":1795074319,"out":[19,63,54],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-GNSS频点配置值与型号支持表.md","title":"笔记-GNSS频点配置值与型号支持表","x":318.46738301659445,"y":-148.79741172491308},{"deg":0,"folder":"01_产品线","i":42,"mtime":1795074621,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-LCD调试之路.md","title":"笔记-LCD调试之路","x":107.50589553463942,"y":961.0327208903018},{"deg":0,"folder":"01_产品线","i":43,"mtime":1795074621,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-QCM2150开发记录.md","title":"笔记-QCM2150开发记录","x":198.31159584510897,"y":946.4744683032332},{"deg":6,"folder":"01_产品线","i":44,"mtime":1795074296,"out":[72,53,88],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-SIM卡热插拔检测极性.md","title":"笔记-SIM卡热插拔检测极性","x":269.44251281918594,"y":-276.48815697209693},{"deg":8,"folder":"01_产品线","i":45,"mtime":1795074311,"out":[89,53,61],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-SOC整包编译命令与代码提交流程.md","title":"笔记-SOC整包编译命令与代码提交流程","x":433.8597004941415,"y":75.52992118241451},{"deg":5,"folder":"01_产品线","i":46,"mtime":1795072135,"out":[74,41],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-SRRC新规BDF配置改动点.md","title":"笔记-SRRC新规BDF配置改动点","x":245.3543633319674,"y":80.91375208236636},{"deg":10,"folder":"01_产品线","i":47,"mtime":1795074323,"out":[19,89,49],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-adb权限解锁与完全remount流程.md","title":"笔记-adb权限解锁与完全remount流程","x":349.69959127844163,"y":86.93430042815737},{"deg":6,"folder":"01_产品线","i":48,"mtime":1795072091,"out":[19,53,88],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-dalvik堆上限与RAM配置.md","title":"笔记-dalvik堆上限与RAM配置","x":362.9056878322658,"y":-256.4325655299077},{"deg":6,"folder":"01_产品线","i":49,"mtime":1795072091,"out":[19,47,88],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-user版本抓串口日志.md","title":"笔记-user版本抓串口日志","x":390.83360105874874,"y":-73.67480902444738},{"deg":8,"folder":"01_产品线","i":50,"mtime":1795072115,"out":[19,54,81],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-关闭VoLTE-IMS域AT指令.md","title":"笔记-关闭VoLTE-IMS域AT指令","x":248.79429377501899,"y":-129.42288810513782},{"deg":0,"folder":"01_产品线","i":51,"mtime":1795074679,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-分区损坏备份与9008重刷.md","title":"笔记-分区损坏备份与9008重刷","x":644.7310655496868,"y":720.7379976882621},{"deg":0,"folder":"01_产品线","i":52,"mtime":1795074621,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-复用成key.md","title":"笔记-复用成key","x":885.763706146794,"y":388.02585618695025},{"deg":9,"folder":"01_产品线","i":53,"mtime":1795074315,"out":[19,48,66],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-存储芯片型号与分区查询.md","title":"笔记-存储芯片型号与分区查询","x":389.29595638857313,"y":-145.8613422777179},{"deg":8,"folder":"01_产品线","i":54,"mtime":1795074315,"out":[19,50,63],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-展锐8541E工程模式启动命令.md","title":"笔记-展锐8541E工程模式启动命令","x":294.4950402330697,"y":-201.85456064681577},{"deg":0,"folder":"01_产品线","i":55,"mtime":1795074663,"out":[],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-摄像头AF与ALS调试.md","title":"笔记-摄像头AF与ALS调试","x":243.09263807778916,"y":935.974026086677},{"deg":5,"folder":"01_产品线","i":56,"mtime":1795074297,"out":[66,58],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-模组SN编码与生产日期解读.md","title":"笔记-模组SN编码与生产日期解读","x":476.2872253592378,"y":-93.61481849915307},{"deg":7,"folder":"01_产品线","i":57,"mtime":1795074283,"out":[19,50,54,131],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-用PCAT读NV项确认eSIM-LPA支持.md","title":"笔记-用PCAT读NV项确认eSIM-LPA支持","x":184.2029701585754,"y":25.712146898469882},{"deg":7,"folder":"01_产品线","i":58,"mtime":1795074319,"out":[74,56],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-蓝牙QN与QDID申报号码.md","title":"笔记-蓝牙QN与QDID申报号码","x":345.92494259244336,"y":26.842528761864244},{"deg":5,"folder":"01_产品线","i":59,"mtime":1795074270,"out":[63,66,58],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-蓝牙非信令测试QRCT.md","title":"笔记-蓝牙非信令测试QRCT","x":387.89569697418995,"y":-208.36746864363454},{"deg":8,"folder":"01_产品线","i":60,"mtime":1795074283,"out":[19,47,53,88],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-触摸TP固件版本与升级失败.md","title":"笔记-触摸TP固件版本与升级失败","x":272.85379942666657,"y":38.144811661915526},{"deg":8,"folder":"01_产品线","i":61,"mtime":1795074270,"out":[19,47,45,88],"rel":"01_产品线/SOC_智能模组/应用笔记/笔记-进入EDL紧急下载模式的8种方法.md","title":"笔记-进入EDL紧急下载模式的8种方法","x":396.165173333108,"y":-20.558160883630237},{"deg":15,"folder":"02_应用技术","i":62,"mtime":1795069757,"out":[72,63,81,74,66,130],"rel":"02_应用技术/_应用技术总览.md","title":"_应用技术总览","x":-52.11560207979579,"y":-152.9099462032358},{"deg":10,"folder":"02_应用技术","i":63,"mtime":1795069838,"out":[72,74,131],"rel":"02_应用技术/射频与天线/_射频与天线_MOC.md","title":"_射频与天线_MOC","x":119.63206385085903,"y":-213.26807470705498},{"deg":0,"folder":"02_应用技术","i":64,"mtime":1795077978,"out":[],"rel":"02_应用技术/生产与测试/FAQ00892519-不同升级工具差异.md","title":"FAQ00892519-不同升级工具差异","x":-469.5367059573982,"y":845.3855274105408},{"deg":0,"folder":"02_应用技术","i":65,"mtime":1795077978,"out":[],"rel":"02_应用技术/生产与测试/FAQ00892521-使用IMEI区分模块频段.md","title":"FAQ00892521-使用IMEI区分模块频段","x":-257.14045580580205,"y":932.2125262967165},{"deg":11,"folder":"02_应用技术","i":66,"mtime":1795074690,"out":[128,74,72,88],"rel":"02_应用技术/生产与测试/_生产与测试_MOC.md","title":"_生产与测试_MOC","x":167.6520780426651,"y":-154.81210711937936},{"deg":0,"folder":"02_应用技术","i":67,"mtime":1795074621,"out":[],"rel":"02_应用技术/生产与测试/笔记-命名规则.md","title":"笔记-命名规则","x":-387.1072882629833,"y":886.1655350837136},{"deg":0,"folder":"02_应用技术","i":68,"mtime":1795074621,"out":[],"rel":"02_应用技术/生产与测试/笔记-米格卡使用教程V1.1.md","title":"笔记-米格卡使用教程V1.1","x":-30.266473836871228,"y":966.5533346680895},{"deg":0,"folder":"02_应用技术","i":69,"mtime":1795077978,"out":[],"rel":"02_应用技术/硬件与电源/FAQ00892516-USB2.0眼图测试避雷.md","title":"FAQ00892516-USB2.0眼图测试避雷","x":-344.5317618065519,"y":903.5702923973295},{"deg":0,"folder":"02_应用技术","i":70,"mtime":1795077978,"out":[],"rel":"02_应用技术/硬件与电源/FAQ00892527-模块焊盘的半圆孔作用.md","title":"FAQ00892527-模块焊盘的半圆孔作用","x":-212.52238447479112,"y":943.3852046188076},{"deg":0,"folder":"02_应用技术","i":71,"mtime":1795077978,"out":[],"rel":"02_应用技术/硬件与电源/FAQ00892602-sim卡硬件设计.md","title":"FAQ00892602-sim卡硬件设计","x":-121.94588140878386,"y":959.3073596110662},{"deg":11,"folder":"02_应用技术","i":72,"mtime":1795074690,"out":[128,63,88,118],"rel":"02_应用技术/硬件与电源/_硬件与电源_MOC.md","title":"_硬件与电源_MOC","x":44.235145526757115,"y":-245.73391543924063},{"deg":0,"folder":"02_应用技术","i":73,"mtime":1795077978,"out":[],"rel":"02_应用技术/认证与合规/FAQ00892403-运营商入网之频段需求.md","title":"FAQ00892403-运营商入网之频段需求","x":-428.8070492248444,"y":866.755976461427},{"deg":11,"folder":"02_应用技术","i":74,"mtime":1795074690,"out":[128,63,66,120,131],"rel":"02_应用技术/认证与合规/_认证与合规_MOC.md","title":"_认证与合规_MOC","x":80.25161885017333,"y":-152.3423938002842},{"deg":0,"folder":"02_应用技术","i":75,"mtime":1795077978,"out":[],"rel":"02_应用技术/软件与协议/FAQ00892421-3GPP协议下载.md","title":"FAQ00892421-3GPP协议下载","x":-301.17678986324427,"y":918.9308730498669},{"deg":0,"folder":"02_应用技术","i":76,"mtime":1795077978,"out":[],"rel":"02_应用技术/软件与协议/FAQ00892518-环境变量中添加ADB.md","title":"FAQ00892518-环境变量中添加ADB","x":61.686670166211115,"y":965.0575956492576},{"deg":0,"folder":"02_应用技术","i":77,"mtime":1795077978,"out":[],"rel":"02_应用技术/软件与协议/FAQ00892520-使用tinyplay播放音频.md","title":"FAQ00892520-使用tinyplay播放音频","x":-76.1923638627195,"y":964.0208150686012},{"deg":0,"folder":"02_应用技术","i":78,"mtime":1795077978,"out":[],"rel":"02_应用技术/软件与协议/FAQ00892525-全渠道升级介绍.md","title":"FAQ00892525-全渠道升级介绍","x":-167.42351679405965,"y":952.4236317001123},{"deg":0,"folder":"02_应用技术","i":79,"mtime":1795077978,"out":[],"rel":"02_应用技术/软件与协议/FAQ00892604-AT初始化序列.md","title":"FAQ00892604-AT初始化序列","x":15.727889023854004,"y":966.8991890075085},{"deg":2,"folder":"02_应用技术","i":80,"mtime":1795677780,"out":[],"rel":"02_应用技术/软件与协议/SOP-Android自动背光亮度曲线调整与编译导入.md","title":"SOP-Android自动背光亮度曲线调整与编译导入","x":-520.9728604899398,"y":13.53835357548624},{"deg":11,"folder":"02_应用技术","i":81,"mtime":1795074690,"out":[128,90,66,131,83],"rel":"02_应用技术/软件与协议/_软件与协议_MOC.md","title":"_软件与协议_MOC","x":7.946216466376441,"y":-20.625197521192945},{"deg":5,"folder":"02_应用技术","i":82,"mtime":1796030307,"out":[62,134,154],"rel":"02_应用技术/软件与协议/笔记-FreeRTOS文件系统分类与SFFS辨析.md","title":"笔记-FreeRTOS文件系统分类与SFFS辨析","x":-287.9492492522131,"y":-33.3928928676277},{"deg":6,"folder":"02_应用技术","i":83,"mtime":1795073300,"out":[107,81,119],"rel":"02_应用技术/软件与协议/笔记-固件版本发布交付清单.md","title":"笔记-固件版本发布交付清单","x":-175.30440837138852,"y":55.10553803839207},{"deg":0,"folder":"03_问题排查","i":84,"mtime":1795077978,"out":[],"rel":"03_问题排查/FAQ00892502-不同Android版本互刷导致无法开机.md","title":"FAQ00892502-不同Android版本互刷导致无法开机","x":308.3335823797407,"y":712.7572860140483},{"deg":0,"folder":"03_问题排查","i":85,"mtime":1795077978,"out":[],"rel":"03_问题排查/FAQ00892506-GPIO做输⼊时⽆法检测电平状态排查.md","title":"FAQ00892506-GPIO做输⼊时⽆法检测电平状态排查","x":-547.7195337489284,"y":796.9596730991962},{"deg":0,"folder":"03_问题排查","i":86,"mtime":1795077978,"out":[],"rel":"03_问题排查/FAQ00892514-设备管理器下载口驱动识别不到.md","title":"FAQ00892514-设备管理器下载口驱动识别不到","x":-655.4967172606739,"y":710.9609425678755},{"deg":0,"folder":"03_问题排查","i":87,"mtime":1795077978,"out":[],"rel":"03_问题排查/FAQ00892515-ADB识别不正确.md","title":"FAQ00892515-ADB识别不正确","x":-584.9958292363958,"y":770.0138232347163},{"deg":27,"folder":"03_问题排查","i":88,"mtime":1795074690,"out":[90,89,128,123,130],"rel":"03_问题排查/_排查库总览.md","title":"_排查库总览","x":120.20735284355445,"y":-136.36703625739764},{"deg":10,"folder":"03_问题排查","i":89,"mtime":1795074311,"out":[45,61],"rel":"03_问题排查/排查-编译报efuse错误.md","title":"排查-编译报efuse错误","x":302.7416874763042,"y":93.50077581052614},{"deg":7,"folder":"03_问题排查","i":90,"mtime":1795069793,"out":[62,88,123,119],"rel":"03_问题排查/排查方法论-分层定位法.md","title":"排查方法论-分层定位法","x":-78.02885939405334,"y":-208.38032773990625},{"deg":0,"folder":"03_问题排查","i":91,"mtime":1795074621,"out":[],"rel":"03_问题排查/笔记-Demeter项目UFS改动分析报告.md","title":"笔记-Demeter项目UFS改动分析报告","x":348.2035763735479,"y":445.3240170943834},{"deg":0,"folder":"03_问题排查","i":92,"mtime":1795074621,"out":[],"rel":"03_问题排查/笔记-LE370问题分析报告.md","title":"笔记-LE370问题分析报告","x":-509.20411442446857,"y":822.1025349977417},{"deg":0,"folder":"03_问题排查","i":93,"mtime":1795074621,"out":[],"rel":"03_问题排查/笔记-华智融问题分析.md","title":"笔记-华智融问题分析","x":-620.94866950293,"y":741.3259458828215},{"deg":0,"folder":"03_问题排查","i":94,"mtime":1795074621,"out":[],"rel":"03_问题排查/笔记-商雅达网络问题.md","title":"笔记-商雅达网络问题","x":-730.2300260934551,"y":147.63599839173514},{"deg":3,"folder":"03_问题排查","i":95,"mtime":1795074765,"out":[105,12],"rel":"03_问题排查/笔记-艾体威尔印度问题.md","title":"笔记-艾体威尔印度问题","x":-267.4666687097159,"y":326.4343005821461},{"deg":4,"folder":"04_客户项目","i":96,"mtime":1795517546,"out":[97],"rel":"04_客户项目/BBPOS-2390-A16/commit台账.md","title":"commit台账","x":24.8437456664846,"y":264.3751336970447},{"deg":6,"folder":"04_客户项目","i":97,"mtime":1795517581,"out":[101,96,98],"rel":"04_客户项目/BBPOS-2390-A16/commit规范.md","title":"commit规范","x":70.8002116746484,"y":260.3825794572026},{"deg":4,"folder":"04_客户项目","i":98,"mtime":1795512527,"out":[97,96],"rel":"04_客户项目/BBPOS-2390-A16/远程只读接入.md","title":"远程只读接入","x":61.890317501279114,"y":371.79921933930393},{"deg":0,"folder":"04_客户项目","i":99,"mtime":1795077978,"out":[],"rel":"04_客户项目/FAQ00892503-DemeterA10迭代记录.md","title":"FAQ00892503-DemeterA10迭代记录","x":272.0666441989005,"y":473.2944543891746},{"deg":4,"folder":"04_客户项目","i":100,"mtime":1795076588,"out":[117,119,130],"rel":"04_客户项目/_客户总览.md","title":"_客户总览","x":-416.4531015136555,"y":-285.3941694848739},{"deg":13,"folder":"04_客户项目","i":101,"mtime":1795076588,"out":[20,58,46,89,47,60,39,57],"rel":"04_客户项目/客户-BBPOS.md","title":"客户-BBPOS","x":210.00987852238342,"y":231.11890018740147},{"deg":3,"folder":"04_客户项目","i":102,"mtime":1795446855,"out":[101,154],"rel":"04_客户项目/客户-Breville.md","title":"客户-Breville","x":-94.53441589604384,"y":250.41323642711583},{"deg":4,"folder":"04_客户项目","i":103,"mtime":1795446861,"out":[104,154],"rel":"04_客户项目/客户-信雅达.md","title":"客户-信雅达","x":-405.43662721683177,"y":92.91807479938575},{"deg":4,"folder":"04_客户项目","i":104,"mtime":1795446861,"out":[103,154],"rel":"04_客户项目/客户-商雅达.md","title":"客户-商雅达","x":-481.22459356237437,"y":78.88541301070515},{"deg":9,"folder":"04_客户项目","i":105,"mtime":1795076588,"out":[107,95,83,8,12],"rel":"04_客户项目/客户-艾体威尔.md","title":"客户-艾体威尔","x":-183.74500940653706,"y":184.57418624171888},{"deg":2,"folder":"04_客户项目","i":106,"mtime":1795446855,"out":[154],"rel":"04_客户项目/客户-辰松.md","title":"客户-辰松","x":-197.38622231058017,"y":292.23740362804836},{"deg":6,"folder":"04_客户项目","i":107,"mtime":1795077141,"out":[105,81],"rel":"04_客户项目/支持-艾体Q390-20240422-版本发布邮件草稿.md","title":"支持-艾体Q390-20240422-版本发布邮件草稿","x":-73.18898846697411,"y":189.69875430316662},{"deg":1,"folder":"04_客户项目","i":108,"mtime":1795074621,"out":[],"rel":"04_客户项目/笔记-DemeterBPSDK改动记录.md","title":"笔记-DemeterBPSDK改动记录","x":405.57897943462274,"y":382.10545981970995},{"deg":7,"folder":"05_竞品与选型","i":109,"mtime":1795069805,"out":[19,8,7,6,122],"rel":"05_竞品与选型/_竞品与选型总览.md","title":"_竞品与选型总览","x":-100.42563294201798,"y":-299.27895018172944},{"deg":4,"folder":"06_培训与分享","i":110,"mtime":1795074711,"out":[111,128,62],"rel":"06_培训与分享/_培训与分享总览.md","title":"_培训与分享总览","x":-214.08166682222745,"y":106.68400795079475},{"deg":1,"folder":"06_培训与分享","i":111,"mtime":1795074621,"out":[],"rel":"06_培训与分享/笔记-AI辅助我解决客户Android需求.md","title":"笔记-AI辅助我解决客户Android需求","x":-377.97529417243004,"y":381.0196111406343},{"deg":5,"folder":"06_培训与分享","i":112,"mtime":1795147870,"out":[130,132,154],"rel":"06_培训与分享/资讯日报/笔记-群聊日报-20261120.md","title":"笔记-群聊日报-20261120","x":-362.53276013072457,"y":-72.18189827855974},{"deg":0,"folder":"(根)","i":113,"mtime":1795173289,"out":[],"rel":"2026-11-20.md","title":"2026-11-20","x":-688.5618133298631,"y":678.9875090312125},{"deg":16,"folder":"90_模板","i":114,"mtime":1795077494,"out":[115,125,121,116,118,123,117,119,122,120,130,132],"rel":"90_模板/README-模板说明.md","title":"README-模板说明","x":-247.96414624917296,"y":-366.62977255783323},{"deg":3,"folder":"90_模板","i":115,"mtime":1795077458,"out":[],"rel":"90_模板/模板-FAQ.md","title":"模板-FAQ","x":-400.61608215055196,"y":-416.2284334675952},{"deg":5,"folder":"90_模板","i":116,"mtime":1795069812,"out":[],"rel":"90_模板/模板-型号卡.md","title":"模板-型号卡","x":-29.3939648931632,"y":-324.510213785044},{"deg":2,"folder":"90_模板","i":117,"mtime":1795069823,"out":[],"rel":"90_模板/模板-客户档案.md","title":"模板-客户档案","x":-507.10126337007944,"y":-498.94927687638767},{"deg":2,"folder":"90_模板","i":118,"mtime":1795069817,"out":[],"rel":"90_模板/模板-应用笔记.md","title":"模板-应用笔记","x":-91.90900938721725,"y":-548.3145424732952},{"deg":4,"folder":"90_模板","i":119,"mtime":1795069823,"out":[],"rel":"90_模板/模板-支持记录.md","title":"模板-支持记录","x":-333.92047298928105,"y":-235.08204165000882},{"deg":2,"folder":"90_模板","i":120,"mtime":1795069829,"out":[],"rel":"90_模板/模板-认证资料.md","title":"模板-认证资料","x":-22.220777454832415,"y":-483.1617264019169},{"deg":1,"folder":"90_模板","i":121,"mtime":1795073310,"out":[],"rel":"90_模板/模板-资料归档.md","title":"模板-资料归档","x":-414.3857404138595,"y":-670.9815434978138},{"deg":2,"folder":"90_模板","i":122,"mtime":1795069829,"out":[],"rel":"90_模板/模板-选型对比.md","title":"模板-选型对比","x":-238.05362039828182,"y":-573.640896606192},{"deg":4,"folder":"90_模板","i":123,"mtime":1795069817,"out":[62],"rel":"90_模板/模板-问题排查.md","title":"模板-问题排查","x":-33.91106562750559,"y":-380.0823324771957},{"deg":0,"folder":"95_管理","i":124,"mtime":1795077978,"out":[],"rel":"95_管理/FAQ00892517-去PDF水印方法V3.md","title":"FAQ00892517-去PDF水印方法V3","x":-778.1291309807639,"y":574.1571768389222},{"deg":10,"folder":"95_管理","i":125,"mtime":1795077458,"out":[115,126,154,130,114],"rel":"95_管理/FAQ写作规范.md","title":"FAQ写作规范","x":-286.1614831331766,"y":-258.6044571762624},{"deg":6,"folder":"95_管理","i":126,"mtime":1795077992,"out":[125,115],"rel":"95_管理/FAQ编号台账.md","title":"FAQ编号台账","x":-235.99673375406772,"y":-190.5250280537702},{"deg":7,"folder":"95_管理","i":127,"mtime":1796790931,"out":[130,154,132,131,114],"rel":"95_管理/变更日志.md","title":"变更日志","x":-205.07134060803534,"y":-69.25676145962669},{"deg":65,"folder":"95_管理","i":128,"mtime":1795074690,"out":[],"rel":"95_管理/导入清单-KPI工作文档-20261119.md","title":"导入清单-KPI工作文档-20261119","x":34.832877541347166,"y":-61.27381150813296},{"deg":3,"folder":"95_管理","i":129,"mtime":1795076048,"out":[154],"rel":"95_管理/工具链-Obsidian插件选型.md","title":"工具链-Obsidian插件选型","x":-424.61550786945077,"y":-27.37202081284778},{"deg":24,"folder":"95_管理","i":130,"mtime":1796785452,"out":[127,126,125,154,132,131,133,114],"rel":"95_管理/归档规范.md","title":"归档规范","x":-200.4533128757959,"y":-163.5065259660235},{"deg":11,"folder":"95_管理","i":131,"mtime":1795069711,"out":[130,132],"rel":"95_管理/术语表.md","title":"术语表","x":-80.40806174630976,"y":-112.26859085106686},{"deg":10,"folder":"95_管理","i":132,"mtime":1795069711,"out":[130,131],"rel":"95_管理/标签体系.md","title":"标签体系","x":-274.8753706259424,"y":-147.54866969429708},{"deg":7,"folder":"95_管理","i":133,"mtime":1795077992,"out":[126,130,132,129,154],"rel":"95_管理/看板-待核实与库统计.md","title":"看板-待核实与库统计","x":-343.67835360286404,"y":-133.1017166407619},{"deg":11,"folder":"95_管理","i":134,"mtime":1796354991,"out":[80,154,82,112,5,130,132],"rel":"95_管理/笔记-提问台账.md","title":"笔记-提问台账","x":-340.8994852992349,"y":23.79852727281714},{"deg":0,"folder":"(根)","i":135,"mtime":1796782178,"out":[],"rel":"AGENTS.md","title":"AGENTS","x":-749.9474575664644,"y":610.5081646351},{"deg":0,"folder":"(根)","i":136,"mtime":1796782178,"out":[],"rel":"CLAUDE.md","title":"CLAUDE","x":-720.0691534609032,"y":645.4779798185369},{"deg":0,"folder":"PureMac","i":137,"mtime":1796616734,"out":[],"rel":"PureMac/CONTRIBUTING.md","title":"CONTRIBUTING","x":-954.6744418910366,"y":154.07179559075666},{"deg":0,"folder":"PureMac","i":138,"mtime":1796616734,"out":[],"rel":"PureMac/README.md","title":"README","x":-966.8823626541739,"y":16.730361167767114},{"deg":0,"folder":"PureMac","i":139,"mtime":1796616734,"out":[],"rel":"PureMac/cli/README.md","title":"README","x":-804.5504173811933,"y":536.5072544600553},{"deg":0,"folder":"PureMac","i":140,"mtime":1796616734,"out":[],"rel":"PureMac/docs/APPLE-FEATURES.md","title":"APPLE-FEATURES","x":-829.1515430263298,"y":497.64357415079576},{"deg":0,"folder":"PureMac","i":141,"mtime":1796616734,"out":[],"rel":"PureMac/docs/DEV-TOOL-CACHES.md","title":"DEV-TOOL-CACHES","x":-851.8768519840269,"y":457.6540584877457},{"deg":0,"folder":"PureMac","i":142,"mtime":1796616734,"out":[],"rel":"PureMac/docs/IMPROVEMENT-RESEARCH.md","title":"IMPROVEMENT-RESEARCH","x":-960.9207422986492,"y":108.50223599878518},{"deg":0,"folder":"PureMac","i":143,"mtime":1796616734,"out":[],"rel":"PureMac/docs/README.ar.md","title":"README.ar","x":-964.9931202443549,"y":62.687208245268266},{"deg":0,"folder":"PureMac","i":144,"mtime":1796616734,"out":[],"rel":"PureMac/docs/README.es.md","title":"README.es","x":-935.7214846963925,"y":244.06292482493154},{"deg":0,"folder":"PureMac","i":145,"mtime":1796616734,"out":[],"rel":"PureMac/docs/README.ja.md","title":"README.ja","x":-872.6749320436638,"y":416.629177061699},{"deg":0,"folder":"PureMac","i":146,"mtime":1796616734,"out":[],"rel":"PureMac/docs/README.pt-BR.md","title":"README.pt-BR","x":-891.4987310276574,"y":374.66174180532107},{"deg":0,"folder":"PureMac","i":147,"mtime":1796616734,"out":[],"rel":"PureMac/docs/README.zh-Hans.md","title":"README.zh-Hans","x":-946.2683502314749,"y":199.29279351427613},{"deg":0,"folder":"PureMac","i":148,"mtime":1796616734,"out":[],"rel":"PureMac/docs/README.zh-Hant.md","title":"README.zh-Hant","x":-908.3056632391599,"y":331.84669702166866},{"deg":1,"folder":"PureMac","i":149,"mtime":1796616734,"out":[],"rel":"PureMac/scripts/SECRETS.md","title":"SECRETS","x":-923.0577058050621,"y":288.2809045885915},{"deg":0,"folder":"faq-skill","i":150,"mtime":1781172128,"out":[],"rel":"faq-skill/SKILL.md","title":"SKILL","x":659.7079230936401,"y":432.80571142823646},{"deg":0,"folder":"fibocom-infocenter","i":151,"mtime":1795577775,"out":[],"rel":"fibocom-infocenter/README.md","title":"README","x":-964.09929313471,"y":-75.19282661047691},{"deg":0,"folder":"fibocom-infocenter","i":152,"mtime":1795577770,"out":[],"rel":"fibocom-infocenter/lists/SOC分区文档清单.md","title":"SOC分区文档清单","x":-966.5841954331372,"y":-29.26433555366384},{"deg":1,"folder":"xiaopai-discuss","i":153,"mtime":1796263072,"out":[],"rel":"xiaopai-discuss/2026-12-03-文件落地小条.md","title":"2026-12-03-文件落地小条","x":-2.1251214559132023,"y":600.0105145515314},{"deg":53,"folder":"(根)","i":154,"mtime":1796790938,"out":[130,127,132,133,19,8,7,6,62,72,63,81,74,66,125,126,88,90,100,109,110,114,128,134,131,129,17,18,82,80,97,96,102,106,103,104,112,20,101,12],"rel":"首页.md","title":"首页","x":-166.9805868494837,"y":-23.628847613513926}],"vault":"/Users/zhongchuanggui/Desktop/Horace's BIN"};
+
+/* ===== 基础工具 ===== */
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const FONT = '"JetBrains Mono","SF Mono",Menlo,Consolas,"PingFang SC","Noto Sans Mono CJK SC","Microsoft YaHei",monospace';
+const LINE = { 'MCS':'#4fd6c8', 'MTC':'#3ddc84', 'MBB':'#f5c451', '通用':'#a78bfa' };
+const LINE_ORDER = { 'MCS':0, 'MTC':1, 'MBB':2, '通用':3 };
+const lineColor = l => LINE[l] || LINE['通用'];
+const hexA = (hex, a) => { const h = hex.replace('#',''); const r = parseInt(h.slice(0,2),16), g = parseInt(h.slice(2,4),16), b = parseInt(h.slice(4,6),16); return `rgba(${r},${g},${b},${a})`; };
+const pad2 = x => String(x).padStart(2, '0');
+const fmtDate = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+const fmtDay = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`; };
+const hideTip = () => { $('#tip').style.opacity = '0'; };
+function toast(msg){ const el = $('#toast'); el.textContent = msg; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2400); }
+
+/* ===== 数据整理 ===== */
+const N = KB.notes, C = KB.customers, n = N.length;
+const hubOf = new Map(); C.forEach(c => hubOf.set(c.hub, c));
+const out = N.map(x => x.out.slice());
+const inn = Array.from({length:n}, () => []);
+out.forEach((arr, i) => arr.forEach(j => { if (j !== i && !inn[j].includes(i)) inn[j].push(i); }));
+const proj = Array.from({length:n}, () => []);
+C.forEach(c => {
+  c.strong.forEach(j => { if (j !== c.hub) { proj[c.hub].push({j, c, strong:true}); proj[j].push({j:c.hub, c, strong:true}); } });
+  c.mentions.forEach(j => { if (j !== c.hub) { proj[c.hub].push({j, c, strong:false}); proj[j].push({j:c.hub, c, strong:false}); } });
+});
+const memberOf = new Map();
+C.forEach(c => [c.hub, ...c.strong, ...c.mentions].forEach(i => { if (!memberOf.has(i)) memberOf.set(i, new Set()); memberOf.get(i).add(c); }));
+const adj = i => Array.from(new Set([...out[i], ...inn[i], ...proj[i].map(p => p.j)]));
+const links = out.reduce((a, b) => a + b.length, 0);
+const todoTotal = C.reduce((a, c) => a + c.todos.length, 0);
+const riskTotal = C.reduce((a, c) => a + c.risks.length, 0);
+const folderCount = new Map(); N.forEach(p => folderCount.set(p.folder, (folderCount.get(p.folder) || 0) + 1));
+const folders = [...folderCount.entries()].sort((a, b) => b[1] - a[1]);
+const WB = { x0: Math.min(...N.map(p => p.x)), x1: Math.max(...N.map(p => p.x)), y0: Math.min(...N.map(p => p.y)), y1: Math.max(...N.map(p => p.y)) };
+
+// 主网络（最大连通分量）：默认取景用
+const mainIds = (() => {
+  const par = N.map((_, i) => i); const find = a => { while (par[a] !== a) { par[a] = par[par[a]]; a = par[a]; } return a; };
+  N.forEach(p => p.out.forEach(j => { const a = find(p.i), b = find(j); if (a !== b) par[a] = b; }));
+  const m = new Map(); N.forEach((_, i) => { const r = find(i); m.set(r, (m.get(r) || 0) + 1); });
+  let best = -1, bn = 0; m.forEach((v, k) => { if (v > bn) { bn = v; best = k; } });
+  return N.map((_, i) => i).filter(i => find(i) === best);
+})();
+
+/* ===== 图谱状态 ===== */
+const cv = $('#cv'), ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+const G = { zoom: 1, px: 0, py: 0, target: null, sel: -1, hov: -1, hops: new Map(), q: '', type: 'all', cluster: 'none', folder: '', dirty: true, tour: null };
+const boxes = new Array(n);
+
+function resize(){
+  const r = cv.getBoundingClientRect(); if (!r.width || !r.height) return;
+  DPR = window.devicePixelRatio || 1; W = r.width; H = r.height;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR); G.dirty = true;
+}
+const sx = x => x * G.zoom + G.px, sy = y => y * G.zoom + G.py;
+function fit(ids, pad = 80, maxZoom = 1.5, animate = true){
+  if (!ids || !ids.length) return;
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  ids.forEach(i => { const p = N[i]; x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); });
+  const z = clamp(Math.min((W - pad * 2) / Math.max(x1 - x0, 1), (H - pad * 2) / Math.max(y1 - y0, 1)), 0.1, maxZoom);
+  const t = { zoom: z, px: W / 2 - (x0 + x1) / 2 * z, py: H / 2 - (y0 + y1) / 2 * z };
+  if (animate) G.target = t; else { Object.assign(G, t); G.target = null; }
+  G.dirty = true;
+}
+function computeHops(i){
+  const h = new Map(); if (i < 0) return h; h.set(i, 0);
+  let fr = [i];
+  for (let d = 1; d <= 2; d++) { const nx = []; fr.forEach(u => adj(u).forEach(v => { if (!h.has(v)) { h.set(v, d); nx.push(v); } })); fr = nx; }
+  return h;
+}
+function nodeBox(i){
+  const p = N[i], isHub = hubOf.has(i);
+  const k = clamp((G.zoom - 0.5) / 0.3, 0, 1);   // 低缩放 = 小方块，放大后展开成卡片
+  const s = clamp(G.zoom, 0.85, 1.2), mk = isHub ? 22 : 14;
+  const w = lerp(mk, (isHub ? 176 : 138) * s, k), h = lerp(mk, (isHub ? 58 : 46) * s, k);
+  const cx = sx(p.x), cy = sy(p.y);
+  return boxes[i] = { x: cx - w / 2, y: cy - h / 2, w, h, cx, cy, k, s, isHub };
+}
+function nodeState(i){
+  if (G.sel >= 0) { const d = G.hops.get(i); return d === 0 ? 'sel' : d === 1 ? 'h1' : d === 2 ? 'h2' : 'dim'; }
+  if (G.q) return (N[i].title.toLowerCase().includes(G.q) || N[i].rel.toLowerCase().includes(G.q)) ? 'hit' : 'dim';
+  if (G.type === 'cust' && !hubOf.has(i)) return 'dim';
+  if (G.type === 'note' && hubOf.has(i)) return 'dim';
+  if (G.folder && N[i].folder !== G.folder) return 'dim';
+  return 'norm';
+}
+function nodeColors(i, st){
+  const c = hubOf.get(i), lc = c ? lineColor(c.line) : null, base = lc || '#2f7a5c';
+  switch (st) {
+    case 'sel': return { stroke: '#eafff4', fill: hexA(lc || '#3ddc84', 0.22), glow: lc || '#3ddc84', a: 1, sw: 2 };
+    case 'h1': return { stroke: '#5fe3d0', fill: 'rgba(95,227,208,0.13)', glow: '#5fe3d0', a: 1, sw: 1.6 };
+    case 'h2': return { stroke: '#f6d365', fill: 'rgba(246,211,101,0.10)', glow: '#f6d365', a: 0.95, sw: 1.3 };
+    case 'hit': return { stroke: '#f6d365', fill: 'rgba(246,211,101,0.14)', glow: '#f6d365', a: 1, sw: 1.8 };
+    case 'dim': return { stroke: base, fill: '#07100c', glow: null, a: 0.16, sw: 1 };
+    default: return { stroke: base, fill: lc ? hexA(lc, 0.12) : '#07100c', glow: lc, a: 1, sw: lc ? 1.6 : 1 };
+  }
+}
+function rr(x, y, w, h, r){ ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function fitText(s, maxW){ if (ctx.measureText(s).width <= maxW) return s; let t = s; while (t.length > 1 && ctx.measureText(t + '…').width > maxW) t = t.slice(0, -1); return t + '…'; }
+function seg(x1, y1, x2, y2, col, lw, glow){ ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.strokeStyle = col; ctx.lineWidth = lw; if (glow) { ctx.shadowColor = glow; ctx.shadowBlur = 8; } ctx.stroke(); ctx.shadowBlur = 0; }
+
+/* ===== 绘制：网格 / 聚合轮廓 / 连线 / 节点 / 小地图 ===== */
+function drawGrid(){
+  let step = 40; while (step * G.zoom < 22) step *= 5;
+  const px = step * G.zoom; let k = 0;
+  ctx.lineWidth = 1;
+  for (let x = ((G.px % px) + px) % px; x < W; x += px, k++) { ctx.strokeStyle = 'rgba(61,220,132,0.055)'; ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, 0); ctx.lineTo(Math.round(x) + 0.5, H); ctx.stroke(); }
+  for (let y = ((G.py % px) + px) % px; y < H; y += px) { ctx.strokeStyle = 'rgba(61,220,132,0.055)'; ctx.beginPath(); ctx.moveTo(0, Math.round(y) + 0.5); ctx.lineTo(W, Math.round(y) + 0.5); ctx.stroke(); }
+}
+function hull(pts){
+  pts = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]); if (pts.length < 3) return pts;
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = []; for (const p of pts) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+  const up = []; for (const p of pts.slice().reverse()) { while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+function drawHulls(){
+  let groups = [];
+  if (G.cluster === 'folder') { const m = new Map(); N.forEach((p, i) => { if (!m.has(p.folder)) m.set(p.folder, []); m.get(p.folder).push(i); }); groups = [...m].map(([k, v]) => ({ name: k + ' · ' + v.length, ids: v, color: '#3ddc84' })); }
+  else if (G.cluster === 'cust') groups = C.map(c => ({ name: c.key + ' · ' + c.line, ids: [c.hub, ...c.strong], color: lineColor(c.line) }));
+  groups.forEach(g => {
+    const pts = g.ids.map(i => [sx(N[i].x), sy(N[i].y)]); if (pts.length < 3) return;
+    const h = hull(pts); if (h.length < 3) return;
+    ctx.beginPath(); h.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath();
+    ctx.fillStyle = hexA(g.color, 0.05); ctx.fill();
+    ctx.setLineDash([6, 5]); ctx.strokeStyle = hexA(g.color, 0.38); ctx.lineWidth = 1; ctx.stroke(); ctx.setLineDash([]);
+    const top = h.reduce((a, b) => a[1] < b[1] ? a : b);
+    ctx.font = `700 11px ${FONT}`; ctx.fillStyle = hexA(g.color, 0.9); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    ctx.fillText(g.name, top[0] - 6, top[1] - 12);
+  });
+}
+function drawEdges(){
+  const sel = G.sel, hops = G.hops;
+  for (let i = 0; i < n; i++) for (const j of out[i]) {
+    if (j === i) continue;
+    const a = N[i], b = N[j]; let col = 'rgba(61,220,132,0.17)', lw = 1, glow = null;
+    if (sel >= 0) {
+      const di = hops.get(i), dj = hops.get(j);
+      if ((di === 0 && dj === 1) || (dj === 0 && di === 1)) { col = 'rgba(95,227,208,0.95)'; lw = 1.6; glow = '#5fe3d0'; }
+      else if ((di === 1 && dj === 2) || (di === 2 && dj === 1)) { col = 'rgba(246,211,101,0.5)'; lw = 1.2; }
+      else col = 'rgba(61,220,132,0.05)';
+    } else if (G.folder) col = (N[i].folder === G.folder && N[j].folder === G.folder) ? 'rgba(61,220,132,0.5)' : 'rgba(61,220,132,0.05)';
+    seg(sx(a.x), sy(a.y), sx(b.x), sy(b.y), col, lw, glow);
+  }
+  const selC = sel >= 0 ? memberOf.get(sel) : null;
+  ctx.setLineDash([5, 4]);
+  C.forEach(c => {
+    const lc = lineColor(c.line), hx = sx(N[c.hub].x), hy = sy(N[c.hub].y);
+    let a = 0.55, glow = null;
+    if (sel >= 0) {
+      if (sel === c.hub) { a = 0.95; glow = lc; }
+      else if (selC && selC.has(c)) { a = 0.5; }
+      else a = hops.has(c.hub) ? 0.28 : 0.05;
+    }
+    c.strong.forEach(j => seg(hx, hy, sx(N[j].x), sy(N[j].y), hexA(lc, a), 1.2, glow));
+    c.mentions.forEach(j => seg(hx, hy, sx(N[j].x), sy(N[j].y), hexA(lc, a * 0.45), 1, null));
+  });
+  ctx.setLineDash([]);
+}
+function drawNodes(t){
+  const order = mainIds.concat(N.map((_, i) => i).filter(i => !mainIds.includes(i)));
+  for (let pass = 0; pass < 2; pass++) for (const i of order) {
+    const isHub = hubOf.has(i); if ((pass === 0) === isHub) continue;   // 先普通节点，后枢纽（枢纽在上层）
+    const b = nodeBox(i), st = nodeState(i), col = nodeColors(i, st);
+    if (b.x > W + 60 || b.x + b.w < -60 || b.y > H + 40 || b.y + b.h < -40) continue;
+    ctx.globalAlpha = col.a;
+    ctx.fillStyle = col.fill; ctx.strokeStyle = col.stroke; ctx.lineWidth = col.sw;
+    if (col.glow && b.k > 0.3) { ctx.shadowColor = col.glow; ctx.shadowBlur = st === 'sel' ? 20 : (i === G.hov ? 16 : 9); }
+    rr(b.x, b.y, b.w, b.h, lerp(3, 8, b.k)); ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0;
+    const c = hubOf.get(i);
+    if (c && st !== 'dim') {   // 枢纽外圈；有待办时琥珀脉冲
+      const ph = ((t / 1000) * 0.6 + i * 0.13) % 1;
+      ctx.beginPath(); ctx.arc(b.cx, b.cy, Math.max(b.w, b.h) * 0.62 + ph * 14, 0, 7);
+      ctx.strokeStyle = hexA(c.todos.length ? '#f5c451' : lineColor(c.line), (1 - ph) * 0.55); ctx.lineWidth = 1.3; ctx.stroke();
+    }
+    if (b.k > 0.55) {
+      ctx.globalAlpha = clamp((b.k - 0.55) / 0.35, 0, 1) * col.a;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+      ctx.font = `500 ${10 * b.s}px ${FONT}`; ctx.fillStyle = c ? lineColor(c.line) : '#5fae86';
+      ctx.fillText(fitText(c ? '客户枢纽 · ' + c.line : N[i].folder, b.w - 16), b.cx, b.y + 17 * b.s);
+      ctx.font = `700 ${12 * b.s}px ${FONT}`; ctx.fillStyle = '#eafff4';
+      ctx.fillText(fitText(N[i].title, b.w - 16), b.cx, b.y + 35 * b.s);
+      if (c && c.todos.length) {
+        const tx = '待办 ' + c.todos.length; ctx.font = `700 ${9.5 * b.s}px ${FONT}`; const tw = ctx.measureText(tx).width + 10 * b.s;
+        ctx.fillStyle = '#f5c451'; rr(b.x + b.w - tw - 6 * b.s, b.y + b.h - 17 * b.s, tw, 13 * b.s, 6 * b.s); ctx.fill();
+        ctx.fillStyle = '#1a1303'; ctx.fillText(tx, b.x + b.w - tw / 2 - 6 * b.s, b.y + b.h - 7 * b.s);
+      }
+    } else if (st === 'sel' || st === 'h1' || st === 'hit' || (isHub && st !== 'dim')) {
+      ctx.globalAlpha = isHub && st === 'norm' ? 0.92 : col.a;
+      ctx.font = `${isHub ? 700 : 500} 11px ${FONT}`; ctx.fillStyle = st === 'sel' ? '#eafff4' : (isHub ? (c ? lineColor(c.line) : '#eafff4') : '#a8efe2'); ctx.textAlign = 'center';
+      ctx.fillText(fitText(N[i].title, 170), b.cx, b.y + b.h + (isHub ? 18 : 14));
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+const MINI = { w: 190, h: 120, pad: 12 };
+function miniRect(){ return { x: W - MINI.w - MINI.pad, y: H - MINI.h - MINI.pad, w: MINI.w, h: MINI.h }; }
+function miniMap(x, y){ const r = miniRect(); const sc = Math.min((r.w - 12) / (WB.x1 - WB.x0), (r.h - 12) / (WB.y1 - WB.y0)); const ox = r.x + (r.w - (WB.x1 - WB.x0) * sc) / 2, oy = r.y + (r.h - (WB.y1 - WB.y0) * sc) / 2; return [ox + (x - WB.x0) * sc, oy + (y - WB.y0) * sc, sc]; }
+function drawMini(){
+  const r = miniRect(); if (W < 520 || H < 320) return;
+  ctx.fillStyle = 'rgba(5,9,8,0.88)'; ctx.strokeStyle = '#1f5a41'; ctx.lineWidth = 1; rr(r.x, r.y, r.w, r.h, 3); ctx.fill(); ctx.stroke();
+  ctx.save(); ctx.beginPath(); ctx.rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2); ctx.clip();
+  for (let i = 0; i < n; i++) {
+    const c = hubOf.get(i); const [mx, my] = miniMap(N[i].x, N[i].y);
+    ctx.fillStyle = c ? lineColor(c.line) : 'rgba(61,220,132,0.55)'; const s = c ? 4 : 2; ctx.fillRect(mx - s / 2, my - s / 2, s, s);
+  }
+  const [ax, ay] = miniMap((0 - G.px) / G.zoom, (0 - G.py) / G.zoom), [bx, by] = miniMap((W - G.px) / G.zoom, (H - G.py) / G.zoom);
+  ctx.strokeStyle = '#3ddc84'; ctx.lineWidth = 1; ctx.strokeRect(ax, ay, bx - ax, by - ay);
+  ctx.restore();
+}
+function draw(t){
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.fillStyle = '#050908'; ctx.fillRect(0, 0, W, H);
+  drawGrid(); drawHulls(); drawEdges(); drawNodes(t); drawMini();
+}
+
+/* ===== 交互 ===== */
+const pos = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+const inMini = p => { const r = miniRect(); return W >= 520 && H >= 320 && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h; };
+function hit(mx, my){
+  const hubs = C.map(c => c.hub);
+  for (const i of hubs.concat(N.map((_, k) => k).filter(k => !hubOf.has(k)))) { const b = boxes[i]; if (b && mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) return i; }
+  return -1;
+}
+function miniJump(p){ const r = miniRect(); const sc = Math.min((r.w - 12) / (WB.x1 - WB.x0), (r.h - 12) / (WB.y1 - WB.y0)); const ox = r.x + (r.w - (WB.x1 - WB.x0) * sc) / 2, oy = r.y + (r.h - (WB.y1 - WB.y0) * sc) / 2; const wx = (p.x - ox) / sc + WB.x0, wy = (p.y - oy) / sc + WB.y0; G.px = W / 2 - wx * G.zoom; G.py = H / 2 - wy * G.zoom; G.target = null; G.dirty = true; }
+let drag = null;
+cv.addEventListener('mousedown', e => {
+  stopTour(); hideTip(); const p = pos(e);
+  if (inMini(p)) { drag = { mini: true }; miniJump(p); return; }
+  drag = { x: p.x, y: p.y, px: G.px, py: G.py, moved: false };
+});
+window.addEventListener('mousemove', e => {
+  const p = pos(e);
+  if (drag && drag.mini) { miniJump(p); return; }
+  if (drag) {
+    const dx = p.x - drag.x, dy = p.y - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+    if (drag.moved) { G.px = drag.px + dx; G.py = drag.py + dy; G.target = null; G.dirty = true; }
+    return;
+  }
+  if (e.target !== cv) return;
+  if (U.on) { const k = hitPlanet(p.x, p.y); cv.style.cursor = k >= 0 ? 'pointer' : 'default'; return; }
+  const h = hit(p.x, p.y);
+  if (h !== G.hov) { G.hov = h; cv.style.cursor = h >= 0 ? 'pointer' : 'grab'; G.dirty = true; }
+});
+window.addEventListener('mouseup', e => {
+  if (!drag) return; const was = drag; drag = null;
+  if (e.target !== cv) return;
+  const p = pos(e);
+  if (U.on) { const k = hitPlanet(p.x, p.y); if (k >= 0) select(C[k].hub, { focus: false }); return; }
+  if (!was.mini && !was.moved) select(hit(p.x, p.y));
+});
+cv.addEventListener('dblclick', e => { if (U.on) return; const p = pos(e); const h = hit(p.x, p.y); if (h >= 0) { select(h, { focus: false }); fit([h, ...adj(h)], 110, 1.5); } });
+cv.addEventListener('wheel', e => {
+  e.preventDefault(); hideTip(); if (U.on) return; const p = pos(e);
+  const z = clamp(G.zoom * Math.exp(-e.deltaY * 0.0015), 0.08, 3.2);
+  const wx = (p.x - G.px) / G.zoom, wy = (p.y - G.py) / G.zoom;
+  G.zoom = z; G.px = p.x - wx * z; G.py = p.y - wy * z; G.target = null; G.dirty = true;
+}, { passive: false });
+window.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { stopTour(); G.folder = ''; select(-1); fit(mainIds, 70); }
+  if (e.key === '/' && document.activeElement !== $('#q')) { e.preventDefault(); setView('graph'); $('#q').focus(); }
+});
+window.addEventListener('resize', () => { resize(); });
+
+function select(i, opt = {}){
+  G.sel = i; G.hops = computeHops(i);
+  const c = i >= 0 ? hubOf.get(i) : null;
+  if (c) { renderCustomer(c); if (opt.focus !== false) fit([c.hub, ...(c.strong.length ? c.strong : c.mentions)], 110, 1.25); }
+  else if (i >= 0) { renderNote(i); if (opt.focus) fit([i, ...adj(i)], 120, 1.35); }
+  else renderHome();
+  renderSide(); updateStatus(); G.dirty = true;
+}
+
+/* ===== 右侧详情 ===== */
+const noteRow = (i, strong) => `<div class="nrow" data-note="${i}"><span class="dot ${strong ? 's' : 'm'}"></span><span class="nt">${esc(N[i].title)}</span><span class="nf">${strong ? esc(N[i].folder) : '提及 · ' + esc(N[i].folder)}</span></div>`;
+function renderCustomer(c){
+  const all = c.groups.flatMap(g => g.fields), have = all.filter(f => !f.missing).length;
+  const chips = [`<span class="chip on" style="--c:${lineColor(c.line)}">${esc(c.line)}</span>`];
+  if (c.rawLine && c.rawLine !== c.line) chips.push(`<span class="chip">库内 ${esc(c.rawLine)}</span>`);
+  chips.push(`<span class="chip">强相关 ${c.strong.length}</span>`, `<span class="chip">提及 ${c.mentions.length}</span>`);
+  if (c.stage) chips.push(`<span class="chip">${esc(c.stage)}</span>`);
+  if (c.updated) chips.push(`<span class="chip">更新 ${esc(c.updated)}</span>`);
+  let h = `<div class="d-title"><span class="planet" style="--c:${lineColor(c.line)}"></span><span>${esc(c.key)}</span></div>
+    <div class="d-sub">${esc(N[c.hub].rel)}</div><div class="chips">${chips.join('')}</div>
+    <button class="btn" id="fitAll" style="margin-top:10px;width:100%">在图谱里看全部 ${c.strong.length + c.mentions.length} 篇相关笔记</button>`;
+  h += `<div class="alert amber"><div class="alert-h">⚠ 重要事项 · 待办<b>${c.todos.length}</b></div>` +
+    (c.todos.length ? c.todos.map(t => `<div class="todo" data-note="${t.note}"><span class="box">☐</span><span class="tx">${esc(t.text)}</span><div class="src">${esc(t.source)}</div></div>`).join('') : `<div class="none">暂无待办</div>`) + `</div>`;
+  if (c.risks.length || c.risk) h += `<div class="alert red"><div class="alert-h">风险${c.risk ? '<b>' + esc(c.risk) + '</b>' : ''}</div>` + (c.risks.length ? c.risks.map(r => `<div class="risk">${esc(r)}</div>`).join('') : `<div class="none">客户页没有写具体风险</div>`) + `</div>`;
+  c.groups.forEach(g => {
+    const hv = g.fields.filter(f => !f.missing).length;
+    h += `<section><h4><span>${esc(g.title)}</span><small>已收集 ${hv}/${g.fields.length}</small></h4>` +
+      g.fields.map(f => `<div class="f${f.missing ? ' m' : ''}"><div class="k">${esc(f.label)}</div><div class="v">${f.missing ? '未收集' : esc(f.value)}</div></div>`).join('') + `</section>`;
+  });
+  if (c.reqs.length) h += `<section><h4><span>需求与交互</span><small>${c.reqs.reduce((a, b) => a + b.rows.length, 0)} 条</small></h4>` +
+    c.reqs.map(b => `<div class="bucket"><div class="bk">${esc(b.title)} · ${b.rows.length}</div>` + b.rows.map(r => `<div class="req" data-note="${r.note}"><div class="rt">${esc(r.topic)}</div><div class="rd">${esc(r.detail)}</div></div>`).join('') + `</div>`).join('') + `</section>`;
+  if (c.comms.length) h += `<section><h4><span>沟通记录</span><small>${c.comms.length}</small></h4>` + c.comms.map(m => `<div class="comm"><div class="cd">${esc(m.date)}${m.form ? ' · ' + esc(m.form) : ''}</div><div class="cp">${esc(m.point)}</div></div>`).join('') + `</section>`;
+  h += `<section><h4><span>相关笔记</span><small>${c.strong.length + c.mentions.length}</small></h4>` + (c.strong.length + c.mentions.length ? c.strong.map(i => noteRow(i, true)).join('') + c.mentions.map(i => noteRow(i, false)).join('') : `<div class="none">还没有归集到相关笔记</div>`) + `</section>`;
+  $('#drawer').innerHTML = h; $('#drawer').scrollTop = 0;
+}
+function renderNote(i){
+  const p = N[i], cs = [...(memberOf.get(i) || [])];
+  let h = `<div class="d-title"><span>${esc(p.title)}</span></div><div class="d-sub">${esc(p.rel)}</div>
+    <div class="chips"><span class="chip">${esc(p.folder)}</span><span class="chip">连接 ${p.deg}</span><span class="chip">修改 ${fmtDate(p.mtime)}</span></div>`;
+  if (cs.length) h += `<section><h4><span>所属客户项目</span></h4>` + cs.map(c => `<div class="nrow" data-hub="${c.hub}"><span class="planet" style="--c:${lineColor(c.line)}"></span><span class="nt">${esc(c.key)}</span><span class="nf">${esc(c.line)} · 待办 ${c.todos.length}</span></div>`).join('') + `</section>`;
+  h += `<section><h4><span>出链</span><small>${out[i].length}</small></h4>` + (out[i].length ? out[i].map(j => noteRow(j, true)).join('') : `<div class="none">没有出链</div>`) + `</section>`;
+  h += `<section><h4><span>入链</span><small>${inn[i].length}</small></h4>` + (inn[i].length ? inn[i].map(j => noteRow(j, true)).join('') : `<div class="none">没有入链</div>`) + `</section>`;
+  $('#drawer').innerHTML = h; $('#drawer').scrollTop = 0;
+}
+function renderHome(){
+  const recent = N.map((_, i) => i).sort((a, b) => N[b].mtime - N[a].mtime).slice(0, 14);
+  let h = `<div class="d-title"><span>知识库</span></div><div class="d-sub">${esc(KB.vault)}</div>
+    <div class="chips"><span class="chip on">${n} 篇笔记</span><span class="chip">${links} 条双链</span><span class="chip">${C.length} 个客户项目</span></div>
+    <div class="hintbox">点图谱里的节点看详情；点客户枢纽会聚焦这个客户项目，并在左侧列出已收集的信息和待办。滚轮缩放，拖动平移，双击节点看邻居，Esc 回全图。</div>
+    <section><h4><span>客户项目</span></h4>` + C.map(c => `<div class="nrow" data-hub="${c.hub}"><span class="planet" style="--c:${lineColor(c.line)}"></span><span class="nt">${esc(c.key)}</span><span class="nf">${esc(c.line)} · ${c.strong.length + c.mentions.length} 篇 · 待办 ${c.todos.length}</span></div>`).join('') + `</section>
+    <section><h4><span>最近更新</span></h4>` + recent.map(i => `<div class="nrow" data-note="${i}"><span class="nt">${esc(N[i].title)}</span><span class="nf">${fmtDay(N[i].mtime).slice(5)}</span></div>`).join('') + `</section>`;
+  $('#drawer').innerHTML = h; $('#drawer').scrollTop = 0;
+}
+$('#drawer').addEventListener('click', e => {
+  if (e.target.id === 'fitAll') { const c = hubOf.get(G.sel); if (c) { setView('graph'); fit([c.hub, ...c.strong, ...c.mentions], 95, 1.45); } return; }
+  const el = e.target.closest('[data-note],[data-hub]'); if (!el) return;
+  if (el.dataset.hub !== undefined) { setView('graph'); select(+el.dataset.hub, { focus: true }); }
+  else { const i = +el.dataset.note; if (i >= 0) { setView('graph'); select(i, { focus: true }); } }
+});
+
+/* ===== 左侧 ===== */
+let sideMode = 'cust';
+function renderSide(){
+  let h = '';
+  if (sideMode === 'cust') {
+    const lines = [...new Set(C.map(c => c.line))].sort((a, b) => (LINE_ORDER[a] ?? 9) - (LINE_ORDER[b] ?? 9));
+    lines.forEach(l => {
+      const cs = C.filter(c => c.line === l);
+      h += `<h5><i style="background:${lineColor(l)}"></i><span>${esc(l)}</span><small>${cs.length}</small></h5>`;
+      cs.forEach(c => {
+        h += `<div class="row${G.sel === c.hub ? ' on' : ''}" data-hub="${c.hub}"><span class="planet" style="--c:${lineColor(c.line)}"></span>
+          <div class="rm"><div class="nm"><span>${esc(c.key)}</span><span class="dot ${c.todos.length ? 'warn' : 'ok'}"></span></div><div class="sub">${esc(c.stage || '—')}</div></div>
+          <div class="rr"><span class="cnt">${c.strong.length + c.mentions.length} 篇</span>${c.todos.length ? `<span class="badge">待办 ${c.todos.length}</span>` : ''}</div></div>`;
+      });
+    });
+  } else {
+    h += `<h5><span>顶层目录</span><small>${folders.length}</small></h5>`;
+    folders.forEach(([f, k]) => { h += `<div class="frow${G.folder === f ? ' on' : ''}" data-folder="${esc(f)}"><span class="fn">${esc(f)}</span><span class="cnt">${k}</span></div>`; });
+  }
+  $('#side').innerHTML = h;
+}
+$('#side').addEventListener('click', e => {
+  const hub = e.target.closest('[data-hub]'), dir = e.target.closest('[data-folder]');
+  if (hub) { stopTour(); setView('graph'); if (U.on) toggleUniverse(false); select(+hub.dataset.hub, { focus: true }); }
+  else if (dir) {
+    const f = dir.dataset.folder; G.folder = G.folder === f ? '' : f; G.q = ''; $('#q').value = ''; G.sel = -1; G.hops = new Map();
+    setView('graph'); if (U.on) toggleUniverse(false);
+    if (G.folder) fit(N.map((_, i) => i).filter(i => N[i].folder === f), 90, 1.3); else fit(mainIds, 70);
+    renderHome(); renderSide(); updateStatus(); G.dirty = true;
+  }
+});
+$$('#sideTabs .tab').forEach(t => t.addEventListener('click', () => {
+  sideMode = t.dataset.side; $$('#sideTabs .tab').forEach(x => x.classList.toggle('side-on', x === t)); renderSide();
+}));
+
+/* ===== 视图切换 ===== */
+function setView(v){
+  $$('#mainTabs .tab').forEach(t => t.classList.toggle('on', t.dataset.view === v));
+  $$('.view').forEach(s => s.classList.toggle('on', s.id === 'view-' + v));
+  if (v === 'graph') { resize(); G.dirty = true; } else if (U.on) toggleUniverse(false);
+}
+$$('#mainTabs .tab').forEach(t => t.addEventListener('click', () => { stopTour(); setView(t.dataset.view); }));
+
+/* ===== 总览 ===== */
+function renderOverview(){
+  const week = N.filter(p => KB.generated - p.mtime < 7 * 86400).length;
+  const recent = N.map((_, i) => i).sort((a, b) => N[b].mtime - N[a].mtime).slice(0, 12);
+  let h = `<div class="cards">
+    <div class="card"><div class="k">笔记</div><div class="v">${n}</div><div class="s">${folders.length} 个顶层目录 · 近 7 天更新 ${week}</div></div>
+    <div class="card"><div class="k">双链</div><div class="v">${links}</div><div class="s">主网络 ${mainIds.length} 篇相连</div></div>
+    <div class="card"><div class="k">客户项目</div><div class="v">${C.length}</div><div class="s">${[...new Set(C.map(c => c.line))].join(' / ')}</div></div>
+    <div class="card"><div class="k">待办</div><div class="v warn">${todoTotal}</div><div class="s">风险条目 ${riskTotal}</div></div></div>`;
+  h += `<h3>客户项目</h3><table class="tbl"><thead><tr><th>客户</th><th>产品线</th><th>阶段</th><th class="num">强相关</th><th class="num">提及</th><th class="num">待办</th><th class="num">风险</th><th class="num">信息</th><th>更新</th></tr></thead><tbody>` +
+    C.map(c => { const all = c.groups.flatMap(g => g.fields), hv = all.filter(f => !f.missing).length;
+      return `<tr data-hub="${c.hub}"><td><span class="planet" style="--c:${lineColor(c.line)};vertical-align:-2px;margin-right:7px"></span><b>${esc(c.key)}</b></td><td>${esc(c.line)}</td><td class="stage">${esc(c.stage || '—')}</td><td class="num">${c.strong.length}</td><td class="num">${c.mentions.length}</td><td class="num${c.todos.length ? ' warn' : ''}">${c.todos.length}</td><td class="num">${c.risks.length}</td><td class="num">${hv}/${all.length}</td><td>${esc(c.updated || '—')}</td></tr>`; }).join('') + `</tbody></table>`;
+  h += `<div class="two"><div><h3>最近更新</h3><table class="tbl"><tbody>` + recent.map(i => `<tr data-note="${i}"><td>${esc(N[i].title)}</td><td style="color:var(--text3)">${esc(N[i].folder)}</td><td style="color:var(--text3)">${fmtDate(N[i].mtime)}</td></tr>`).join('') + `</tbody></table></div>
+    <div><h3>目录分布</h3><table class="tbl"><tbody>` + folders.map(([f, k]) => `<tr data-folder="${esc(f)}"><td>${esc(f)}</td><td class="num">${k}</td><td style="width:45%"><div style="height:6px;background:#0c1f17"><div style="height:6px;width:${(k / folders[0][1] * 100).toFixed(0)}%;background:var(--green)"></div></div></td></tr>`).join('') + `</tbody></table></div></div>`;
+  $('#overview').innerHTML = h;
+}
+$('#overview').addEventListener('click', e => {
+  const hub = e.target.closest('[data-hub]'), nt = e.target.closest('[data-note]'), fd = e.target.closest('[data-folder]');
+  if (hub) { setView('graph'); select(+hub.dataset.hub, { focus: true }); }
+  else if (nt) { setView('graph'); select(+nt.dataset.note, { focus: true }); }
+  else if (fd) { G.folder = fd.dataset.folder; G.sel = -1; G.hops = new Map(); setView('graph'); fit(N.map((_, i) => i).filter(i => N[i].folder === G.folder), 90, 1.3); renderHome(); renderSide(); G.dirty = true; }
+});
+
+/* ===== 待办 ===== */
+let todoFilter = '';
+function renderTodos(){
+  const lines = [...new Set(C.map(c => c.line))].sort((a, b) => (LINE_ORDER[a] ?? 9) - (LINE_ORDER[b] ?? 9));
+  let h = `<div class="grow"><span class="lab">产品线</span><button class="pill${todoFilter === '' ? ' on' : ''}" data-tf="">全部 ${todoTotal}</button>` +
+    lines.map(l => `<button class="pill${todoFilter === l ? ' on' : ''}" data-tf="${esc(l)}">${esc(l)} ${C.filter(c => c.line === l).reduce((a, c) => a + c.todos.length, 0)}</button>`).join('') + `</div>`;
+  C.filter(c => !todoFilter || c.line === todoFilter).forEach(c => {
+    h += `<div class="tgroup"><div class="th" data-hub="${c.hub}"><span class="planet" style="--c:${lineColor(c.line)}"></span><span>${esc(c.key)}</span><small>${esc(c.line)}${c.stage ? ' · ' + esc(c.stage) : ''}</small>${c.todos.length ? `<span class="badge">${c.todos.length}</span>` : '<span class="cnt" style="margin-left:auto">0</span>'}</div>` +
+      (c.todos.length ? c.todos.map(t => `<div class="trow" data-note="${t.note}"><span class="box">☐</span><span class="tx">${esc(t.text)}</span><span class="src">${esc(t.source)}</span></div>`).join('') : `<div class="trow"><span class="tx" style="color:var(--text3)">暂无待办</span></div>`) + `</div>`;
+  });
+  $('#todos').innerHTML = h;
+}
+$('#todos').addEventListener('click', e => {
+  const tf = e.target.closest('[data-tf]'), hub = e.target.closest('[data-hub]'), nt = e.target.closest('[data-note]');
+  if (tf) { todoFilter = tf.dataset.tf; renderTodos(); }
+  else if (hub) { setView('graph'); select(+hub.dataset.hub, { focus: true }); }
+  else if (nt && +nt.dataset.note >= 0) { setView('graph'); select(+nt.dataset.note, { focus: true }); }
+});
+
+/* ===== 时间线 ===== */
+let tlFull = false;
+function renderTimeline(){
+  const ms = N.map(p => p.mtime).sort((a, b) => a - b), t1 = KB.generated, full0 = ms[0] - 2 * 86400;
+  const q = ms[Math.floor(ms.length * 0.05)], trim = !tlFull && (q - ms[0] > 45 * 86400);
+  const t0 = trim ? q - 5 * 86400 : full0, span = t1 - t0, older = N.filter(p => p.mtime < t0).length;
+  const axis = []; let d = new Date(t0 * 1000); d.setDate(1); d.setMonth(d.getMonth() + 1);
+  while (d.getTime() / 1000 < t1) { axis.push([d.getTime() / 1000, `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`]); d.setMonth(d.getMonth() + 1); }
+  const pct = t => ((t - t0) / span * 100).toFixed(2) + '%';
+  let h = `<div class="tl-axis">` + axis.map(([t, s]) => `<span style="left:${pct(t)}">${s}</span>`).join('') + `</div>`;
+  folders.forEach(([f, k]) => {
+    const ids = N.map((_, i) => i).filter(i => N[i].folder === f);
+    h += `<div class="lane"><div class="ln"><span>${esc(f)}</span> <small>${k}</small></div><div class="tr">` +
+      ids.map(i => `<div class="tick${hubOf.has(i) ? ' hub' : ''}" data-note="${i}" title="${esc(N[i].title)} · ${fmtDay(N[i].mtime)}" style="left:${pct(N[i].mtime)}"></div>`).join('') + `</div></div>`;
+  });
+  h += `<div class="hintbox" style="margin-top:14px">每条竖线是一篇笔记的最后修改时间；琥珀色是客户档案页。点击跳到图谱。` +
+    (trim ? `<div style="margin-top:8px">轴上只画了最近一段，另有 ${older} 篇更早（最早 ${fmtDay(ms[0])}）<button class="btn" id="tlToggle" style="margin-left:8px;height:20px">显示全部</button></div>` : '') +
+    (!trim && t0 > full0 ? `<div style="margin-top:8px"><button class="btn" id="tlToggle" style="height:20px">只看最近</button></div>` : '') + `</div>`;
+  $('#timeline').innerHTML = h;
+}
+$('#timeline').addEventListener('click', e => { if (e.target.id === 'tlToggle') { tlFull = !tlFull; renderTimeline(); return; } const t = e.target.closest('[data-note]'); if (t) { setView('graph'); select(+t.dataset.note, { focus: true }); } });
+
+/* ===== 顶栏筛选 / 搜索 ===== */
+$$('[data-type]').forEach(b => b.addEventListener('click', () => { G.type = b.dataset.type; $$('[data-type]').forEach(x => x.classList.toggle('on', x === b)); G.dirty = true; }));
+$$('[data-cluster]').forEach(b => b.addEventListener('click', () => { G.cluster = b.dataset.cluster; $$('[data-cluster]').forEach(x => x.classList.toggle('on', x === b)); G.dirty = true; }));
+$('#q').addEventListener('input', e => { G.q = e.target.value.trim().toLowerCase(); G.dirty = true; });
+$('#q').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || !G.q) return;
+  const hits = N.map((_, i) => i).filter(i => N[i].title.toLowerCase().includes(G.q) || N[i].rel.toLowerCase().includes(G.q));
+  if (hits.length === 1) { select(hits[0], { focus: true }); if (!hubOf.has(hits[0])) fit([hits[0], ...adj(hits[0])], 120, 1.3); }
+  else if (hits.length) { toast(`${hits.length} 个结果，已取景`); fit(hits, 90, 1.4); }
+  else toast('没有匹配的笔记');
+});
+
+/* ===== 状态栏 ===== */
+function updateStatus(){
+  $('#stNotes').textContent = n; $('#stLinks').textContent = links; $('#stCust').textContent = C.length; $('#stTodo').textContent = todoTotal;
+  const c = G.sel >= 0 ? hubOf.get(G.sel) : null;
+  $('#stFocus').innerHTML = c ? `当前聚焦 <b style="color:${lineColor(c.line)}">${esc(c.key)}</b> · ${c.strong.length + c.mentions.length} 篇 · 待办 ${c.todos.length}` : (G.sel >= 0 ? `选中 <b>${esc(N[G.sel].title)}</b>` : '');
+  $('#gstat').innerHTML = `<span><b>${n}</b> 节点</span><span class="sep">·</span><span><b>${links}</b> 条双链</span><span class="sep">·</span><span><b>${C.length}</b> 个客户项目</span><span class="sep">·</span><span><b>${todoTotal}</b> 条待办</span><span class="sep">·</span><span>导出 ${fmtDate(KB.generated)}</span>`;
+}
+
+/* ===== 演示巡览 ===== */
+function stopTour(){ if (G.tour) { clearInterval(G.tour); G.tour = null; $('#btnDemo').textContent = '演示'; } }
+function startTour(){
+  stopTour(); setView('graph'); if (U.on) toggleUniverse(false);
+  $('#btnDemo').textContent = '停止'; G.folder = ''; select(-1); fit(mainIds, 70);
+  let k = 0;
+  setTimeout(() => {
+    G.tour = setInterval(() => {
+      if (k >= C.length) { stopTour(); select(-1); fit(mainIds, 70); return; }
+      select(C[k].hub, { focus: true }); k++;
+    }, 2600);
+  }, 900);
+}
+$('#btnDemo').addEventListener('click', () => { if (G.tour) stopTour(); else startTour(); });
+$('#btnReload').addEventListener('click', () => toast('原型：接入应用后这里会重读知识库'));
+$('#btnShot').addEventListener('click', () => toast('原型：接入应用后这里会导出当前图谱为 PNG'));
+$('#btnInfo').addEventListener('click', () => toast('Event Horizon 风格原型 · 数据来自 KuroCat 导出 · 仅用于评估是否落地'));
+
+/* ===== 宇宙视图：黑洞 = 知识库，行星 = 客户项目，小行星带 = 该客户的笔记 ===== */
+const U = { on: false, stars: [], planets: [] };
+function initUniverse(){ U.stars = Array.from({ length: 560 }, () => ({ x: Math.random(), y: Math.random(), r: Math.random() * 1.1 + 0.3, p: Math.random() * 6.28, s: 0.4 + Math.random() * 1.6 })); }
+function hitPlanet(x, y){ for (let k = 0; k < U.planets.length; k++) { const p = U.planets[k]; if (Math.hypot(x - p.x, y - p.y) < p.r + 8) return k; } return -1; }
+function drawUniverse(t){
+  const T = t / 1000;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.fillStyle = '#04070a'; ctx.fillRect(0, 0, W, H);
+  U.stars.forEach(s => { ctx.fillStyle = `rgba(214,236,255,${(0.32 + 0.42 * Math.sin(T * s.s + s.p)).toFixed(3)})`; ctx.fillRect(s.x * W, s.y * H, s.r, s.r); });
+  const cx = W / 2, cy = H * 0.47, R = clamp(Math.min(W, H) * 0.05, 22, 46);
+  let g = ctx.createRadialGradient(cx, cy, R * 0.8, cx, cy, R * 4.2); g.addColorStop(0, 'rgba(255,176,84,0.5)'); g.addColorStop(0.35, 'rgba(255,120,40,0.16)'); g.addColorStop(1, 'rgba(255,120,40,0)');
+  ctx.fillStyle = g; ctx.fillRect(cx - R * 5, cy - R * 5, R * 10, R * 10);
+  const nP = C.length, span = Math.min(W * 0.44, H * 0.72);
+  U.planets = C.map((c, k) => { const r = R * 2.4 + span * (k + 0.5) / nP; const a = k * (Math.PI * 2 / nP) * 0.9 + 0.6 + T * (0.045 - k * 0.004); return { c, k, r, a, x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r * 0.56, pr: 9 + Math.min(12, (c.strong.length + c.mentions.length) * 0.45) }; });
+  U.planets.forEach(p => { ctx.beginPath(); ctx.ellipse(cx, cy, p.r, p.r * 0.56, 0, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(120,200,255,0.10)'; ctx.lineWidth = 1; ctx.stroke(); });
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(-0.38);
+  for (let k = 0; k < 8; k++) { const sh = 0.5 + 0.5 * Math.sin(T * 1.7 + k * 0.8); ctx.beginPath(); ctx.ellipse(0, 0, R * (1.32 + k * 0.12), R * (0.40 + k * 0.032), 0, 0, Math.PI * 2); ctx.strokeStyle = `rgba(255,${Math.round(140 + k * 12 + sh * 20)},${Math.round(46 + k * 9)},${(0.6 - k * 0.06).toFixed(2)})`; ctx.lineWidth = 2.4; ctx.stroke(); }
+  ctx.restore();
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fillStyle = '#000'; ctx.fill(); ctx.strokeStyle = 'rgba(255,216,150,0.95)'; ctx.lineWidth = 1.6; ctx.stroke();
+  U.planets.forEach(p => {
+    const c = p.c, lc = lineColor(c.line), m = Math.min(80, c.strong.length + c.mentions.length);
+    for (let q = 0; q < m; q++) { const aa = q * 2.399 + T * 0.22 + p.k; const rr = p.pr * 1.9 + (q % 9) * p.pr * 0.3; ctx.fillStyle = 'rgba(236,246,255,0.85)'; ctx.fillRect(p.x + Math.cos(aa) * rr, p.y + Math.sin(aa) * rr * 0.62, 1.3, 1.3); }
+    const gr = ctx.createRadialGradient(p.x - p.pr * 0.35, p.y - p.pr * 0.35, p.pr * 0.1, p.x, p.y, p.pr); gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.35, lc); gr.addColorStop(1, '#07130e');
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.pr, 0, 7); ctx.fillStyle = gr; ctx.shadowColor = lc; ctx.shadowBlur = 14; ctx.fill(); ctx.shadowBlur = 0;
+    ctx.beginPath(); ctx.ellipse(p.x, p.y, p.pr * 1.75, p.pr * 0.5, -0.35, 0, 7); ctx.strokeStyle = lc; ctx.lineWidth = 1.2; ctx.stroke();
+    if (c.todos.length) { const ph = (T * 0.7 + p.k * 0.3) % 1; ctx.beginPath(); ctx.arc(p.x, p.y, p.pr + ph * p.pr * 1.7, 0, 7); ctx.strokeStyle = `rgba(245,196,81,${((1 - ph) * 0.85).toFixed(2)})`; ctx.lineWidth = 1.5; ctx.stroke(); }
+    if (G.sel === c.hub) { ctx.beginPath(); ctx.arc(p.x, p.y, p.pr + 7, 0, 7); ctx.strokeStyle = '#eafff4'; ctx.lineWidth = 1.5; ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]); }
+    ctx.textAlign = 'center'; ctx.font = `700 12px ${FONT}`; ctx.fillStyle = '#eafff4'; ctx.fillText(c.key, p.x, p.y + p.pr + 30);
+    ctx.font = `500 10px ${FONT}`; ctx.fillStyle = '#8fb3a1'; ctx.fillText(`${c.line} · ${m} 篇 · 待办 ${c.todos.length}`, p.x, p.y + p.pr + 44);
+  });
+  ctx.textAlign = 'center'; ctx.font = `700 11px ${FONT}`; ctx.fillStyle = 'rgba(255,214,150,0.9)'; ctx.fillText('知识库', cx, cy + R + 18);
+}
+function toggleUniverse(on){
+  U.on = on === undefined ? !U.on : on;
+  $('#btnUni').textContent = U.on ? '图谱视图' : '宇宙视图';
+  $('#legend').innerHTML = U.on
+    ? '<span><i class="lg-hub" style="border-color:#ffb45e"></i>黑洞 = 知识库</span><span><i class="lg-hub"></i>行星 = 客户项目</span><span><i class="lg-proj" style="border-top-style:dotted;border-color:#fff"></i>小行星带 = 该客户的笔记</span><span><i class="lg-hub" style="border-color:var(--amber)"></i>琥珀脉冲 = 有待办</span>'
+    : '<span><i class="lg-hub"></i>客户枢纽</span><span><i class="lg-proj"></i>同一客户项目</span><span><i class="lg-link"></i>双链</span><span><i class="lg-1"></i>选中后 1 跳</span><span><i class="lg-2"></i>2 跳</span>';
+  $('#tip').textContent = U.on ? '点击行星看这个客户项目 · 再次点右下角回到图谱' : '点击节点看详情 · 滚轮缩放 · 拖动平移 · 双击看邻居 · Esc 回全图';
+  cv.style.cursor = 'default'; G.dirty = true;
+}
+$('#btnUni').addEventListener('click', () => toggleUniverse());
+
+/* ===== 启动 ===== */
+function loop(t){
+  if (G.target) {
+    const k = 0.16; G.zoom = lerp(G.zoom, G.target.zoom, k); G.px = lerp(G.px, G.target.px, k); G.py = lerp(G.py, G.target.py, k);
+    if (Math.abs(G.zoom - G.target.zoom) < 0.002 && Math.abs(G.px - G.target.px) < 0.6 && Math.abs(G.py - G.target.py) < 0.6) { G.zoom = G.target.zoom; G.px = G.target.px; G.py = G.target.py; G.target = null; }
+    G.dirty = true;
+  }
+  if (W && H) {
+    if (U.on) drawUniverse(t);
+    else if (G.dirty || G.sel >= 0 || G.hov >= 0) { draw(t); G.dirty = false; }
+  }
+  requestAnimationFrame(loop);
+}
+$('#cntCust').textContent = C.length; $('#cntDir').textContent = folders.length; $('#cntTodo').textContent = todoTotal;
+$('#stData').textContent = '真实数据 · ' + fmtDay(KB.generated);
+initUniverse(); renderSide(); renderHome(); renderOverview(); renderTodos(); renderTimeline(); updateStatus();
+resize(); fit(mainIds, 70, 1.5, false);
+// 地址栏参数（#view=overview&focus=BBPOS&cluster=cust&uni=1&demo=1），方便直接跳到某个状态
+const HASH = new URLSearchParams(location.hash.slice(1));
+if (HASH.get('cluster')) { G.cluster = HASH.get('cluster'); $$('[data-cluster]').forEach(x => x.classList.toggle('on', x.dataset.cluster === G.cluster)); }
+if (HASH.get('view')) setView(HASH.get('view'));
+if (HASH.get('uni') === '1') toggleUniverse(true);
+if (HASH.get('focus')) { const c = C.find(x => x.key === HASH.get('focus') || x.names.includes(HASH.get('focus'))); if (c) { select(c.hub, { focus: true }); if (G.target) { Object.assign(G, G.target); G.target = null; } } }
+if (HASH.get('demo') === '1') startTour();
+if (!HASH.get('focus') && !HASH.get('view')) setTimeout(() => { const c = C.find(x => x.strong.length + x.mentions.length >= 10) || C[0]; if (c && !G.sel && !G.tour) select(c.hub, { focus: true }); }, 700);
+setTimeout(hideTip, 9000);
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

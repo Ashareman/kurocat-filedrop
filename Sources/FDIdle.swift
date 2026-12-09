@@ -78,7 +78,12 @@ enum FDDone {
         var lines = text.components(separatedBy: "\n")
         for (i, l) in lines.enumerated() {
             guard l.contains("- [ ]"), l.contains(probe) else { continue }
-            lines[i] = l.replacingOccurrences(of: "- [ ]", with: "- [x]")
+            // 记完成日期，周报才能只统计本周干的
+            let df = DateFormatter()
+            df.dateFormat = "yyyy-MM-dd"
+            df.locale = Locale(identifier: "en_US_POSIX")
+            let stamp = " ✅" + df.string(from: Date())
+            lines[i] = l.replacingOccurrences(of: "- [ ]", with: "- [x]") + stamp
             let out = lines.joined(separator: "\n")
             try? out.write(toFile: p, atomically: true, encoding: .utf8)
             FD.log("已勾掉源头：\(t.noteTitle.isEmpty ? p : t.noteTitle)")
@@ -140,6 +145,9 @@ final class FDIdle {
 
     /// 启动时先热一把，免得第一次弹卡片是空的
     func warmUp() {
+        let v = MPIndex.vault
+        let exists = FileManager.default.fileExists(atPath: v.path)
+        FD.log("待办源：\(v.path)（\(exists ? "存在" : "不存在")）")
         _ = scanTodos()
         _ = scanFeishu()
         _ = scanLife()
@@ -391,16 +399,19 @@ final class FDTodoPanel: NSObject {
         foot.frame = NSRect(x: 16, y: 8, width: FDTodoPanel.w - 32, height: 14)
         root.addSubview(foot)
 
-        var x = anchor.midX - FDTodoPanel.w / 2
-        var y = anchor.maxY + 10
-        if let sc = NSScreen.screens.first(where: { $0.frame.intersects(anchor) }) {
-            let vf = sc.visibleFrame
-            if y + h > vf.maxY { y = anchor.minY - h - 10 }
-            x = min(max(x, vf.minX + 8), vf.maxX - FDTodoPanel.w - 8)
-            y = min(max(y, vf.minY + 8), vf.maxY - h - 8)
-        }
-        panel.setFrame(NSRect(x: x, y: y, width: FDTodoPanel.w, height: h), display: true)
+        panelH = h
+        place(anchor: anchor)
         panel.orderFrontRegardless()
+
+        // 跟着猫走：猫被拖动或自动游走时，卡片同步移动
+        followTimer?.invalidate()
+        followTimer = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in
+            guard let self, let p = self.panel, p.isVisible else { return }
+            guard let a = self.anchorProvider?(), a != .zero else { return }
+            self.lastAnchor = a
+            self.place(anchor: a)
+        }
+        if let t = followTimer { RunLoop.main.add(t, forMode: .common) }
 
         if !keepTimer {
             let w = DispatchWorkItem { [weak self] in self?.hide() }
@@ -409,7 +420,28 @@ final class FDTodoPanel: NSObject {
         }
     }
 
+    private func place(anchor: NSRect) {
+        guard let panel else { return }
+        let h = panelH > 0 ? panelH : 220
+        var x = anchor.midX - FDTodoPanel.w / 2
+        var y = anchor.maxY + 10
+        if let sc = NSScreen.screens.first(where: { $0.frame.intersects(anchor) }) {
+            let vf = sc.visibleFrame
+            if y + h > vf.maxY { y = anchor.minY - h - 10 }
+            x = min(max(x, vf.minX + 8), vf.maxX - FDTodoPanel.w - 8)
+            y = min(max(y, vf.minY + 8), vf.maxY - h - 8)
+        }
+        let target = NSRect(x: x, y: y, width: FDTodoPanel.w, height: h)
+        if !panel.frame.equalTo(target) {
+            panel.setFrame(target, display: false)
+        }
+    }
+
     private var lastAnchor: NSRect = .zero
+    /// 猫当前位置（由 AppDelegate 注入），卡片跟着它走
+    var anchorProvider: (() -> NSRect)?
+    private var followTimer: Timer?
+    private var panelH: CGFloat = 0
 
     /// 勾掉：记进已完成 + 把源头也勾上 + 从卡里去掉
     func complete(_ t: FDTodo) {
@@ -428,6 +460,8 @@ final class FDTodoPanel: NSObject {
 
     func hide() {
         hideWork?.cancel()
+        followTimer?.invalidate()
+        followTimer = nil
         panel?.orderOut(nil)
         FDIdle.shared.reset()
     }
@@ -446,7 +480,7 @@ final class FDTodoPanel: NSObject {
 
         let host = NSView(frame: NSRect(x: 0, y: 0, width: FDTodoPanel.w, height: 200))
         host.wantsLayer = true
-        host.layer?.backgroundColor = NSColor(srgbRed: 0.086, green: 0.094, blue: 0.118, alpha: 0.97).cgColor
+        host.layer?.backgroundColor = FDTheme.panel.withAlphaComponent(0.97).cgColor
         host.layer?.cornerRadius = 13
         host.layer?.borderWidth = 1
         host.layer?.borderColor = NSColor(white: 1, alpha: 0.09).cgColor

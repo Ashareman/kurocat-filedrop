@@ -3,7 +3,25 @@
 > **所有 AI Agent 与开发者在修改代码、回退提交或发版前，必须先完整阅读本文档！**  
 > 每次完成功能改动、Bug 修复或版本发布后，必须同步更新本文档对应条目。
 
-最后更新：2026-12-04（当前最新线上版本：`v1.7.3`）
+最后更新：2026-12-09（当前最新线上版本：`v1.7.3`）
+
+## 2026-12-09 · 知识库页按 Event Horizon 风格原生重画（方案 A）
+
+- 豆包（办公模式）：按用户拍板的方案 A（不嵌 WKWebView）把「思维宫殿 → 知识库」页原生重画成 Event Horizon 风格。顶栏四个模式改成下划线文字页签；知识库页 = 页签栏（客户 / 目录 × 总览 / 知识图谱 / 待办 / 时间线）→ 左栏 212px（按 MCS / MTC / MBB 分组的客户行，或 14 个顶层目录）→ 中间（图谱区 / 列表区 / 宇宙视图）→ 右侧 348px 抽屉（客户：待办琥珀框、风险与雷区红框、已收集信息各分组、需求分桶、沟通记录、相关笔记；笔记：出链 / 入链 / 所属客户 / 正文；未选中：知识库概览）→ 底栏状态条 26px。窗口 1320×820（最小 980×620）。
+- 新增 `Sources/MPHorizon.swift`（主题 token `EHT`、绘制辅助、自绘列表 `MPListView`、Toast、宇宙视图 `MPUniverseView`）与 `Sources/MPHorizonGraph.swift`（`MPHorizonGraphView`：卡片节点、1 跳青 / 2 跳琥珀、客户项目虚线、网格、搜索 / 类型 / 目录变暗、聚合凸包、小地图、聚焦动画、枢纽脉冲环、卡片避让）。旧 `MPGraphView` 原样保留，检索页仍在用。
+- 客户信息由原左侧浮层改为右侧抽屉；顶栏「客户项目」按钮与 `toggleCustomerPanel` 等旧面板方法一并删除。调试命令 `--customer-shot` 换成 `--kb-view <graph|overview|todos|timeline|universe> <path> [none|cust|folder] [客户名|off]`。
+- 自检中发现并修掉的问题：行星环与吸积盘绕错中心（`AffineTransform` 的 rotate / translate 是后乘，顺序要反过来写，已收进 `EHDraw.rotated`）；图谱与宇宙视图的绘制没有裁到画布，卡片会压到左栏和页签栏；聚焦客户时卡片互相遮挡（加了按优先级的占位避让）；顶栏双链数与图谱口径不一致（改为只数已解析的双链）。
+- 过程中的事故与恢复：补丁脚本最后一块的起始标记在文件里出现两次，第一次执行时把 `MindPalace.swift` 里 `MPGraphView` 后半段与整个 `MindPalace` 控制器类误删（编译失败）。已用本次会话运行轨迹里的文件快照 + `filedrop/pkg2/macos/Sources/MindPalace.swift` 副本逐行还原（2521 行，语法检查通过），并把脚本改成唯一锚点 + 起始标记唯一性断言后重新应用。已安装的 app 在事故期间未受影响。
+- 已通过 `check-rig.sh`、`check-skins.sh`、`check-eye-closure.sh`、`parse_test`、`update_verify_test` 与 `./build.sh`；六张自检截图（知识图谱 / 聚焦 BBPOS / 总览 / 待办 / 时间线 / 宇宙视图）正常，检索 / 归位 / 导师三页回归正常。已替换 `~/Applications/KuroCat-FileDrop.app`（二进制哈希与新构建一致）；上一版备份在 `~/Library/Application Support/KuroCat/backup/KuroCat-FileDrop-20261209-b3.app`。
+- 用户已确认（2026-12-09）：客户详情放右侧抽屉；SOC 归 MCS（库内默认即如此，可用 `~/.filedrop/product-lines.json` 覆盖）。AIC 归口未定，库内 AIC 按原样显示。
+
+---
+
+## 2026-12-09 · 知识库页自动刷新（修复「点进知识库还是旧版」）
+
+- 豆包（办公模式）：进入知识库页时立刻重画图谱；库里有新增 / 改动的笔记时后台重读（笔记索引 + 客户归集 + 布局），图谱与打开着的客户面板一起刷新；停在知识库页每 4 秒比一次库内容指纹，离开该页或关窗即停计时器。
+- 默认缩放（≥ 0.50）就画客户枢纽外圈与项目虚线，枢纽节点不再受「连接数 < 4 不画」限制，一进页面就能看到客户项目分组。
+- 已重新构建并替换 `~/Applications/KuroCat-FileDrop.app`；上一版备份在 `~/Library/Application Support/KuroCat/backup/KuroCat-FileDrop-20261209-b2.app`。
 
 ---
 
@@ -52,6 +70,8 @@
 
 | 优先级 | 状态 | 问题描述与明确要求 | 涉及端 | 备注 |
 |---|---|---|---|---|
+| **P2** | 🟡 macOS 已做，Windows / Linux 未移植 | **个人画像入口**：首次启动弹一次画像面板（基本信息 / 组织架构 / 5 项职业信息 / 希望工具帮到什么 / 学习目标，全部可选），之后在右键菜单「👤 个人画像…」与「设置 → 系统 → 编辑…」可改；保存后写 `~/.filedrop/profile.json` 与知识库笔记 `<vault>/95_管理/用户画像/笔记-用户画像.md`，并把「个人风格」块拼进检索问答提示词。部门为可搜索下拉 + 可手打，候选表在 `~/.filedrop/org.json`（飞书通讯录权限读不到部门名称，层级未核实）。 | macOS / Windows / Linux | macOS：`Sources/FDProfile.swift`（豆包（办公模式）· 2026-12-09）；规格见 `../交互规范.md` §5.6；Windows 移植时沿用同一套字段、文件路径与笔记格式 |
+| **P2** | 🟡 macOS 已做，Windows / Linux 未移植 | **知识库按客户项目归纳 + 左侧客户信息面板**：思维宫殿「知识库」页以客户档案页（`04_客户项目/客户-*.md`）为枢纽，把双链互指、枢纽 `related`、frontmatter `customer`、标题或路径含客户名/别名的笔记归为「强相关」，正文提及的归为「提及」；力学布局加入客户项目边（强 1.8 / 提及 0.45），不与主网络相连的分量（孤岛、小对子、独立客户项目簇）统一摆到外圈（布局缓存版本 4）；点客户枢纽节点或顶栏「客户项目」按钮后，左侧面板按 MCS / MTC / MBB 归口罗列该客户已收集的信息（范围对齐广和通《客户项目导入需求评估表》），待办（橙）与风险（红）高亮置顶，未收集项标「未收集」。 | macOS / Windows / Linux | macOS：`Sources/MPCustomer.swift`（豆包（办公模式）· 2026-12-09）；规格见 `../交互规范.md` §5.7；库内 SOC 按 MCS 归口为自行判定，可用 `~/.filedrop/product-lines.json` 覆盖；**2026-12-09 起客户信息改由知识库页右侧抽屉承载**（顶栏「客户项目」按钮与左侧浮层已删除，见上方「知识库页按 Event Horizon 风格原生重画」） |
 | **P0** | 🟢 已纳入 v1.7.2 | **Linux/Wayland 全屏检测崩溃（#111）**：`isOtherWindowFullscreen()` 两次 `XGetWindowProperty` 调用加上 `gdk_x11_display_error_trap_push/pop` 并释放失败时的属性缓存，避免 XWayland 瞬态窗口触发 `BadWindow` SIGTRAP。 | Linux | 待原环境复测 |
 | **P1** | 🟢 已纳入 v1.7.2 | **Wayland 桌面光标冻结与 Windows 布局重键（#110 / #112）**：Linux `XQueryPointer` 无子窗口（`child == 0`）时仍采纳变化的根坐标；Windows `pollAsyncFallback` 按前台线程 `HKL` 解析主键区 VK，避免 Colemak 等自定义布局出现重复键与持键提前释放。 | Linux / Windows | 已添加键盘回归，待原环境复测 |
 | **P1** | 🟢 已纳入 v1.7.2（待实机复测） | **跨不同 DPI 外接显示器拖拽时窗口弹回原屏（#94 / #97）**：Windows 拖拽跨越不同 DPI 显示器时，`WM_DPICHANGED` 不再调用 `applyWindowScaleAndPosition` 读取尚未保存的旧 `settings.posX/posY`；仅在 `obsCaptureMode == 2`（原生边框绿幕窗口）下按当前画布位置重算外框。 | Windows | PR [#104](https://github.com/chanke17/KuroCat/pull/104) |
@@ -95,6 +115,17 @@
 ---
 
 ## 三、历史版本更新与 Bug 修复全量记录
+
+### `v1.7.3` 之后（2026-12-09，未发版）
+
+- **个人画像入口（仅 macOS，filedrop 扩展层）**：新增 `Sources/FDProfile.swift`。首次启动（无 `~/.filedrop/profile.json`）2.5s 后弹一次画像面板，之后右键「👤 个人画像…」与「设置 → 系统 → 编辑…」可随时改；字段含基本信息、组织架构（一/二/三级部门、岗位、职级、直接上级）、5 项职业信息（负责产品线、主要客户/行业、核心技术域、常用工具、当前工作重点）、希望工具帮到什么、学习目标（类型 / 目标 / 期限），全部可选。保存后写 `profile.json` 与知识库笔记 `<vault>/95_管理/用户画像/笔记-用户画像.md`（署名 `KuroCat（用户画像）`，「变更记录」只追加），并把 `FDProfile.stylePrompt()` 拼进思维宫殿检索问答与 `--answer` 的提示词。部门候选表在 `~/.filedrop/org.json`，下拉可搜索、可手打。`FileDrop.swift` 的 `FD.vault` 增加 `FILEDROP_VAULT` 环境变量覆盖，仅供命令行测试。新增 `--profile-shot` / `--profile-save` / `--profile-print`。
+- 署名：豆包（办公模式）· 2026-12-09。已通过 `check-rig.sh`、`check-skins.sh`、`check-eye-closure.sh`、`parse_test`、`update_verify_test` 与 `./build.sh`。
+- **知识库按客户项目归纳 + 左侧客户信息面板（仅 macOS，filedrop 扩展层）**：新增 `Sources/MPCustomer.swift`（客户归集、产品线归口 MCS / MTC / MBB、左侧客户面板：总览 + 详情、待办与风险高亮、字段范围对齐《客户项目导入需求评估表》）。`MindPalace.swift`：客户项目边与布局缓存版本 4、不与主网络相连的分量摆到外圈（修复孤岛笔记漂到 2 万单位外、聚焦客户时视野落空）、图谱客户枢纽描边与项目虚线、聚焦取景、左侧面板与顶栏「客户项目」按钮；聚焦客户时不再退回目录视图。`main.swift` 新增 `--customers` / `--customer-shot`。
+- 署名：豆包（办公模式）· 2026-12-09。已通过 `check-rig.sh`、`check-skins.sh`、`check-eye-closure.sh`、`parse_test`、`update_verify_test`、`music_players_test` 与 `./build.sh`。
+- **知识库导出与 Event Horizon 风格原型（仅 macOS，filedrop 扩展层，未发版）**：`main.swift` 新增调试命令 `--kb-export <path>`，把笔记索引、布局坐标与客户归集导出为 JSON；新增 `prototypes/知识库-EventHorizon风格-原型.html`，单文件网页原型，用真实导出数据演示 Event Horizon 风格的知识库界面（总览 / 知识图谱 / 待办 / 时间线 / 宇宙视图），仅供评估是否在 Swift 版落地，不随应用分发。
+- 署名：豆包（办公模式）· 2026-12-09。`./build.sh` 通过；原型经 Chrome CDP 快检（脚本语法、标记完整性通过，控制台 0 报错）。
+- **知识库页按 Event Horizon 风格原生重画（仅 macOS，filedrop 扩展层，未发版）**：新增 `Sources/MPHorizon.swift`、`Sources/MPHorizonGraph.swift`；`Sources/MindPalace.swift` 的知识库页整体重做（页签栏 / 左栏 / 中间 / 右侧抽屉 / 状态条），客户信息从左侧浮层改到右侧抽屉，顶栏「客户项目」按钮删除；`Sources/main.swift` 用 `--kb-view` 取代 `--customer-shot`；`build.sh` 纳入两个新文件。
+- 署名：豆包（办公模式）· 2026-12-09。已通过 `check-rig.sh`、`check-skins.sh`、`check-eye-closure.sh`、`parse_test`、`update_verify_test` 与 `./build.sh`。
 
 ### `v1.7.3`（2026-12-04）
 

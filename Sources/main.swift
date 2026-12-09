@@ -2,6 +2,248 @@ import Foundation
 import AppKit
 
 // Support headless multi-pose preview rendering for visual verification
+// 调试：KuroCat --clip-shot /tmp/c.png "要问的内容"
+if let idx = CommandLine.arguments.firstIndex(of: "--clip-shot"),
+   idx + 1 < CommandLine.arguments.count {
+    let path = CommandLine.arguments[idx + 1]
+    let text = (idx + 2 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 2] : "SX126 低温起振失败怎么排查"
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let b = FDClipBubble()
+    b.debugShow(text, to: path)
+    RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+    exit(0)
+}
+
+// 调试：KuroCat --palace-zoom 0.35 /tmp/p.png
+if let idx = CommandLine.arguments.firstIndex(of: "--palace-zoom"),
+   idx + 2 < CommandLine.arguments.count {
+    let z = CGFloat(Double(CommandLine.arguments[idx + 1]) ?? 0.55)
+    let path = CommandLine.arguments[idx + 2]
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    MindPalace.shared.debugZoom(z, to: path)
+    RunLoop.current.run(until: Date().addingTimeInterval(3.0))
+    exit(0)
+}
+
+// 调试：KuroCat --palace-tab 2 /tmp/p.png 射频
+if let idx = CommandLine.arguments.firstIndex(of: "--palace-tab"),
+   idx + 2 < CommandLine.arguments.count {
+    let i = Int(CommandLine.arguments[idx + 1]) ?? 0
+    let path = CommandLine.arguments[idx + 2]
+    let q = (idx + 3 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 3] : "射频"
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    MindPalace.shared.debugTab(i, query: q, to: path)
+    RunLoop.current.run(until: Date().addingTimeInterval(3.2))
+    exit(0)
+}
+
+// 调试：KuroCat --palace-shot /tmp/p.png 射频
+if let idx = CommandLine.arguments.firstIndex(of: "--palace-shot"),
+   idx + 1 < CommandLine.arguments.count {
+    let path = CommandLine.arguments[idx + 1]
+    let q = (idx + 2 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 2] : "射频"
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    MindPalace.shared.debugShotSearch(q, to: path)
+    RunLoop.current.run(until: Date().addingTimeInterval(3.0))
+    print("snapshot: \(path)")
+    exit(0)
+}
+
+// 调试：KuroCat --kb-watch 8   打开宫殿停在知识库页 8 秒后退出（验证库变化后自动重读）
+if let idx = CommandLine.arguments.firstIndex(of: "--kb-watch") {
+    let secs = Double(CommandLine.arguments[idx + 1]) ?? 8
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    MindPalace.shared.debugWatchKnowledge()
+    RunLoop.current.run(until: Date().addingTimeInterval(secs))
+    exit(0)
+}
+
+// 豆包（办公模式）· 2026-12-09：知识库页按 Event Horizon 风格原生重画后的自检截图
+//   KuroCat --kb-view graph /tmp/p.png [none|cust|folder] [客户名|off]
+//   KuroCat --kb-view overview|todos|timeline|universe /tmp/p.png
+if let idx = CommandLine.arguments.firstIndex(of: "--kb-view"),
+   idx + 2 < CommandLine.arguments.count {
+    let view = CommandLine.arguments[idx + 1]
+    let path = CommandLine.arguments[idx + 2]
+    let cluster = (idx + 3 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 3] : "none"
+    let name = (idx + 4 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 4] : "off"
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    MindPalace.shared.debugKBView(view, cluster: cluster, name: name, to: path)
+    RunLoop.current.run(until: Date().addingTimeInterval(5.6))
+    print("snapshot: \(path)")
+    exit(0)
+}
+
+// 调试：KuroCat --kb-export /tmp/kb.json   把笔记索引、布局坐标与客户归集导出成 JSON（给网页版原型当数据源）
+if let idx = CommandLine.arguments.firstIndex(of: "--kb-export"),
+   idx + 1 < CommandLine.arguments.count {
+    _ = NSApplication.shared
+    let path = CommandLine.arguments[idx + 1]
+    let index = MPIndex.shared
+    index.ensureLayout()
+    let ci = MPCustomerIndex.shared
+    ci.buildIfNeeded()
+    ci.prepareAll()
+    let notes = index.notes
+    let fm = FileManager.default
+    var notesOut: [[String: Any]] = []
+    for (i, n) in notes.enumerated() {
+        let attrs = try? fm.attributesOfItem(atPath: n.url.path)
+        let mtime = (attrs?[.modificationDate] as? Date).map { Int($0.timeIntervalSince1970) } ?? 0
+        notesOut.append([
+            "i": i, "rel": n.rel, "title": n.title, "folder": n.folder, "deg": n.deg,
+            "out": n.out.compactMap { index.byTitle[$0] },
+            "x": Double(n.pos.x), "y": Double(n.pos.y), "mtime": mtime
+        ])
+    }
+    var custOut: [[String: Any]] = []
+    for c in ci.customers {
+        custOut.append([
+            "hub": c.hub, "key": c.key, "names": c.names, "line": c.line, "rawLine": c.rawLine,
+            "stage": c.stage, "risk": c.risk, "status": c.status, "updated": c.updated, "source": c.source,
+            "strong": c.strong, "mentions": c.mentions,
+            "todos": c.todos.map { ["text": $0.text, "source": $0.source, "note": $0.note ?? -1] },
+            "risks": c.riskNotes,
+            "groups": c.groups.map { g in
+                ["title": g.title, "hint": g.hint ?? "",
+                 "fields": g.fields.map { ["label": $0.label, "value": $0.value ?? "", "missing": $0.isMissing] }]
+            },
+            "reqs": c.reqBuckets.map { b in
+                ["title": b.title, "rows": b.rows.map { ["topic": $0.topic, "detail": $0.detail, "note": $0.note ?? -1] }]
+            },
+            "comms": c.comms.map { ["date": $0.date, "form": $0.form, "point": $0.point] },
+            "ledger": c.ledger.map { ["label": $0.0, "value": $0.1] }
+        ])
+    }
+    let root: [String: Any] = [
+        "generated": Int(Date().timeIntervalSince1970),
+        "vault": MPIndex.vault.path,
+        "notes": notesOut,
+        "customers": custOut
+    ]
+    if let data = try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]) {
+        try? data.write(to: URL(fileURLWithPath: path))
+        print("kb-export: \(notes.count) notes / \(custOut.count) customers → \(path)")
+    }
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--customers") {
+    _ = NSApplication.shared
+    MPIndex.shared.buildIfNeeded()
+    MPCustomerIndex.shared.buildIfNeeded()
+    print(MPCustomerIndex.shared.report())
+    exit(0)
+}
+
+// 命令行检索：KuroCat --search 射频
+if let idx = CommandLine.arguments.firstIndex(of: "--search"),
+   idx + 1 < CommandLine.arguments.count {
+    _ = NSApplication.shared
+    let q = CommandLine.arguments[idx + 1]
+    MPIndex.shared.buildIfNeeded()
+    let ids = MPIndex.shared.search(q)
+    let notes = MPIndex.shared.notes
+    print("命中 \(ids.count) 篇（库 \(notes.count) 篇）")
+    for i in ids.prefix(10) where i < notes.count {
+        let n = notes[i]
+        print("  · \(n.title)  [\(n.folder)]")
+        print("    \(MPIndex.shared.snippet(n, q))")
+    }
+    exit(0)
+}
+
+// 命令行拼答案：KuroCat --answer 射频
+if let idx = CommandLine.arguments.firstIndex(of: "--answer"),
+   idx + 1 < CommandLine.arguments.count {
+    _ = NSApplication.shared
+    let q = CommandLine.arguments[idx + 1]
+    MPIndex.shared.buildIfNeeded()
+    let ids = MPIndex.shared.ask(q)
+    let notes = MPIndex.shared.notes
+    let refs = ids.prefix(6).compactMap { i -> String? in
+        guard i < notes.count else { return nil }
+        return "- [\(notes[i].title)] \(MPIndex.shared.snippet(notes[i], q))"
+    }.joined(separator: "\n")
+    let prompt = """
+    你在帮用户查他自己的知识库。只根据下面给出的笔记片段回答，不许编造。
+    \(FDProfile.stylePrompt().isEmpty ? "" : "\n" + FDProfile.stylePrompt() + "\n")
+    要求：中文，3–5 条要点，每条一句话；末尾用 [[笔记标题]] 标来源；没写的就说「笔记里没写到」。
+    问题：\(q)
+    片段：
+    \(refs)
+    """
+    if let a = FDLLM.ask(prompt) { print(a) } else { print("模型不可用") }
+    exit(0)
+}
+
+// 命令行直接生成周报：KuroCat --weekly
+if CommandLine.arguments.contains("--weekly") {
+    _ = NSApplication.shared
+    if let f = FDWeekly.generate() {
+        print(f.path)
+        exit(0)
+    }
+    FileHandle.standardError.write("周报生成失败，见 ~/.filedrop/filedrop.log\n".data(using: .utf8)!)
+    exit(1)
+}
+
+// 豆包（办公模式）· 2026-12-09：画像相关命令行（不启动桌宠，供验证用）
+//   KuroCat --profile-shot /tmp/p.png     截一张首次引导的画像面板
+//   KuroCat --profile-save /tmp/p.json    用给定 JSON 落盘并写知识库
+//                                         （配 FILEDROP_PROFILE / FILEDROP_VAULT 可指向临时位置）
+//   KuroCat --profile-print               打印当前画像与个人风格块
+if let idx = CommandLine.arguments.firstIndex(of: "--profile-shot"),
+   idx + 1 < CommandLine.arguments.count {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    FDProfileWindowController.shared.debugShot(to: CommandLine.arguments[idx + 1])
+    RunLoop.current.run(until: Date().addingTimeInterval(1.6))
+    exit(0)
+}
+
+if let idx = CommandLine.arguments.firstIndex(of: "--profile-save"),
+   idx + 1 < CommandLine.arguments.count {
+    _ = NSApplication.shared
+    let src = CommandLine.arguments[idx + 1]
+    guard let d = try? Data(contentsOf: URL(fileURLWithPath: src)),
+          let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else {
+        FileHandle.standardError.write("读不了 \(src)\n".data(using: .utf8)!)
+        exit(1)
+    }
+    var p = FDProfileData(dict: o)
+    p.updatedAt = ISO8601DateFormatter().string(from: Date())
+    p.saved = true
+    let ok = FDProfile.save(p)
+    print("profile.json → \(FDProfile.file.path) \(ok ? "已写" : "失败")")
+    if let n = FDProfile.writeNote(p) {
+        print("笔记 → \(n.path)")
+    } else {
+        FileHandle.standardError.write("知识库笔记写入失败\n".data(using: .utf8)!)
+        exit(1)
+    }
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--profile-print") {
+    _ = NSApplication.shared
+    let p = FDProfile.load()
+    print("已填字段：")
+    for f in p.fields where !f.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        print("  \(f.key) = \(f.value)")
+    }
+    let style = FDProfile.stylePrompt(p)
+    print("--- 个人风格块 ---")
+    print(style.isEmpty ? "（空）" : style)
+    exit(0)
+}
+
 if let idx = CommandLine.arguments.firstIndex(of: "--render-preview"),
    idx + 1 < CommandLine.arguments.count {
     let outPath = CommandLine.arguments[idx + 1]
