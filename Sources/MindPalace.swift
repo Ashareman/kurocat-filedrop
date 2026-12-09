@@ -2191,6 +2191,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     private var kbFolder = ""
     private var kbMtimes: [Date] = []
     private var kbLoaded = false
+    /// 抽屉里当前选中的客户项目：客户枢纽 → 项目名（豆包（办公模式）· 2026-12-09：客户项目并行）
+    private var kbDrawerProject: [Int: String] = [:]
 
     private func lineView(_ frame: NSRect, _ color: NSColor) -> NSView {
         let v = NSView(frame: frame)
@@ -2443,7 +2445,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         kbScrollTop(kbSideScroll)
     }
 
-    private func kbRenderDrawer() {
+    private func kbRenderDrawer(keepScroll: Bool = false) {
         guard let drawer = kbDrawer else { return }
         let idx = MPIndex.shared
         let ci = MPCustomerIndex.shared
@@ -2458,7 +2460,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
             out = kbOverviewDrawerItems()
         }
         drawer.items = out
-        kbScrollTop(kbDrawerScroll)
+        if !keepScroll { kbScrollTop(kbDrawerScroll) }
     }
 
     private func kbRenderList() {
@@ -2530,9 +2532,13 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
             self.kbSetView("graph")
             self.kbGraph?.fit([c.hub] + c.strong + c.mentions, pad: 90, maxZoom: 1.2)
         })
-        let lackCount = c.groups.reduce(0) { $0 + $1.fields.filter { $0.isMissing }.count }
-        out.append(.button(lackCount > 0 ? "完善客户信息 · 还有 \(lackCount) 项未收集" : "补充 / 修改客户信息") { [weak self] in
-            self?.kbOpenEditCard(c, focus: nil)
+        let custLack = c.groups.reduce(0) { $0 + $1.fields.filter { $0.isMissing }.count }
+        let projLack = c.projects.reduce(0) { $0 + $1.missingCount }
+        let btnTitle = c.projects.isEmpty
+            ? (custLack > 0 ? "完善客户信息 · 还有 \(custLack) 项未收集" : "补充 / 修改客户信息")
+            : "完善客户信息 · 客户层缺 \(custLack) 项 · \(c.projects.count) 个项目共缺 \(projLack) 项"
+        out.append(.button(btnTitle) { [weak self] in
+            self?.kbOpenEditCard(c, focus: nil, project: nil)
         })
 
         // 重要事项：待办（琥珀高亮）
@@ -2557,18 +2563,52 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
             out.append(.alertEnd)
         }
 
-        // 已收集的信息（按评估表范围）
+        // 客户层：已收集的信息（按评估表范围）
         for g in c.groups {
             let have = g.fields.filter { !$0.isMissing }
             let lack = g.fields.filter { $0.isMissing }
             if have.isEmpty && lack.isEmpty { continue }
-            out.append(.section(g.title, g.hint))
+            out.append(.section("客户层 · " + g.title, g.hint))
             // 点字段（未收集或已收集）都弹补录卡片，保存后直接写回客户档案
             for f in have {
-                out.append(.field(f.label, f.value ?? "", false) { [weak self] in self?.kbOpenEditCard(c, focus: f.label) })
+                out.append(.field(f.label, f.value ?? "", false) { [weak self] in self?.kbOpenEditCard(c, focus: f.label, project: nil) })
             }
             for f in lack {
-                out.append(.field(f.label, "未收集", true) { [weak self] in self?.kbOpenEditCard(c, focus: f.label) })
+                out.append(.field(f.label, "未收集", true) { [weak self] in self?.kbOpenEditCard(c, focus: f.label, project: nil) })
+            }
+        }
+
+        // 项目层：客户项目并行，各项目的字段互不相通
+        if !c.projects.isEmpty {
+            out.append(.section("客户项目（并行）", "\(c.projects.count) 个"))
+            let selName = kbDrawerProject[c.hub]
+            let sel = c.projects.first { $0.name == selName } ?? c.projects[0]
+            var chips: [(String, NSColor?, Bool, (() -> Void)?)] = []
+            for p in c.projects {
+                let on = p.name == sel.name
+                chips.append(("\(p.name) · 缺 \(p.missingCount)", EHT.cyan, on, { [weak self] in
+                    self?.kbPickProject(c.hub, p.name)
+                }))
+            }
+            chips.append(("＋ 新建项目", EHT.green, false, { [weak self] in
+                self?.kbOpenEditCard(c, focus: nil, project: nil, newProject: true)
+            }))
+            out.append(.chips(chips))
+            let merged = sel.merged.isEmpty ? nil : "并入：" + sel.merged.joined(separator: "、")
+            out.append(.subhead("项目 · " + sel.name, "未收集 \(sel.missingCount)/\(sel.fields.count)"))
+            if let merged { out.append(.hint(merged + "（同一型号的台账行；在卡片里可以拆成独立项目）")) }
+            for g in sel.groups {
+                out.append(.section(g.title, nil))
+                for f in g.fields where !f.isMissing {
+                    out.append(.field(f.label, f.value ?? "", false) { [weak self] in
+                        self?.kbOpenEditCard(c, focus: f.label, project: sel.name)
+                    })
+                }
+                for f in g.fields where f.isMissing {
+                    out.append(.field(f.label, "未收集", true) { [weak self] in
+                        self?.kbOpenEditCard(c, focus: f.label, project: sel.name)
+                    })
+                }
             }
         }
 
@@ -2854,12 +2894,19 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         kbUniverse?.selectedHub = hub
     }
 
-    /// 打开客户信息补录卡片：focus = 点中的字段标签（nil = 从头开始）
-    private func kbOpenEditCard(_ c: MPCustomer, focus: String?) {
+    /// 抽屉里换一个项目（客户项目并行）
+    private func kbPickProject(_ hub: Int, _ name: String) {
+        kbDrawerProject[hub] = name
+        kbRenderDrawer(keepScroll: true)
+    }
+
+    /// 打开客户信息补录卡片：focus = 点中的字段标签（nil = 从头开始）；project = 定位到哪个项目；newProject = 直接新建一个项目
+    private func kbOpenEditCard(_ c: MPCustomer, focus: String?, project: String?, newProject: Bool = false) {
         guard c.hub < MPIndex.shared.notes.count else { return }
         let note = MPIndex.shared.notes[c.hub]
         c.prepare(docs: MPCustomerIndex.shared.docs)
-        MPCustomerEditCard(customer: c, file: note.url, focus: focus, onSaved: { [weak self] text in
+        MPCustomerEditCard(customer: c, file: note.url, focus: focus, project: project,
+                           newProject: newProject, onSaved: { [weak self] text in
             guard let self else { return }
             self.kbToast?.show(text)
             self.reloadKnowledge(reason: "客户信息补录")
@@ -3000,11 +3047,24 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
                     sv.reflectScrolledClipView(sv.contentView)
                 }
             }
+            // 豆包（办公模式）· 2026-12-09：proj = 抽屉滚到「客户项目（并行）」那一节
+            if drawerScroll == "proj", let drawer = self.kbDrawer, let sv = self.kbDrawerScroll {
+                let idx = drawer.items.firstIndex { it in
+                    if case .section(let t, _) = it { return t.hasPrefix("客户项目") }
+                    return false
+                }
+                if let idx {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        sv.contentView.scroll(to: NSPoint(x: 0, y: max(0, drawer.itemY(idx) - 8)))
+                        sv.reflectScrolledClipView(sv.contentView)
+                    }
+                }
+            }
             // 豆包（办公模式）· 2026-12-09：sheet = 像点抽屉按钮那样把补录卡片挂在宫殿窗口上（验证 sheet 路径）
             if drawerScroll == "sheet", name != "off",
                let c = MPCustomerIndex.shared.customers.first(where: { $0.key == name || $0.names.contains(name) }) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                    self.kbOpenEditCard(c, focus: nil)
+                    self.kbOpenEditCard(c, focus: nil, project: nil)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
                         let s = self.panel?.attachedSheet
                         print("sheet: 挂上了=\(s != nil) 可见=\(s?.isVisible == true) 尺寸=\(s?.frame.size.width ?? 0)×\(s?.frame.size.height ?? 0) 标题=\(s?.title ?? "")")
@@ -3016,7 +3076,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     }
 
     /// 调试：打开客户信息补录卡片并截图（不保存）
-    func debugKBEdit(customer name: String, field: String?, to path: String) {
+    func debugKBEdit(customer name: String, field: String?, project: String?, newProject: Bool, to path: String) {
         open()
         selectNotes()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [weak self] in
@@ -3028,9 +3088,11 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
                 exit(2)
             }
             c.prepare(docs: MPCustomerIndex.shared.docs)
-            let card = MPCustomerEditCard(customer: c, file: MPIndex.shared.notes[c.hub].url, focus: field, onSaved: nil)
+            print("kb-edit: \(c.key) 项目 \(c.projects.count) 个：" + c.projects.map { "\($0.name)（缺 \($0.missingCount)/\($0.fields.count)）" }.joined(separator: "、"))
+            let card = MPCustomerEditCard(customer: c, file: MPIndex.shared.notes[c.hub].url, focus: field,
+                                          project: project, newProject: newProject, onSaved: nil)
             card.show(host: nil)
-            print("kb-edit: \(c.key) 可见字段 \(card.visibleLabels().count) 个")
+            print("kb-edit: 当前项目「\(card.currentProject())」 可见字段 \(card.visibleLabels().count) 个")
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                 card.snapshot(to: path)
                 print("snapshot: \(path)")

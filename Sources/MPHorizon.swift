@@ -209,6 +209,7 @@ final class MPListView: NSView {
         case alertEmpty(String)
         case alertEnd
         case section(String, String?)                        // 标题, 右侧小字
+        case subhead(String, String?)                        // 小标题（不画分隔线）, 右侧小字
         case field(String, String, Bool, (() -> Void)?)       // 标签, 值, 是否未收集, 点击动作（nil 不可点）
         case req(String, String, (() -> Void)?)              // 主题, 内容, 点击动作
         case comm(String, String, String)                    // 日期, 形式, 要点
@@ -239,6 +240,8 @@ final class MPListView: NSView {
     var drawsBackground = true
     var backgroundColor = EHT.side
     private(set) var contentHeight: CGFloat = 0
+    /// 第 i 个条目的 y 坐标（调试时把抽屉滚到某一节用）
+    func itemY(_ i: Int) -> CGFloat { i >= 0 && i < frames.count ? frames[i].y : 0 }
 
     private var frames: [(y: CGFloat, h: CGFloat)] = []
     private var cards: [(NSRect, NSColor)] = []
@@ -311,6 +314,8 @@ final class MPListView: NSView {
                 h = 8
             case .section:
                 h = 32
+            case .subhead:
+                h = 22
             case .field(_, let v, _, let action):
                 h = 15 + EHDraw.height(v, EHT.mono(11.5), w) + 7
                 if let action { addHit(k, y, h, action) }
@@ -443,6 +448,13 @@ final class MPListView: NSView {
                 if let right {
                     let f = EHT.mono(10.5)
                     EHDraw.line(right, f, EHT.text3, x: x + w - EHDraw.size(right, f).width, y: y + 16)
+                }
+
+            case .subhead(let title, let right):
+                EHDraw.line(title, EHT.mono(11, .bold), EHT.cyan, x: x, y: y + 4)
+                if let right {
+                    let f = EHT.mono(10.5)
+                    EHDraw.line(right, f, EHT.amber, x: x + w - EHDraw.size(right, f).width, y: y + 5)
                 }
 
             case .field(let label, let value, let missing, let action):

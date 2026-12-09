@@ -61,6 +61,7 @@ if CommandLine.arguments.contains("--kb-edit-selftest") {
 }
 
 // 豆包（办公模式）· 2026-12-09：只列每个字段会落到哪一行，不改文件（人工核对会不会改错行）
+//   客户层一份 + 每个客户项目各一份（项目层按项目隔离，互不相通）
 if CommandLine.arguments.contains("--kb-edit-audit") {
     let ci = MPCustomerIndex.shared
     ci.buildIfNeeded()
@@ -68,13 +69,20 @@ if CommandLine.arguments.contains("--kb-edit-audit") {
     var mismatch = 0
     for c in ci.customers {
         let file = MPIndex.shared.notes[c.hub].url
-        for f in c.editFields() {
-            let a = MPCustomerWriter.audit(file: file, field: f)
-            let cur = (f.value ?? "").replacingOccurrences(of: "\t", with: " ")
-            // 已收集却只能加行 / 新建章节：写完抽屉还是显示旧值
-            let bad = !f.isMissing && (a.kind == "主表加行" || a.kind == "新建章节")
-            if bad { mismatch += 1 }
-            print("\(c.key)\t\(f.group)\t\(f.label)\t\(a.kind)\t\(a.line)\t\(f.isMissing ? "未收集" : "已收集")\t\(cur)\t\(bad ? "读写不一致" : "")")
+        var scopes: [(String, MPEditScope, [MPEditField])] = [("客户层", .customer, c.customerEditFields())]
+        for p in c.projects {
+            scopes.append((p.origin == .legacy ? "项目·旧结构" : "项目·" + p.name,
+                           p.origin == .legacy ? .legacy : .project(p.name), c.projectEditFields(p)))
+        }
+        for s in scopes {
+            for f in s.2 {
+                let a = MPCustomerWriter.audit(file: file, field: f, scope: s.1)
+                let cur = (f.value ?? "").replacingOccurrences(of: "\t", with: " ")
+                // 客户层 / 旧结构已收集却只能加行或新建章节：写完抽屉还是显示旧值
+                let bad = !f.isMissing && (a.kind == "主表加行" || a.kind == "新建章节")
+                if bad { mismatch += 1 }
+                print("\(c.key)\t\(s.0)\t\(f.group)\t\(f.label)\t\(a.kind)\t\(a.line)\t\(f.isMissing ? "未收集" : "已收集")\t\(cur)\t\(bad ? "读写不一致" : "")")
+            }
         }
     }
     print("读写不一致：\(mismatch) 处")
@@ -82,9 +90,11 @@ if CommandLine.arguments.contains("--kb-edit-audit") {
 }
 
 // 豆包（办公模式）· 2026-12-09：列出某个客户每个字段的下拉候选（共性信息），不改文件
+//   KuroCat --kb-edit-candidates Breville [项目名]
 if let idx = CommandLine.arguments.firstIndex(of: "--kb-edit-candidates"),
    idx + 1 < CommandLine.arguments.count {
     let name = CommandLine.arguments[idx + 1]
+    let proj = (idx + 2 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 2] : nil
     let ci = MPCustomerIndex.shared
     ci.buildIfNeeded()
     ci.prepareAll()
@@ -92,21 +102,33 @@ if let idx = CommandLine.arguments.firstIndex(of: "--kb-edit-candidates"),
         print("找不到客户 \(name)")
         exit(1)
     }
-    for f in c.editFields() {
-        let list = MPCustomerOptions.candidates(for: f, excluding: c.hub)
-        print("\(f.group)\t\(f.label)\t\(f.isMissing ? "未收集" : "已收集")\t\(list.joined(separator: " ／ "))")
+    for f in c.customerEditFields() {
+        let list = MPCustomerOptions.candidates(for: f, scope: .customer, hub: c.hub)
+        print("客户层\t\(f.group)\t\(f.label)\t\(f.isMissing ? "未收集" : "已收集")\t\(list.joined(separator: " ／ "))")
+    }
+    for p in c.projects where proj == nil || p.name == proj {
+        let scope: MPEditScope = p.origin == .legacy ? .legacy : .project(p.name)
+        for f in c.projectEditFields(p) {
+            let list = MPCustomerOptions.candidates(for: f, scope: scope, hub: c.hub)
+            print("项目·\(p.name)\t\(f.group)\t\(f.label)\t\(f.isMissing ? "未收集" : "已收集")\t\(list.joined(separator: " ／ "))")
+        }
     }
     exit(0)
 }
 
+//   KuroCat --kb-edit-shot Breville /tmp/p.png [字段标签|none] [项目名|none] [--kb-edit-new]
 if let idx = CommandLine.arguments.firstIndex(of: "--kb-edit-shot"),
    idx + 2 < CommandLine.arguments.count {
     let name = CommandLine.arguments[idx + 1]
     let path = CommandLine.arguments[idx + 2]
-    let field = (idx + 3 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 3] : nil
+    let arg3 = (idx + 3 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 3] : nil
+    let arg4 = (idx + 4 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 4] : nil
+    let field = (arg3 == nil || arg3 == "none") ? nil : arg3
+    let project = (arg4 == nil || arg4 == "none") ? nil : arg4
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
-    MindPalace.shared.debugKBEdit(customer: name, field: field, to: path)
+    MindPalace.shared.debugKBEdit(customer: name, field: field, project: project,
+                                  newProject: CommandLine.arguments.contains("--kb-edit-new"), to: path)
     RunLoop.current.run(until: Date().addingTimeInterval(5.6))
     exit(0)
 }

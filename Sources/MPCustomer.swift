@@ -174,27 +174,40 @@ struct MPDoc {
 
     /// 按候选键名找值：frontmatter → 各章节表格里「首列含键名」的行
     /// tableFirst：表格里的说法通常比 frontmatter 更细（比如「客户代号」一行带内部简称）
-    func value(_ keys: [String], tableFirst: Bool = false) -> String? {
-        if tableFirst, let v = tableValue(keys) { return v }
+    /// skipProjects：客户层字段不认「## 项目 · X」小节里的行（那是项目层的信息）
+    func value(_ keys: [String], tableFirst: Bool = false, skipProjects: Bool = false) -> String? {
+        if tableFirst, let v = tableValue(keys, skipProjects: skipProjects) { return v }
         for k in keys {
             if let v = front[k.lowercased()], !MPDoc.isMissing(v) { return MPDoc.clean(v) }
         }
-        return tableValue(keys) ?? labelValue(keys)
+        return tableValue(keys, skipProjects: skipProjects) ?? labelValue(keys, skipProjects: skipProjects)
+    }
+
+    /// 规范项目小节的标题：「## 项目 · 名称」→ 名称
+    static func projectName(inSection title: String) -> String? {
+        let t = stripNumbering(title).trimmingCharacters(in: .whitespaces)
+        for p in ["项目 · ", "项目·", "项目 - ", "项目-"] where t.hasPrefix(p) {
+            let n = String(t.dropFirst(p.count)).trimmingCharacters(in: .whitespaces)
+            return n.isEmpty ? nil : n
+        }
+        return nil
     }
 
     /// 豆包（办公模式）· 2026-12-09：补录卡片能改「- **键名**：值」这种列表项，读取也要认它，
     /// 否则写进去之后抽屉还是显示未收集。规则与 MPCustomerWriter.labelLineIndex 一致。
-    private func labelValue(_ keys: [String]) -> String? {
-        let lines = raw.components(separatedBy: "\n")
+    func labelValue(_ keys: [String], skipProjects: Bool = false) -> String? {
         for k in keys where k.count >= 2 {
             let p = "^\\s*(?:[-*+]\\s+|\\d+[.、)]\\s+)?\\**\\s*"
                 + NSRegularExpression.escapedPattern(for: k) + "\\s*\\**\\s*[：:]"
             guard let re = try? NSRegularExpression(pattern: p, options: [.caseInsensitive]) else { continue }
-            for l in lines where !l.trimmingCharacters(in: .whitespaces).hasPrefix("|") {
-                let ns = l as NSString
-                guard let m = re.firstMatch(in: l, range: NSRange(location: 0, length: ns.length)) else { continue }
-                let v = ns.substring(from: m.range.upperBound).trimmingCharacters(in: .whitespaces)
-                if !MPDoc.isMissing(v) { return MPDoc.clean(v) }
+            for s in sections {
+                if skipProjects, MPDoc.projectName(inSection: s.title) != nil { continue }
+                for l in s.body where !l.trimmingCharacters(in: .whitespaces).hasPrefix("|") {
+                    let ns = l as NSString
+                    guard let m = re.firstMatch(in: l, range: NSRange(location: 0, length: ns.length)) else { continue }
+                    let v = ns.substring(from: m.range.upperBound).trimmingCharacters(in: .whitespaces)
+                    if !MPDoc.isMissing(v) { return MPDoc.clean(v) }
+                }
             }
         }
         return nil
@@ -203,9 +216,10 @@ struct MPDoc {
     /// 豆包（办公模式）· 2026-12-09：与补录卡片的写回规则保持一致——
     /// 两列表按「首列含键名」（忽略大小写）；三列及以上（项目 / 任务表）只认首列与键名完全相等，
     /// 否则「SQ806-W 二供 PCB 导入」这类项目名行会被当成「二供」字段读进来，补录后抽屉也不变。
-    private func tableValue(_ keys: [String]) -> String? {
+    func tableValue(_ keys: [String], skipProjects: Bool = false) -> String? {
         let lowered = keys.map { $0.lowercased() }
         for s in sections {
+            if skipProjects, MPDoc.projectName(inSection: s.title) != nil { continue }
             for row in MPDoc.tableRows(s.body) where row.count >= 2 {
                 let head = MPDoc.clean(row[0]).lowercased()
                 let hit = row.count == 2
@@ -215,6 +229,31 @@ struct MPDoc {
             }
         }
         return nil
+    }
+
+    /// 一段正文里的所有表格：(表头, 数据行)；分隔行已丢掉
+    static func tables(_ body: [String]) -> [(header: [String], rows: [[String]])] {
+        var out: [(header: [String], rows: [[String]])] = []
+        var i = 0
+        while i < body.count {
+            guard body[i].trimmingCharacters(in: .whitespaces).hasPrefix("|") else { i += 1; continue }
+            var block: [[String]] = []
+            var j = i
+            while j < body.count, body[j].trimmingCharacters(in: .whitespaces).hasPrefix("|") {
+                var cells = body[j].trimmingCharacters(in: .whitespaces)
+                    .split(separator: "|", omittingEmptySubsequences: false)
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                if cells.first?.isEmpty == true { cells.removeFirst() }
+                if cells.last?.isEmpty == true { cells.removeLast() }
+                if !cells.isEmpty, !cells.allSatisfy({ c in !c.isEmpty && c.allSatisfy { $0 == "-" || $0 == ":" } }) {
+                    block.append(cells)
+                }
+                j += 1
+            }
+            if let h = block.first { out.append((header: h, rows: Array(block.dropFirst()))) }
+            i = j
+        }
+        return out
     }
 
     /// 章节里的列表项（- / 数字. / > 引用），去掉标记
@@ -267,7 +306,7 @@ struct MPDoc {
 
     /// 去掉 **、`、<br>，把 [[a|b]] 换成 b、[[a/b]] 换成 b
     static func clean(_ s: String) -> String {
-        var t = s.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+        let t = s.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
         let re = try! NSRegularExpression(pattern: #"\[\[([^\]\|]+)(\|([^\]]+))?\]\]"#)
         let ns = t as NSString
         var out = ""
@@ -296,6 +335,8 @@ struct MPTodo {
 
 struct MPInfoField {
     let label: String
+    let keys: [String]
+    let tableFirst: Bool
     let value: String?
     var isMissing: Bool { MPDoc.isMissing(value) }
 }
@@ -304,6 +345,194 @@ struct MPInfoGroup {
     let title: String
     let hint: String?
     var fields: [MPInfoField]
+}
+
+// MARK: - 客户项目（并行）
+
+/// 一个客户项目：客户 → 客户项目（并行）→ 广和通产品型号（一个或多个）。
+/// 豆包（办公模式）· 2026-12-09：按用户给的结构「客户 ⇒ 客户项目 A — 广和通产品型号 A；客户项目 B — 型号 B 或 A 或 C」新建。
+struct MPProject {
+    enum Origin {
+        case section   // 有自己的「## 项目 · 名称」小节（补录卡片写出来的规范结构）
+        case ledger    // 来自「当前项目 / 台账」多列表里的一行，还没有自己的小节
+        case legacy    // 客户只有一个项目，信息散在 frontmatter + 各 2 列表（旧结构，沿用全局读写）
+    }
+
+    var name: String
+    var origin: Origin
+    var isNew = false                 // 本次在卡片里新建、还没写进笔记
+    var sectionBody: [String]? = nil  // 规范小节的正文行
+    var ledgerHeader: [String] = []   // 台账表头
+    var ledgerCells: [String] = []    // 台账这一行的各格（已 clean）
+    var models: Set<String> = []      // 这一行认出来的型号（用来把同型号的台账行并成一个项目）
+    var merged: [String] = []         // 同型号、被并进来的其它台账行名
+    var groups: [MPInfoGroup] = []    // 项目层字段（按分组）
+    var fields: [MPInfoField] = []    // 项目层字段（平铺，顺序同 groups）
+    var missingCount: Int { fields.filter { $0.isMissing }.count }
+
+    init(name: String, origin: Origin) {
+        self.name = name
+        self.origin = origin
+    }
+
+    /// 台账小节：「当前项目」「台账」
+    static func isLedgerTitle(_ t: String) -> Bool {
+        t.contains("当前项目") || t.contains("台账")
+    }
+
+    /// 「A / B」「A 或 B」「A、B」→ [A, B]
+    static func splitModels(_ s: String?) -> [String] {
+        guard let s else { return [] }
+        var parts: [String] = []
+        for chunk in s.components(separatedBy: CharacterSet(charactersIn: "/、,，;；")) {
+            for p in chunk.components(separatedBy: "或") where !p.trimmingCharacters(in: .whitespaces).isEmpty {
+                parts.append(p)
+            }
+        }
+        var out: [String] = []
+        for p in parts {
+            let t = MPDoc.clean(p).trimmingCharacters(in: .whitespaces)
+            guard !t.isEmpty, !MPDoc.isMissing(t), t.count <= 40 else { continue }
+            if !out.contains(where: { $0.lowercased() == t.lowercased() }) { out.append(t) }
+        }
+        return out
+    }
+
+    /// 整格就是一个型号：字母数字 + - _ . 空格
+    static func isModelish(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        guard t.count >= 2, t.count <= 24 else { return false }
+        guard t.range(of: "^[A-Za-z0-9][A-Za-z0-9\\-_. ]*$", options: .regularExpression) != nil else { return false }
+        return !["MCS", "MTC", "MBB", "AIC", "SOC", "通用"].contains(t.uppercased())
+    }
+
+    /// 台账一行里认出来的型号：先看「平台 / 型号」列，没有这种列就看项目名那一格
+    static func modelTokens(header: [String], cells: [String]) -> Set<String> {
+        var text = ""
+        for (i, h) in header.enumerated() where i > 0 && i < cells.count {
+            let low = h.lowercased()
+            if low.contains("型号") || low.contains("平台") || low.contains("模组") { text += " " + cells[i] }
+        }
+        let pool: [String] = text.isEmpty ? (cells.first.map { [$0] } ?? []) : [text]
+        var out: Set<String> = []
+        for m in MPModelCatalog.names().sorted(by: { $0.count > $1.count })
+        where pool.joined().lowercased().contains(m.lowercased()) {
+            out.insert(m)
+        }
+        if out.isEmpty {
+            for c in pool where isModelish(c) { out.insert(c.trimmingCharacters(in: .whitespaces)) }
+        }
+        return out
+    }
+
+    /// 解析出一个客户的全部项目：台账行（按台账顺序）+ 规范小节；都没有就是旧结构的单个项目
+    static func parse(doc: MPDoc, customer c: MPCustomer) -> [MPProject] {
+        var canon: [String: MPProject] = [:]
+        var canonOrder: [String] = []
+        for s in doc.sections {
+            guard let n = MPDoc.projectName(inSection: s.title) else { continue }
+            let key = n.lowercased()
+            if canon[key] == nil { canonOrder.append(n) }
+            var p = MPProject(name: n, origin: .section)
+            p.sectionBody = s.body
+            canon[key] = p
+        }
+
+        var list: [MPProject] = []
+        var ledgerRowCount = 0
+        for s in doc.sections where isLedgerTitle(s.title) {
+            for t in MPDoc.tables(s.body) where t.header.count >= 3 {
+                for r in t.rows where r.count >= 2 {
+                    let name = MPDoc.clean(r[0]).trimmingCharacters(in: .whitespaces)
+                    guard !name.isEmpty else { continue }
+                    ledgerRowCount += 1
+                    let cells = r.map { MPDoc.clean($0) }
+                    let models = modelTokens(header: t.header, cells: cells)
+                    let key = name.lowercased()
+                    if var p = canon[key] {
+                        p.ledgerHeader = t.header
+                        p.ledgerCells = cells
+                        p.models.formUnion(models)
+                        if let i = list.firstIndex(where: { $0.name.lowercased() == key }) {
+                            list[i].ledgerHeader = t.header
+                            list[i].ledgerCells = cells
+                            list[i].models.formUnion(models)
+                        } else {
+                            list.append(p)
+                        }
+                        continue
+                    }
+                    if !models.isEmpty, let i = list.firstIndex(where: { !$0.models.isDisjoint(with: models) }) {
+                        list[i].merged.append(name)
+                        continue
+                    }
+                    var p = MPProject(name: name, origin: .ledger)
+                    p.ledgerHeader = t.header
+                    p.ledgerCells = cells
+                    p.models = models
+                    list.append(p)
+                }
+            }
+        }
+        for n in canonOrder where !list.contains(where: { $0.name.lowercased() == n.lowercased() }) {
+            list.append(canon[n.lowercased()]!)
+        }
+
+        // 旧结构：客户只有一个项目，信息散在 frontmatter + 各 2 列表。
+        // 没有台账行时它要一直留着（哪怕已经另外新建了项目小节），否则原来的项目会从卡片里消失。
+        if ledgerRowCount == 0 {
+            var name = "（未命名项目）"
+            for s in doc.sections where isLedgerTitle(s.title) {
+                for row in MPDoc.tableRows(s.body) where row.count >= 2 {
+                    if MPDoc.clean(row[0]).contains("项目名称"), !MPDoc.isMissing(row[1]) {
+                        name = MPDoc.clean(row[1])
+                    }
+                }
+            }
+            let hasInfo = name != "（未命名项目）"
+                || !MPDoc.isMissing(doc.value(["stage", "阶段"], skipProjects: true))
+                || !MPDoc.isMissing(doc.value(["主用产品线", "产品线"], skipProjects: true))
+                || !MPDoc.isMissing(doc.value(["立项背景"], skipProjects: true))
+                || !MPDoc.isMissing(doc.value(["竞品", "一供", "二供"], skipProjects: true))
+                || !MPDoc.isMissing(doc.value(["annual_volume", "年用量", "年均出货量"], skipProjects: true))
+            if list.isEmpty || hasInfo {
+                list.insert(MPProject(name: name, origin: .legacy), at: 0)
+            }
+        }
+
+        for i in list.indices {
+            let p = list[i]
+            list[i].groups = MPCustomer.projectSchema.map { title, hint, fields in
+                MPInfoGroup(title: title, hint: hint, fields: fields.map { f in
+                    MPInfoField(label: f.0, keys: f.1, tableFirst: f.2,
+                                value: c.projectValue(label: f.0, keys: f.1, tableFirst: f.2, in: p))
+                })
+            }
+            list[i].fields = list[i].groups.flatMap { $0.fields }
+            if let m = list[i].fields.first(where: { $0.label == "广和通产品型号" }), let v = m.value {
+                list[i].models.formUnion(splitModels(v))
+            }
+        }
+        return list
+    }
+}
+
+/// 型号卡里的型号（给「广和通产品型号」当下拉候选，也用来从台账行里认出型号）
+enum MPModelCatalog {
+    static func names() -> [String] {
+        var out: [String] = []
+        for n in MPIndex.shared.notes {
+            guard n.title.hasPrefix("型号-") || n.title.hasPrefix("型号卡-") || n.rel.contains("/型号卡/") else { continue }
+            var name = n.title
+            for p in ["型号卡-", "型号-"] where name.hasPrefix(p) { name = String(name.dropFirst(p.count)) }
+            let parts = name.split(separator: "-").map(String.init)
+            for cand in [parts.first, parts.count > 1 ? parts[1] : nil, name].compactMap({ $0 }) {
+                let t = cand.trimmingCharacters(in: .whitespaces)
+                if t.count >= 2, !out.contains(t) { out.append(t) }
+            }
+        }
+        return out
+    }
 }
 
 // MARK: - 客户
@@ -326,7 +555,8 @@ final class MPCustomer {
     private var prepared = false
     var todos: [MPTodo] = []
     var riskNotes: [String] = []
-    var groups: [MPInfoGroup] = []
+    var groups: [MPInfoGroup] = []        // 客户层字段
+    var projects: [MPProject] = []        // 客户项目（并行）
     var ledger: [(String, String)] = []
     var reqBuckets: [(title: String, rows: [(topic: String, detail: String, note: Int?)])] = []
     var comms: [(date: String, form: String, point: String)] = []
@@ -337,10 +567,35 @@ final class MPCustomer {
         self.doc = doc
     }
 
+    /// 项目层字段怎么读：只认这个项目自己的信息，互不相通——
+    ///   规范小节「## 项目 · 名称」里的 2 列表 / 标签行 → 台账里对应的那一列；
+    ///   旧结构（客户只有一个项目）沿用全局读法（frontmatter + 各 2 列表），但不看其它项目的小节。
+    func projectValue(label: String, keys: [String], tableFirst: Bool, in p: MPProject) -> String? {
+        if p.origin == .legacy {
+            return doc.value(keys, tableFirst: tableFirst, skipProjects: true)
+        }
+        if let body = p.sectionBody {
+            let d = MPDoc(body.joined(separator: "\n"))
+            if let v = d.tableValue(keys) ?? d.labelValue(keys), !MPDoc.isMissing(v) { return v }
+        }
+        let kws = MPCustomer.ledgerColumnKeywords(label)
+        for (i, h) in p.ledgerHeader.enumerated() where i > 0 && i < p.ledgerCells.count {
+            guard kws.contains(where: { h.lowercased().contains($0) }) else { continue }
+            let v = p.ledgerCells[i]
+            if !MPDoc.isMissing(v) { return v }
+        }
+        // 型号：台账这一行里已经写着型号（型号列或项目名那一格），就算这个项目的型号
+        if label == "广和通产品型号", !p.models.isEmpty {
+            return p.models.sorted().joined(separator: " / ")
+        }
+        return nil
+    }
+
     /// 信息范围：MCS「客户项目评估 / 分工与责任 / 硬件·软件·测试·生产需求」、MTC「基本信息 / 客户目标产品信息 / OpenCPU / 客户应用场景」、MBB「项目计划 / 软件·硬件·文档·测试·中试需求」
     /// 每项 = (标签, 候选键名, 表格优先)
-    static let schema: [(String, String?, [(String, [String], Bool)])] = [
-        ("客户信息", "评估表「基本信息 · 客户信息」", [
+    /// 豆包（办公模式）· 2026-12-09：按用户给的结构拆成两层——客户层（一个客户一份）+ 项目层（每个客户项目各一份，互不相通）
+    static let customerSchema: [(String, String?, [(String, [String], Bool)])] = [
+        ("客户信息", "评估表「基本信息 · 客户信息」· 一个客户一份", [
             ("客户代号 / 全称", ["客户代号", "customer"], true),
             ("行业 / 产品形态", ["industry", "行业 / 产品形态", "行业"], false),
             ("国家 / 地区（目标市场）", ["目标市场", "国家", "地区"], false),
@@ -355,10 +610,19 @@ final class MPCustomer {
             ("主营产品", ["主营产品"], false),
             ("主力市场", ["主力市场"], false),
             ("研发人力", ["研发人力"], false),
-            ("安卓开发经验", ["安卓开发经验"], false),
-            ("立项背景", ["立项背景"], false)
+            ("安卓开发经验", ["安卓开发经验"], false)
         ]),
-        ("客户项目机会", "评估表「客户项目机会」", [
+        ("档案信息", "frontmatter：信息来源 / 置信度 / 档案状态", [
+            ("信息来源", ["source"], false),
+            ("置信度", ["confidence"], false),
+            ("档案状态", ["status"], false)
+        ])
+    ]
+
+    /// 项目层：每个客户项目各填各的（并行，互不相通）
+    static let projectSchema: [(String, String?, [(String, [String], Bool)])] = [
+        ("客户项目机会", "评估表「客户项目机会」· 每个项目各填各的", [
+            ("立项背景", ["立项背景"], false),
             ("年均出货量 / 年用量", ["annual_volume", "年用量", "年均出货量", "出货量"], false),
             ("生命周期", ["生命周期"], false),
             ("市场区域", ["市场区域"], false),
@@ -369,7 +633,8 @@ final class MPCustomer {
             ("一供 / 二供与竞品", ["竞品", "一供", "二供"], false)
         ]),
         ("项目选型 / 目标产品", "评估表「项目选型」「客户目标产品信息」", [
-            ("主用产品线（库内）", ["主用产品线", "product_line"], false),
+            ("广和通产品型号", ["广和通型号", "推荐型号", "目标型号", "型号"], false),
+            ("主用产品线（库内）", ["主用产品线", "产品线"], false),
             ("芯片平台 / 主用平台", ["主用平台", "芯片平台", "平台"], false),
             ("频段 / 区域", ["频段"], false),
             ("存储配置", ["存储配置", "存储"], false),
@@ -382,12 +647,20 @@ final class MPCustomer {
         ("项目计划与交付", "评估表「项目计划」「交付产品」", [
             ("当前阶段", ["stage", "阶段"], false),
             ("ROM 版本线 / 交付产品", ["rom 版本线", "交付产品", "rom"], false),
-            ("试产 / 量产节点", ["试产", "量产", "项目计划"], false),
-            ("信息来源", ["source"], false),
-            ("置信度", ["confidence"], false),
-            ("档案状态", ["status"], false)
+            ("试产 / 量产节点", ["试产", "量产", "项目计划"], false)
         ])
     ]
+
+    /// 台账表头里哪些列对应项目层的哪个字段（同步台账用，也是项目层字段的读取来源之一）
+    static func ledgerColumnKeywords(_ label: String) -> [String] {
+        switch label {
+        case "广和通产品型号": return ["型号", "平台", "模组"]
+        case "当前阶段": return ["状态", "阶段"]
+        case "主用产品线（库内）": return ["产品线"]
+        case "ROM 版本线 / 交付产品": return ["版本", "rom"]
+        default: return []
+        }
+    }
 
     static let bucketOrder = ["认证需求", "软件需求", "硬件需求", "文档需求", "测试需求", "中试 / 生产需求", "其它需求与交互"]
 
@@ -443,11 +716,17 @@ final class MPCustomer {
         // ── 重要事项：风险 ──
         riskNotes = doc.bullets(in: "风险", limit: 6)
 
-        // ── 已收集的信息（按评估表范围）──
-        groups = MPCustomer.schema.map { title, hint, fields in
+        // ── 已收集的信息：客户层（按评估表范围）──
+        groups = MPCustomer.customerSchema.map { title, hint, fields in
             MPInfoGroup(title: title, hint: hint,
-                        fields: fields.map { MPInfoField(label: $0.0, value: doc.value($0.1, tableFirst: $0.2)) })
+                        fields: fields.map {
+                            MPInfoField(label: $0.0, keys: $0.1, tableFirst: $0.2,
+                                        value: doc.value($0.1, tableFirst: $0.2, skipProjects: true))
+                        })
         }
+
+        // ── 客户项目（并行）：项目层字段各归各的项目 ──
+        projects = MPProject.parse(doc: doc, customer: self)
 
         // ── 项目与型号台账 ──
         var led: [(String, String)] = []
@@ -655,7 +934,14 @@ final class MPCustomerIndex {
             for i in c.mentions.prefix(20) { lines.append("    提：\(idx.notes[i].rel)") }
             for g in c.groups {
                 let have = g.fields.filter { !$0.isMissing }
-                lines.append("    \(g.title)：已收集 \(have.count)/\(g.fields.count)")
+                lines.append("    客户层 · \(g.title)：已收集 \(have.count)/\(g.fields.count)")
+            }
+            for p in c.projects {
+                let have = p.fields.filter { !$0.isMissing }
+                let src = p.origin == .section ? "小节" : (p.origin == .ledger ? "台账" : "旧结构")
+                let merged = p.merged.isEmpty ? "" : "，并入：" + p.merged.joined(separator: "、")
+                lines.append("    项目「\(p.name)」[\(src)]：已收集 \(have.count)/\(p.fields.count)\(merged)")
+                for f in have { lines.append("        \(f.label) = \(f.value ?? "")") }
             }
             for b in c.reqBuckets { lines.append("    \(b.title)：\(b.rows.count) 条") }
         }
