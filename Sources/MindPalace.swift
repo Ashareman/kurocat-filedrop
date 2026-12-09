@@ -870,7 +870,7 @@ final class MPGraphView: NSView {
     private func drawLegend() {
         var x = leftInset + 14
         let y = bounds.maxY - 24
-        for name in ["MCS", "MTC", "MBB"] {
+        for name in ["MCS", "MTC", "MBB", "AIC"] {
             let col = MPCustomerLine.color(name)
             col.setStroke()
             let ring = NSBezierPath(ovalIn: NSRect(x: x, y: y + 3, width: 9, height: 9))
@@ -2430,7 +2430,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
                     }
                 }
             } else {
-                out = [.hint("还没找到客户档案。\n\n在 04_客户项目/ 里建一篇「客户-XX.md」（frontmatter 写 type: 客户档案），这里就会按 MCS / MTC / MBB 归口列出来。")]
+                out = [.hint("还没找到客户档案。\n\n在 04_客户项目/ 里建一篇「客户-XX.md」（frontmatter 写 type: 客户档案），这里就会按 MCS / MTC / MBB / AIC 归口列出来。")]
             }
         } else {
             var count: [String: Int] = [:]
@@ -2694,7 +2694,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
             .title("知识库总览", "\(FD.vault.lastPathComponent) · 读库时间 \(f.string(from: Date()))", nil),
             .metrics([("笔记", "\(idx.notes.count)", "最近 7 天 + \(week)", EHT.bright),
                       ("双链", "\(links)", "已解析的 [[链接]]", EHT.cyan),
-                      ("客户项目", "\(list.count)", "MCS / MTC / MBB 归口", EHT.green),
+                      ("客户项目", "\(list.count)", "MCS / MTC / MBB / AIC 归口", EHT.green),
                       ("待办", "\(todos)", "风险 \(risks) 条", EHT.amber)]),
             .section("客户项目", "点一行看详情"),
             .tableHead(["客户", "产品线", "阶段", "相关", "待办", "风险"], [0.2, 0.11, 0.31, 0.11, 0.11, 0.16])

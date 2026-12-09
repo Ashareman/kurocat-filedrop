@@ -36,12 +36,13 @@ enum EHT {
         NSFont.monospacedSystemFont(ofSize: size, weight: weight)
     }
 
-    /// 产品线配色：MCS 青、MTC 绿、MBB 琥珀、其它紫
+    /// 产品线配色：MCS 青、MTC 绿、MBB 琥珀、AIC 蓝（豆包（办公模式）· 2026-12-09：用户确认 AIC 是单独一条产品线）、其它紫
     static func lineColor(_ line: String) -> NSColor {
         switch line {
         case "MCS": return hex(0x4f, 0xd6, 0xc8)
         case "MTC": return green
         case "MBB": return amber
+        case "AIC": return hex(0x5a, 0xa9, 0xff)
         default:    return violet
         }
     }

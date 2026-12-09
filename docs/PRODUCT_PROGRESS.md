@@ -5,6 +5,15 @@
 
 最后更新：2026-12-09（当前最新线上版本：`v1.7.3`）
 
+## 2026-12-09 · AIC 确认为独立产品线
+
+- 豆包（办公模式）：用户确认「AIC 是单独的产品线」。此前条目里「AIC 归口未定，库内 AIC 按原样显示」的说法以本条为准。
+- 归一规则本来就是按独立产品线处理的（`MPCustomerLine.normalize` 的 `case "AIC": return "AIC"`，展示顺序 MCS / MTC / MBB / AIC / 通用），本次补齐界面与文案：`MPHorizon.swift` 给 AIC 单独的配色（蓝 `#5AA9FF`，原先与「其它」同为紫色）；检索页图例从 MCS / MTC / MBB 加上 AIC；知识库页的空状态提示与总览卡片文案改为「MCS / MTC / MBB / AIC 归口」；`MPCustomer.swift` 注释与 `product-lines.json` 覆盖示例去掉「AIC 归 MCS」的写法。
+- 库内目前没有 AIC 客户档案（6 个客户为 MCS 3 个、MTC 3 个），左栏的 AIC 分组要等有 `product_line: AIC` 的客户档案才会出现；`01_产品线/AIC_AI算力模组/` 下已有 AIC 的 MOC 页。
+- 已通过 `check-rig.sh`、`check-skins.sh`、`check-eye-closure.sh`、`parse_test`、`update_verify_test` 与 `./build.sh`；已替换 `~/Applications/KuroCat-FileDrop.app`（上一版备份 `~/Library/Application Support/KuroCat/backup/KuroCat-FileDrop-20261209-b6.app`）。
+
+---
+
 ## 2026-12-09 · 客户信息补录卡片（点「未收集」弹出卡片，保存后写回客户档案）
 
 - 豆包（办公模式）：用户反馈「客户项目信息没补充时点进去只弹一个待办、没法更新」。新增补录入口——右侧抽屉顶部「完善客户信息 · 还有 N 项未收集」按钮；抽屉里每个未收集字段（琥珀虚线框 + 右侧「+ 补充」）和已收集字段（悬停显示「编辑」）都可点击，弹出补录卡片（660 宽，以 sheet 挂在宫殿窗口上，深色）。卡片默认只列未收集项，右上角勾选可显示并修改已收集项。
@@ -139,6 +148,8 @@
 - 署名：豆包（办公模式）· 2026-12-09。已通过 `check-rig.sh`、`check-skins.sh`、`check-eye-closure.sh`、`parse_test`、`update_verify_test` 与 `./build.sh`。
 - **客户信息补录卡片（仅 macOS，filedrop 扩展层，未发版）**：新增 `Sources/MPCustomerEdit.swift`（补录卡片、下拉候选、写回客户档案、自检）；`Sources/MindPalace.swift` 抽屉加「完善客户信息」按钮与字段点击动作（`kbOpenEditCard`）；`Sources/MPHorizon.swift` 的 `MPListView.Item.field` 增加点击回调并给未收集行画琥珀虚线框与「+ 补充」；`Sources/MPCustomer.swift` 读取规则与写回对齐（大小写不敏感、三列表只认完全相等、新增列表项读取、「终端产品形态」去掉宽泛键）；`Sources/main.swift` 新增 `--kb-edit-selftest` / `--kb-edit-audit` / `--kb-edit-candidates` / `--kb-edit-shot`，`--kb-view` 增加第 5 个参数 `bottom|sheet`；`build.sh` 纳入新文件。
 - 署名：豆包（办公模式）· 2026-12-09。已通过 `check-rig.sh`、`check-skins.sh`、`check-eye-closure.sh`、`parse_test`、`update_verify_test` 与 `./build.sh`；`--kb-edit-selftest all` 6 个客户档案 234 项写回并严格读回全过，`--kb-edit-audit` 0 处读写不一致。
+- **AIC 确认为独立产品线（仅 macOS，filedrop 扩展层，未发版）**：用户确认 AIC 是单独一条产品线；`Sources/MPHorizon.swift` 给 AIC 单独配色（蓝 `#5AA9FF`）；`Sources/MindPalace.swift` 检索页图例加 AIC、知识库页空状态提示与总览卡片文案改为「MCS / MTC / MBB / AIC 归口」；`Sources/MPCustomer.swift` 注释与 `product-lines.json` 覆盖示例更新。
+- 署名：豆包（办公模式）· 2026-12-09。已通过 `check-rig.sh`、`check-skins.sh`、`check-eye-closure.sh`、`parse_test`、`update_verify_test` 与 `./build.sh`。
 
 ### `v1.7.3`（2026-12-04）
 

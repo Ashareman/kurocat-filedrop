@@ -11,12 +11,12 @@ import AppKit
 // MARK: - 产品线归一
 
 enum MPCustomerLine {
-    /// 展示顺序：先 MCS / MTC / MBB 三条主产品线
+    /// 展示顺序：MCS / MTC / MBB / AIC 四条产品线（豆包（办公模式）· 2026-12-09：用户确认 AIC 是单独一条产品线）
     static let order = ["MCS", "MTC", "MBB", "AIC", "通用"]
 
     /// 库内 product_line → 展示用产品线。
     /// 库内把智能模组记作 SOC，对外按 MCS 归口（BBPOS 的工程前缀即 MCS0839，评估表也在 MCS 模板里）。
-    /// 映射可用 ~/.filedrop/product-lines.json 覆盖，例如 {"SOC":"MCS","AIC":"MCS"}
+    /// 映射可用 ~/.filedrop/product-lines.json 覆盖，例如 {"SOC":"MCS"}
     static func normalize(_ raw: String) -> String {
         let t = raw.trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty else { return "通用" }
