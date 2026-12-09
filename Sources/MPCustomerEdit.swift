@@ -138,6 +138,59 @@ extension MPCustomer {
 
 // MARK: - 下拉候选（共性信息）
 
+/// 我在补录卡片里输入过的值：按字段标签记一份，最近的在前，存在 ~/.filedrop/kb-edit-history.json。
+/// 写进笔记以后又改掉 / 删掉的值也还留着，别的客户、别的项目、别的字段都能直接选，不用再敲一遍。
+/// 豆包（办公模式）· 2026-12-09：用户要求「我已经输入的信息可以变成下拉菜单的选项」
+enum MPInputHistory {
+    private static var cache: [String: [String]]?
+
+    private static var url: URL {
+        if let p = ProcessInfo.processInfo.environment["FILEDROP_KB_EDIT_HISTORY"], !p.isEmpty {
+            return URL(fileURLWithPath: p)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".filedrop/kb-edit-history.json")
+    }
+
+    static func all() -> [String: [String]] {
+        if let c = cache { return c }
+        var d: [String: [String]] = [:]
+        if let data = try? Data(contentsOf: url),
+           let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            for (k, v) in j {
+                if let arr = v as? [String] { d[k] = arr }
+            }
+        }
+        cache = d
+        return d
+    }
+
+    /// 某个字段我输入过的值（最近的在前）
+    static func values(for label: String) -> [String] { all()[label] ?? [] }
+
+    /// 保存成功后记一笔
+    static func record(_ items: [(label: String, value: String)]) {
+        guard !items.isEmpty else { return }
+        var d = all()
+        var touched = false
+        for it in items {
+            let v = it.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !v.isEmpty, v.count <= 300, !MPDoc.isMissing(v) else { continue }
+            var list = d[it.label] ?? []
+            list.removeAll { $0 == v }
+            list.insert(v, at: 0)
+            d[it.label] = Array(list.prefix(40))
+            touched = true
+        }
+        guard touched else { return }
+        cache = d
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONSerialization.data(withJSONObject: d, options: [.prettyPrinted]) {
+            try? data.write(to: url)
+        }
+    }
+}
+
 enum MPCustomerOptions {
     /// 别的客户（客户层）/ 别的项目（项目层）这个字段已经填过的值，出现次数多的排前面
     static func fromOthers(_ f: MPEditField, scope: MPEditScope, hub: Int) -> [String] {
@@ -148,7 +201,7 @@ enum MPCustomerOptions {
         func add(_ v: String?) {
             guard let v else { return }
             let t = v.trimmingCharacters(in: .whitespaces)
-            guard !t.isEmpty, t.count <= 40, !MPDoc.isMissing(t) else { return }
+            guard !t.isEmpty, t.count <= 120, !MPDoc.isMissing(t) else { return }
             if count[t] == nil { order.append(t) }
             count[t, default: 0] += 1
         }
@@ -175,23 +228,31 @@ enum MPCustomerOptions {
     /// 型号卡里的型号（给「广和通产品型号」当候选）
     static func modelNames() -> [String] { MPModelCatalog.names() }
 
+    /// 下拉候选，按这个顺序：① 我输入过的（最近的在前）② 别的客户 / 别的项目同字段已填的值 ③ 内置枚举 ④ 型号卡型号
     static func candidates(for f: MPEditField, scope: MPEditScope, hub: Int) -> [String] {
-        var out = fromOthers(f, scope: scope, hub: hub)
-        if f.multi {
-            // 多值字段：别的项目里写的可能是「A / B」，拆开当候选
-            var flat: [String] = []
-            for v in out {
-                for t in MPProject.splitModels(v) where !flat.contains(where: { $0.lowercased() == t.lowercased() }) {
-                    flat.append(t)
+        var out: [String] = []
+        func push(_ s: String?) {
+            guard let s else { return }
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty, !MPDoc.isMissing(t) else { return }
+            if f.multi {
+                // 多值字段：写的是「A / B」，拆开当候选
+                for m in MPProject.splitModels(t) where !out.contains(where: { $0.lowercased() == m.lowercased() }) {
+                    out.append(m)
                 }
+            } else if !out.contains(where: { $0.lowercased() == t.lowercased() }) {
+                out.append(t)
             }
-            out = flat
         }
-        for o in f.options where !out.contains(o) { out.append(o) }
+        for v in MPInputHistory.values(for: f.label) { push(v) }
+        if !f.noCandidates {
+            for v in fromOthers(f, scope: scope, hub: hub) { push(v) }
+        }
+        for o in f.options { push(o) }
         if f.label == "广和通产品型号" {
-            for m in modelNames() where !out.contains(m) { out.append(m) }
+            for m in modelNames() { push(m) }
         }
-        return Array(out.prefix(16))
+        return Array(out.prefix(24))
     }
 }
 
@@ -834,6 +895,11 @@ private final class MPFlipView: NSView {
     override var isFlipped: Bool { true }
 }
 
+/// 长文本字段下面的「从已输入里选」下拉：选了以后把值交给 onPick
+private final class MPHistoryPopup: NSPopUpButton {
+    var onPick: ((String) -> Void)?
+}
+
 final class MPCustomerEditCard: NSObject, NSWindowDelegate {
     private static var current: MPCustomerEditCard?
 
@@ -995,7 +1061,7 @@ final class MPCustomerEditCard: NSObject, NSWindowDelegate {
         msg.lineBreakMode = .byTruncatingTail
         msg.frame = NSRect(x: 20, y: 20, width: W - 330, height: 16)
         msg.autoresizingMask = [.width]
-        msg.stringValue = "留空的不写入；下拉里是别的客户 / 别的项目已经填过的值，也可以手打"
+        msg.stringValue = "留空的不写入；下拉里是我输入过的值和别处填过的值，也可以手打"
         content.addSubview(msg)
 
         let save = NSButton(title: "保存并写入知识库", target: self, action: #selector(save))
@@ -1096,7 +1162,11 @@ final class MPCustomerEditCard: NSObject, NSWindowDelegate {
                 addLabel(f.group, x0, y, W - 40, EHT.green, 11, bold: true)
                 y += 24
             }
-            let h: CGFloat = f.kind == .long ? 58 : 26
+            let isLong = f.kind == .long
+            let list = MPCustomerOptions.candidates(for: f, scope: scope, hub: customer.hub)
+            let textH: CGFloat = isLong ? 58 : 26
+            // 长文本：下面多一行「从已输入里选」，把以前敲过的内容直接插进来
+            let h: CGFloat = isLong && !list.isEmpty ? textH + 24 : textH
             if focused {
                 let hl = NSView(frame: NSRect(x: x0 - 8, y: y - 5, width: W - 24, height: h + 10))
                 hl.wantsLayer = true
@@ -1106,17 +1176,38 @@ final class MPCustomerEditCard: NSObject, NSWindowDelegate {
                 hl.layer?.cornerRadius = 3
                 doc.addSubview(hl)
             }
-            addLabel(f.label, x0, y + (h - 16) / 2, labelW,
+            addLabel(f.label, x0, y + (textH - 16) / 2, labelW,
                      focused ? EHT.bright : (f.isMissing ? EHT.text2 : EHT.text3), 11.5, bold: focused)
 
             let k = key(scope, f.label)
-            let rect = NSRect(x: cx, y: y, width: cw, height: h)
-            if f.kind == .long {
+            let rect = NSRect(x: cx, y: y, width: cw, height: textH)
+            if isLong {
                 let (sv, tv) = makeLong(f, key: k, rect: rect)
                 doc.addSubview(sv)
                 rows.append(Row(field: f, scope: scope, key: k, read: { tv.string }, focusView: tv, y: y))
+                if !list.isEmpty {
+                    let pw: CGFloat = 210
+                    let p = MPHistoryPopup(frame: NSRect(x: cx + cw - pw, y: y + textH + 4, width: pw, height: 20),
+                                           pullsDown: true)
+                    p.font = EHT.mono(10.5)
+                    p.addItem(withTitle: "从已输入里选（\(min(list.count, 20))）")
+                    for v in list.prefix(20) {
+                        p.addItem(withTitle: EHDraw.fit(v.replacingOccurrences(of: "\n", with: " "), EHT.mono(10.5), 250))
+                        p.lastItem?.representedObject = v
+                    }
+                    p.target = self
+                    p.action = #selector(historyPicked(_:))
+                    p.onPick = { [weak tv] v in
+                        guard let tv else { return }
+                        let cur = tv.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                        tv.string = cur.isEmpty ? v : cur + "\n" + v
+                        tv.needsDisplay = true
+                    }
+                    p.toolTip = "以前在这个字段敲过的内容；选了以后追加到文本框里（可再改）"
+                    doc.addSubview(p)
+                }
             } else {
-                let cb = makeCombo(f, key: k, candidates: MPCustomerOptions.candidates(for: f, scope: scope, hub: customer.hub), rect: rect)
+                let cb = makeCombo(f, key: k, candidates: list, rect: rect)
                 doc.addSubview(cb)
                 rows.append(Row(field: f, scope: scope, key: k, read: { cb.stringValue }, focusView: cb, y: y))
             }
@@ -1381,6 +1472,13 @@ final class MPCustomerEditCard: NSObject, NSWindowDelegate {
         layoutRows()
     }
 
+    @objc private func historyPicked(_ sender: MPHistoryPopup) {
+        if let item = sender.selectedItem, let v = item.representedObject as? String {
+            sender.onPick?(v)
+        }
+        sender.selectItem(at: 0)
+    }
+
     @objc private func cancel() { close() }
 
     @objc private func save() {
@@ -1431,6 +1529,8 @@ final class MPCustomerEditCard: NSObject, NSWindowDelegate {
             return
         }
         FD.log("客户信息补录：\(res.message)")
+        // 记一笔：以后在别的客户 / 别的项目里，这个字段可以直接从下拉里选
+        MPInputHistory.record(changes.map { ($0.field.label, $0.value) })
         let text = res.message
         close()
         onSaved?(text)
