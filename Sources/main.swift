@@ -53,6 +53,64 @@ if let idx = CommandLine.arguments.firstIndex(of: "--palace-shot"),
     exit(0)
 }
 
+// 豆包（办公模式）· 2026-12-09：客户信息补录卡片
+//   KuroCat --kb-edit-selftest                          把每个客户档案拷到临时目录，补录几项再按原规则读回来核对（不动真实知识库）
+//   KuroCat --kb-edit-shot Breville /tmp/p.png [字段标签]   打开补录卡片截图（不保存）
+if CommandLine.arguments.contains("--kb-edit-selftest") {
+    exit(MPCustomerEditSelfTest.run(all: CommandLine.arguments.contains("all")))
+}
+
+// 豆包（办公模式）· 2026-12-09：只列每个字段会落到哪一行，不改文件（人工核对会不会改错行）
+if CommandLine.arguments.contains("--kb-edit-audit") {
+    let ci = MPCustomerIndex.shared
+    ci.buildIfNeeded()
+    ci.prepareAll()
+    var mismatch = 0
+    for c in ci.customers {
+        let file = MPIndex.shared.notes[c.hub].url
+        for f in c.editFields() {
+            let a = MPCustomerWriter.audit(file: file, field: f)
+            let cur = (f.value ?? "").replacingOccurrences(of: "\t", with: " ")
+            // 已收集却只能加行 / 新建章节：写完抽屉还是显示旧值
+            let bad = !f.isMissing && (a.kind == "主表加行" || a.kind == "新建章节")
+            if bad { mismatch += 1 }
+            print("\(c.key)\t\(f.group)\t\(f.label)\t\(a.kind)\t\(a.line)\t\(f.isMissing ? "未收集" : "已收集")\t\(cur)\t\(bad ? "读写不一致" : "")")
+        }
+    }
+    print("读写不一致：\(mismatch) 处")
+    exit(mismatch == 0 ? 0 : 1)
+}
+
+// 豆包（办公模式）· 2026-12-09：列出某个客户每个字段的下拉候选（共性信息），不改文件
+if let idx = CommandLine.arguments.firstIndex(of: "--kb-edit-candidates"),
+   idx + 1 < CommandLine.arguments.count {
+    let name = CommandLine.arguments[idx + 1]
+    let ci = MPCustomerIndex.shared
+    ci.buildIfNeeded()
+    ci.prepareAll()
+    guard let c = ci.customers.first(where: { $0.key == name }) else {
+        print("找不到客户 \(name)")
+        exit(1)
+    }
+    for f in c.editFields() {
+        let list = MPCustomerOptions.candidates(for: f, excluding: c.hub)
+        print("\(f.group)\t\(f.label)\t\(f.isMissing ? "未收集" : "已收集")\t\(list.joined(separator: " ／ "))")
+    }
+    exit(0)
+}
+
+if let idx = CommandLine.arguments.firstIndex(of: "--kb-edit-shot"),
+   idx + 2 < CommandLine.arguments.count {
+    let name = CommandLine.arguments[idx + 1]
+    let path = CommandLine.arguments[idx + 2]
+    let field = (idx + 3 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 3] : nil
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    MindPalace.shared.debugKBEdit(customer: name, field: field, to: path)
+    RunLoop.current.run(until: Date().addingTimeInterval(5.6))
+    exit(0)
+}
+
 // 调试：KuroCat --kb-watch 8   打开宫殿停在知识库页 8 秒后退出（验证库变化后自动重读）
 if let idx = CommandLine.arguments.firstIndex(of: "--kb-watch") {
     let secs = Double(CommandLine.arguments[idx + 1]) ?? 8
@@ -72,9 +130,11 @@ if let idx = CommandLine.arguments.firstIndex(of: "--kb-view"),
     let path = CommandLine.arguments[idx + 2]
     let cluster = (idx + 3 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 3] : "none"
     let name = (idx + 4 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 4] : "off"
+    // 豆包（办公模式）· 2026-12-09：第 5 个参数 bottom = 抽屉滚到底（看「未收集」行的样式）
+    let scroll = (idx + 5 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 5] : "top"
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
-    MindPalace.shared.debugKBView(view, cluster: cluster, name: name, to: path)
+    MindPalace.shared.debugKBView(view, cluster: cluster, name: name, to: path, drawerScroll: scroll)
     RunLoop.current.run(until: Date().addingTimeInterval(5.6))
     print("snapshot: \(path)")
     exit(0)

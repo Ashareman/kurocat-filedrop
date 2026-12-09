@@ -208,7 +208,7 @@ final class MPListView: NSView {
         case alertEmpty(String)
         case alertEnd
         case section(String, String?)                        // 标题, 右侧小字
-        case field(String, String, Bool)                     // 标签, 值, 是否未收集
+        case field(String, String, Bool, (() -> Void)?)       // 标签, 值, 是否未收集, 点击动作（nil 不可点）
         case req(String, String, (() -> Void)?)              // 主题, 内容, 点击动作
         case comm(String, String, String)                    // 日期, 形式, 要点
         case note(Bool, String, String, (() -> Void)?)       // 强相关?, 标题, 右侧小字, 点击动作
@@ -310,8 +310,9 @@ final class MPListView: NSView {
                 h = 8
             case .section:
                 h = 32
-            case .field(_, let v, _):
+            case .field(_, let v, _, let action):
                 h = 15 + EHDraw.height(v, EHT.mono(11.5), w) + 7
+                if let action { addHit(k, y, h, action) }
             case .req(let topic, let detail, let action):
                 h = EHDraw.height(topic, EHT.mono(11.5, .medium), w) + EHDraw.height(detail, EHT.mono(11), w) + 8
                 if let action { addHit(k, y, h, action) }
@@ -443,9 +444,29 @@ final class MPListView: NSView {
                     EHDraw.line(right, f, EHT.text3, x: x + w - EHDraw.size(right, f).width, y: y + 16)
                 }
 
-            case .field(let label, let value, let missing):
+            case .field(let label, let value, let missing, let action):
+                let hot = hoverItem == k
                 EHDraw.line(label, EHT.mono(10), EHT.text3, x: x, y: y)
-                EHDraw.text(value, EHT.mono(11.5), missing ? EHT.dim : EHT.text, x: x, y: y + 15, width: w)
+                if missing {
+                    // 未收集：虚线框 + 右侧「+ 补充」，点一下弹补录卡片
+                    let r = NSRect(x: x - 5, y: y - 2, width: w + 10, height: h - 3)
+                    EHDraw.rrect(r, radius: 3,
+                                 fill: hot ? EHT.amber.withAlphaComponent(0.07) : nil,
+                                 stroke: hot ? EHT.amber.withAlphaComponent(0.85) : EHT.line2,
+                                 dash: [3, 3])
+                    EHDraw.line("未收集", EHT.mono(11.5), hot ? EHT.amber : EHT.text3, x: x, y: y + 15)
+                    let tag = "+ 补充"
+                    let f = EHT.mono(10.5, .medium)
+                    EHDraw.line(tag, f, hot ? EHT.bright : EHT.amber.withAlphaComponent(0.8),
+                                x: x + w - EHDraw.size(tag, f).width, y: y + 15)
+                } else {
+                    EHDraw.text(value, EHT.mono(11.5), EHT.text, x: x, y: y + 15, width: w)
+                    if action != nil, hot {
+                        let tag = "编辑"
+                        let f = EHT.mono(10.5)
+                        EHDraw.line(tag, f, EHT.text3, x: x + w - EHDraw.size(tag, f).width, y: y + 16)
+                    }
+                }
 
             case .req(let topic, let detail, _):
                 EHDraw.hline(x, x + w, y, EHT.line.withAlphaComponent(0.6))

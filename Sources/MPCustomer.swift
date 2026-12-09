@@ -179,15 +179,39 @@ struct MPDoc {
         for k in keys {
             if let v = front[k.lowercased()], !MPDoc.isMissing(v) { return MPDoc.clean(v) }
         }
-        return tableValue(keys)
+        return tableValue(keys) ?? labelValue(keys)
     }
 
+    /// 豆包（办公模式）· 2026-12-09：补录卡片能改「- **键名**：值」这种列表项，读取也要认它，
+    /// 否则写进去之后抽屉还是显示未收集。规则与 MPCustomerWriter.labelLineIndex 一致。
+    private func labelValue(_ keys: [String]) -> String? {
+        let lines = raw.components(separatedBy: "\n")
+        for k in keys where k.count >= 2 {
+            let p = "^\\s*(?:[-*+]\\s+|\\d+[.、)]\\s+)?\\**\\s*"
+                + NSRegularExpression.escapedPattern(for: k) + "\\s*\\**\\s*[：:]"
+            guard let re = try? NSRegularExpression(pattern: p, options: [.caseInsensitive]) else { continue }
+            for l in lines where !l.trimmingCharacters(in: .whitespaces).hasPrefix("|") {
+                let ns = l as NSString
+                guard let m = re.firstMatch(in: l, range: NSRange(location: 0, length: ns.length)) else { continue }
+                let v = ns.substring(from: m.range.upperBound).trimmingCharacters(in: .whitespaces)
+                if !MPDoc.isMissing(v) { return MPDoc.clean(v) }
+            }
+        }
+        return nil
+    }
+
+    /// 豆包（办公模式）· 2026-12-09：与补录卡片的写回规则保持一致——
+    /// 两列表按「首列含键名」（忽略大小写）；三列及以上（项目 / 任务表）只认首列与键名完全相等，
+    /// 否则「SQ806-W 二供 PCB 导入」这类项目名行会被当成「二供」字段读进来，补录后抽屉也不变。
     private func tableValue(_ keys: [String]) -> String? {
+        let lowered = keys.map { $0.lowercased() }
         for s in sections {
             for row in MPDoc.tableRows(s.body) where row.count >= 2 {
-                for k in keys where row[0].contains(k) {
-                    if !MPDoc.isMissing(row[1]) { return MPDoc.clean(row[1]) }
-                }
+                let head = MPDoc.clean(row[0]).lowercased()
+                let hit = row.count == 2
+                    ? lowered.contains(where: { !$0.isEmpty && head.contains($0) })
+                    : lowered.contains(head)
+                if hit, !MPDoc.isMissing(row[1]) { return MPDoc.clean(row[1]) }
             }
         }
         return nil
@@ -339,7 +363,7 @@ final class MPCustomer {
             ("生命周期", ["生命周期"], false),
             ("市场区域", ["市场区域"], false),
             ("市场容量", ["市场容量"], false),
-            ("终端产品形态", ["终端产品形态", "产品形态"], false),
+            ("终端产品形态", ["终端产品形态"], false),
             ("产品关键特性", ["产品关键特性", "关键特性"], false),
             ("关键技术难点", ["关键技术难点", "技术难点"], false),
             ("一供 / 二供与竞品", ["竞品", "一供", "二供"], false)

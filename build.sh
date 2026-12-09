@@ -111,6 +111,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/MPCustomer.swift"  # 豆包（办公模式）· 2026-12-09：客户项目归纳 + 左侧信息面板
     "$ROOT/Sources/MPHorizon.swift"   # 豆包（办公模式）· 2026-12-09：知识库页 Event Horizon 主题 / 自绘列表 / 宇宙视图
     "$ROOT/Sources/MPHorizonGraph.swift"  # 豆包（办公模式）· 2026-12-09：知识库页图谱画布
+    "$ROOT/Sources/MPCustomerEdit.swift"  # 豆包（办公模式）· 2026-12-09：客户信息补录卡片 + 写回知识库
     "$ROOT/Sources/OverlayWindow.swift"
     "$ROOT/Sources/NowPlayingMonitor.swift"
     "$ROOT/Sources/AppDelegate.swift"

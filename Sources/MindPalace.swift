@@ -2530,6 +2530,10 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
             self.kbSetView("graph")
             self.kbGraph?.fit([c.hub] + c.strong + c.mentions, pad: 90, maxZoom: 1.2)
         })
+        let lackCount = c.groups.reduce(0) { $0 + $1.fields.filter { $0.isMissing }.count }
+        out.append(.button(lackCount > 0 ? "完善客户信息 · 还有 \(lackCount) 项未收集" : "补充 / 修改客户信息") { [weak self] in
+            self?.kbOpenEditCard(c, focus: nil)
+        })
 
         // 重要事项：待办（琥珀高亮）
         if c.todos.isEmpty {
@@ -2559,13 +2563,18 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
             let lack = g.fields.filter { $0.isMissing }
             if have.isEmpty && lack.isEmpty { continue }
             out.append(.section(g.title, g.hint))
-            for f in have { out.append(.field(f.label, f.value ?? "", false)) }
-            for f in lack { out.append(.field(f.label, "未收集", true)) }
+            // 点字段（未收集或已收集）都弹补录卡片，保存后直接写回客户档案
+            for f in have {
+                out.append(.field(f.label, f.value ?? "", false) { [weak self] in self?.kbOpenEditCard(c, focus: f.label) })
+            }
+            for f in lack {
+                out.append(.field(f.label, "未收集", true) { [weak self] in self?.kbOpenEditCard(c, focus: f.label) })
+            }
         }
 
         if !c.ledger.isEmpty {
             out.append(.section("项目与型号台账", "\(c.ledger.count) 条"))
-            for (label, value) in c.ledger.prefix(12) { out.append(.field(label, value, false)) }
+            for (label, value) in c.ledger.prefix(12) { out.append(.field(label, value, false, nil)) }
         }
 
         for b in c.reqBuckets {
@@ -2845,6 +2854,18 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         kbUniverse?.selectedHub = hub
     }
 
+    /// 打开客户信息补录卡片：focus = 点中的字段标签（nil = 从头开始）
+    private func kbOpenEditCard(_ c: MPCustomer, focus: String?) {
+        guard c.hub < MPIndex.shared.notes.count else { return }
+        let note = MPIndex.shared.notes[c.hub]
+        c.prepare(docs: MPCustomerIndex.shared.docs)
+        MPCustomerEditCard(customer: c, file: note.url, focus: focus, onSaved: { [weak self] text in
+            guard let self else { return }
+            self.kbToast?.show(text)
+            self.reloadKnowledge(reason: "客户信息补录")
+        }).show(host: panel)
+    }
+
     private func kbSelectNote(_ i: Int, focus: Bool) {
         guard i >= 0, i < MPIndex.shared.notes.count else { return }
         kbSelectedNote = i
@@ -2957,7 +2978,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     }
 
     /// 调试：打开知识库页 → 可选切视图 / 聚合 → 可选选中某个客户 → 截图
-    func debugKBView(_ view: String, cluster: String, name: String, to path: String) {
+    func debugKBView(_ view: String, cluster: String, name: String, to path: String, drawerScroll: String = "top") {
         open()
         selectNotes()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [weak self] in
@@ -2970,7 +2991,50 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
             if name != "off", let c = MPCustomerIndex.shared.customers.first(where: { $0.key == name || $0.names.contains(name) }) {
                 self.kbSelectCustomer(c.hub, focus: true)
             }
+            // 豆包（办公模式）· 2026-12-09：抽屉滚到底，方便看「未收集」行的样式
+            if drawerScroll == "bottom" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    guard let sv = self.kbDrawerScroll, let doc = sv.documentView else { return }
+                    let y = max(0, doc.frame.height - sv.contentSize.height)
+                    sv.contentView.scroll(to: NSPoint(x: 0, y: y))
+                    sv.reflectScrolledClipView(sv.contentView)
+                }
+            }
+            // 豆包（办公模式）· 2026-12-09：sheet = 像点抽屉按钮那样把补录卡片挂在宫殿窗口上（验证 sheet 路径）
+            if drawerScroll == "sheet", name != "off",
+               let c = MPCustomerIndex.shared.customers.first(where: { $0.key == name || $0.names.contains(name) }) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    self.kbOpenEditCard(c, focus: nil)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                        let s = self.panel?.attachedSheet
+                        print("sheet: 挂上了=\(s != nil) 可见=\(s?.isVisible == true) 尺寸=\(s?.frame.size.width ?? 0)×\(s?.frame.size.height ?? 0) 标题=\(s?.title ?? "")")
+                    }
+                }
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { self.snapshot(to: path) }
+        }
+    }
+
+    /// 调试：打开客户信息补录卡片并截图（不保存）
+    func debugKBEdit(customer name: String, field: String?, to path: String) {
+        open()
+        selectNotes()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [weak self] in
+            guard let self else { return }
+            MPCustomerIndex.shared.buildIfNeeded()
+            guard let c = MPCustomerIndex.shared.customers.first(where: { $0.key == name || $0.names.contains(name) }),
+                  c.hub < MPIndex.shared.notes.count else {
+                print("kb-edit: 找不到客户 \(name)")
+                exit(2)
+            }
+            c.prepare(docs: MPCustomerIndex.shared.docs)
+            let card = MPCustomerEditCard(customer: c, file: MPIndex.shared.notes[c.hub].url, focus: field, onSaved: nil)
+            card.show(host: nil)
+            print("kb-edit: \(c.key) 可见字段 \(card.visibleLabels().count) 个")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                card.snapshot(to: path)
+                print("snapshot: \(path)")
+            }
         }
     }
 }

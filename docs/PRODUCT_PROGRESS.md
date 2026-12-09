@@ -5,6 +5,17 @@
 
 最后更新：2026-12-09（当前最新线上版本：`v1.7.3`）
 
+## 2026-12-09 · 客户信息补录卡片（点「未收集」弹出卡片，保存后写回客户档案）
+
+- 豆包（办公模式）：用户反馈「客户项目信息没补充时点进去只弹一个待办、没法更新」。新增补录入口——右侧抽屉顶部「完善客户信息 · 还有 N 项未收集」按钮；抽屉里每个未收集字段（琥珀虚线框 + 右侧「+ 补充」）和已收集字段（悬停显示「编辑」）都可点击，弹出补录卡片（660 宽，以 sheet 挂在宫殿窗口上，深色）。卡片默认只列未收集项，右上角勾选可显示并修改已收集项。
+- 新增 `Sources/MPCustomerEdit.swift`：字段元数据 `MPCustomer.editMeta`（4 组 39 项的写回行标签、内置候选、占位符）、下拉候选 `MPCustomerOptions`（别的客户档案同字段已填过的值按出现次数排序 + 少量内置枚举 + 型号卡型号，最多 16 项）、写回 `MPCustomerWriter`、卡片 `MPCustomerEditCard`、自检 `MPCustomerEditSelfTest`。
+- 写回落点与抽屉的读取规则一一对应（`MPCustomerWriter.resolve` 对 `MPDoc.value`）：frontmatter 有该键改 frontmatter；两列表里首列含键名的行改第二列；三列及以上的项目 / 任务表只认首列与键名完全相等（否则会把「SQ806-W 二供 PCB 导入」这类项目名行误当成「二供」字段改掉）；「- **键名**：值」列表项改冒号后的值；都没有就在分组主表加一行，没有合适的表就在「相关」「变更记录」之前新建 `## <分组>` + 两列表。留空不写、未改动不写；写前备份到 `~/Library/Application Support/KuroCat/backup/notes/`；写后更新 frontmatter `updated` / `updated_by: KuroCat（客户信息补录）`、在「变更记录」追加一行，并 toast + 重读知识库。
+- 顺带修掉的读取问题：`MPDoc.tableValue` 原先大小写敏感、对三列表也按「包含」匹配，导致 BBPOS 的「ROM 版本线」读不到、Breville 的「竞品」读成任务表里的「二供 PCB 导入计划拉通」；「终端产品形态」的键去掉过于宽泛的「产品形态」（原先会命中「行业 / 产品形态」行）。新增 `MPDoc.labelValue`，让「- **键名**：值」列表项也能被读回。
+- 自检命令：`--kb-edit-selftest [all]`（把客户档案拷到临时目录写回、再按抽屉规则严格读回，6 个档案 234 项全过）、`--kb-edit-audit`（只列每个字段会落到哪一行、不改文件，0 处读写不一致）、`--kb-edit-candidates <客户名>`（列出各字段下拉候选）、`--kb-edit-shot <客户名> <path> [字段标签]`（卡片截图）。
+- 已通过 `check-rig.sh`、`check-skins.sh`、`check-eye-closure.sh`、`parse_test`、`update_verify_test` 与 `./build.sh`；卡片（默认 / 带焦点高亮）、抽屉入口按钮与「未收集 + 补充」样式、sheet 挂载均已截图或打印验证。已替换 `~/Applications/KuroCat-FileDrop.app`；上一版备份在 `~/Library/Application Support/KuroCat/backup/KuroCat-FileDrop-20261209-b5.app`。
+
+---
+
 ## 2026-12-09 · 知识库页按 Event Horizon 风格原生重画（方案 A）
 
 - 豆包（办公模式）：按用户拍板的方案 A（不嵌 WKWebView）把「思维宫殿 → 知识库」页原生重画成 Event Horizon 风格。顶栏四个模式改成下划线文字页签；知识库页 = 页签栏（客户 / 目录 × 总览 / 知识图谱 / 待办 / 时间线）→ 左栏 212px（按 MCS / MTC / MBB 分组的客户行，或 14 个顶层目录）→ 中间（图谱区 / 列表区 / 宇宙视图）→ 右侧 348px 抽屉（客户：待办琥珀框、风险与雷区红框、已收集信息各分组、需求分桶、沟通记录、相关笔记；笔记：出链 / 入链 / 所属客户 / 正文；未选中：知识库概览）→ 底栏状态条 26px。窗口 1320×820（最小 980×620）。
@@ -71,7 +82,7 @@
 | 优先级 | 状态 | 问题描述与明确要求 | 涉及端 | 备注 |
 |---|---|---|---|---|
 | **P2** | 🟡 macOS 已做，Windows / Linux 未移植 | **个人画像入口**：首次启动弹一次画像面板（基本信息 / 组织架构 / 5 项职业信息 / 希望工具帮到什么 / 学习目标，全部可选），之后在右键菜单「👤 个人画像…」与「设置 → 系统 → 编辑…」可改；保存后写 `~/.filedrop/profile.json` 与知识库笔记 `<vault>/95_管理/用户画像/笔记-用户画像.md`，并把「个人风格」块拼进检索问答提示词。部门为可搜索下拉 + 可手打，候选表在 `~/.filedrop/org.json`（飞书通讯录权限读不到部门名称，层级未核实）。 | macOS / Windows / Linux | macOS：`Sources/FDProfile.swift`（豆包（办公模式）· 2026-12-09）；规格见 `../交互规范.md` §5.6；Windows 移植时沿用同一套字段、文件路径与笔记格式 |
-| **P2** | 🟡 macOS 已做，Windows / Linux 未移植 | **知识库按客户项目归纳 + 左侧客户信息面板**：思维宫殿「知识库」页以客户档案页（`04_客户项目/客户-*.md`）为枢纽，把双链互指、枢纽 `related`、frontmatter `customer`、标题或路径含客户名/别名的笔记归为「强相关」，正文提及的归为「提及」；力学布局加入客户项目边（强 1.8 / 提及 0.45），不与主网络相连的分量（孤岛、小对子、独立客户项目簇）统一摆到外圈（布局缓存版本 4）；点客户枢纽节点或顶栏「客户项目」按钮后，左侧面板按 MCS / MTC / MBB 归口罗列该客户已收集的信息（范围对齐广和通《客户项目导入需求评估表》），待办（橙）与风险（红）高亮置顶，未收集项标「未收集」。 | macOS / Windows / Linux | macOS：`Sources/MPCustomer.swift`（豆包（办公模式）· 2026-12-09）；规格见 `../交互规范.md` §5.7；库内 SOC 按 MCS 归口为自行判定，可用 `~/.filedrop/product-lines.json` 覆盖；**2026-12-09 起客户信息改由知识库页右侧抽屉承载**（顶栏「客户项目」按钮与左侧浮层已删除，见上方「知识库页按 Event Horizon 风格原生重画」） |
+| **P2** | 🟡 macOS 已做，Windows / Linux 未移植 | **知识库按客户项目归纳 + 左侧客户信息面板**：思维宫殿「知识库」页以客户档案页（`04_客户项目/客户-*.md`）为枢纽，把双链互指、枢纽 `related`、frontmatter `customer`、标题或路径含客户名/别名的笔记归为「强相关」，正文提及的归为「提及」；力学布局加入客户项目边（强 1.8 / 提及 0.45），不与主网络相连的分量（孤岛、小对子、独立客户项目簇）统一摆到外圈（布局缓存版本 4）；点客户枢纽节点或顶栏「客户项目」按钮后，左侧面板按 MCS / MTC / MBB 归口罗列该客户已收集的信息（范围对齐广和通《客户项目导入需求评估表》），待办（橙）与风险（红）高亮置顶，未收集项标「未收集」。 | macOS / Windows / Linux | macOS：`Sources/MPCustomer.swift`（豆包（办公模式）· 2026-12-09）；规格见 `../交互规范.md` §5.7；库内 SOC 按 MCS 归口为自行判定，可用 `~/.filedrop/product-lines.json` 覆盖；**2026-12-09 起客户信息改由知识库页右侧抽屉承载**（顶栏「客户项目」按钮与左侧浮层已删除，见上方「知识库页按 Event Horizon 风格原生重画」）；**未收集项可在抽屉里点击补录并写回客户档案**（见上方「客户信息补录卡片」） |
 | **P0** | 🟢 已纳入 v1.7.2 | **Linux/Wayland 全屏检测崩溃（#111）**：`isOtherWindowFullscreen()` 两次 `XGetWindowProperty` 调用加上 `gdk_x11_display_error_trap_push/pop` 并释放失败时的属性缓存，避免 XWayland 瞬态窗口触发 `BadWindow` SIGTRAP。 | Linux | 待原环境复测 |
 | **P1** | 🟢 已纳入 v1.7.2 | **Wayland 桌面光标冻结与 Windows 布局重键（#110 / #112）**：Linux `XQueryPointer` 无子窗口（`child == 0`）时仍采纳变化的根坐标；Windows `pollAsyncFallback` 按前台线程 `HKL` 解析主键区 VK，避免 Colemak 等自定义布局出现重复键与持键提前释放。 | Linux / Windows | 已添加键盘回归，待原环境复测 |
 | **P1** | 🟢 已纳入 v1.7.2（待实机复测） | **跨不同 DPI 外接显示器拖拽时窗口弹回原屏（#94 / #97）**：Windows 拖拽跨越不同 DPI 显示器时，`WM_DPICHANGED` 不再调用 `applyWindowScaleAndPosition` 读取尚未保存的旧 `settings.posX/posY`；仅在 `obsCaptureMode == 2`（原生边框绿幕窗口）下按当前画布位置重算外框。 | Windows | PR [#104](https://github.com/chanke17/KuroCat/pull/104) |
@@ -126,6 +137,8 @@
 - 署名：豆包（办公模式）· 2026-12-09。`./build.sh` 通过；原型经 Chrome CDP 快检（脚本语法、标记完整性通过，控制台 0 报错）。
 - **知识库页按 Event Horizon 风格原生重画（仅 macOS，filedrop 扩展层，未发版）**：新增 `Sources/MPHorizon.swift`、`Sources/MPHorizonGraph.swift`；`Sources/MindPalace.swift` 的知识库页整体重做（页签栏 / 左栏 / 中间 / 右侧抽屉 / 状态条），客户信息从左侧浮层改到右侧抽屉，顶栏「客户项目」按钮删除；`Sources/main.swift` 用 `--kb-view` 取代 `--customer-shot`；`build.sh` 纳入两个新文件。
 - 署名：豆包（办公模式）· 2026-12-09。已通过 `check-rig.sh`、`check-skins.sh`、`check-eye-closure.sh`、`parse_test`、`update_verify_test` 与 `./build.sh`。
+- **客户信息补录卡片（仅 macOS，filedrop 扩展层，未发版）**：新增 `Sources/MPCustomerEdit.swift`（补录卡片、下拉候选、写回客户档案、自检）；`Sources/MindPalace.swift` 抽屉加「完善客户信息」按钮与字段点击动作（`kbOpenEditCard`）；`Sources/MPHorizon.swift` 的 `MPListView.Item.field` 增加点击回调并给未收集行画琥珀虚线框与「+ 补充」；`Sources/MPCustomer.swift` 读取规则与写回对齐（大小写不敏感、三列表只认完全相等、新增列表项读取、「终端产品形态」去掉宽泛键）；`Sources/main.swift` 新增 `--kb-edit-selftest` / `--kb-edit-audit` / `--kb-edit-candidates` / `--kb-edit-shot`，`--kb-view` 增加第 5 个参数 `bottom|sheet`；`build.sh` 纳入新文件。
+- 署名：豆包（办公模式）· 2026-12-09。已通过 `check-rig.sh`、`check-skins.sh`、`check-eye-closure.sh`、`parse_test`、`update_verify_test` 与 `./build.sh`；`--kb-edit-selftest all` 6 个客户档案 234 项写回并严格读回全过，`--kb-edit-audit` 0 处读写不一致。
 
 ### `v1.7.3`（2026-12-04）
 
