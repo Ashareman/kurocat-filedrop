@@ -983,6 +983,13 @@ final class FDController {
     private var lastPlanLabel: String = ""
     let thought = FDThoughtPanel()
 
+    /// 豆包（办公模式）· 2026-12-10：开放标签层。每个文件一个打标签过程，归档后才落盘
+    private var tagJobs: [String: FDTagJob] = [:]
+    /// 只给 `--tag-e2e` 查进度用
+    var debugJobs: [String: FDTagJob] { tagJobs }
+    private var llmBudget = 0
+    private let tagLLMQueue = DispatchQueue(label: "fd.tags.llm", qos: .utility)
+
     /// KuroCat 提供的两个能力，直接沿用
     var toast: ((String) -> Void)?
     /// 拖放后确保猫还看得见（防止某些状态下被隐藏）
@@ -1153,11 +1160,13 @@ final class FDController {
         DispatchQueue.global(qos: .userInitiated).async {
             var ok = 0, dup = 0
             var err: String?
+            var moved: [(URL, URL)] = []
             for u in files {
                 switch FDArchiver.archive(u, into: dir,
                                           prefix: (label as NSString).lastPathComponent) {
                 case .moved(let dest):
                     ok += 1
+                    moved.append((u, dest))
                     FDArchiveLog.append(FDArchiveRecord(file: dest.lastPathComponent,
                                                         from: u.lastPathComponent, to: label,
                                                         fullPath: dest.path,
@@ -1168,6 +1177,14 @@ final class FDController {
                 }
             }
             DispatchQueue.main.async {
+                // 标签跟着归档后的文件走：本地候选立刻落，模型标签到了再补
+                var firstDest: URL?
+                for (u, dest) in moved {
+                    let job = self.tagJobs[u.path] ?? self.ensureJob(u, isFirst: false)
+                    job.dest = dest
+                    self.applyTags(job)
+                    if firstDest == nil { firstDest = dest }
+                }
                 var msg = ""
                 if ok > 0 {
                     msg = "已归档 \(ok) 个 → \(label)"
@@ -1187,7 +1204,90 @@ final class FDController {
                 if ok > 0 { self.traceResult("✓ 已移动 \(ok) 个进 \(label)") }
                 if dup > 0 { self.traceResult("= \(dup) 个内容相同，没重复放") }
                 if let e = err, ok == 0 { self.traceResult("✗ \(e)") }
+                if let d = firstDest {
+                    // 标题只留最后两级目录，太长会被截断
+                    let short = label.split(separator: "/").suffix(2).joined(separator: "/")
+                    FDTagPanel.shared.show(for: d, note: "已归档 → \(short)")
+                }
             }
+        }
+    }
+
+    // MARK: 标签（豆包（办公模式）· 2026-12-10）
+
+    private func startTagJobs(_ files: [URL]) {
+        for (i, f) in files.prefix(12).enumerated() { ensureJob(f, isFirst: i == 0) }
+        trimJobs()
+    }
+
+    @discardableResult
+    private func ensureJob(_ f: URL, isFirst: Bool) -> FDTagJob {
+        if let j = tagJobs[f.path] { return j }
+        let job = FDTagJob(src: f)
+        tagJobs[f.path] = job
+        let name = f.lastPathComponent
+        let learned = FDTags.learned(FDTagger.nameTokens(name))
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let text = FDText.extract(f)
+            let client = FDMatcher.shared.decide(name, content: text).client
+            let local = FDTagger.local(.init(fileName: name, content: text, client: client, learned: learned))
+            DispatchQueue.main.async {
+                guard let self, let job = self.tagJobs[f.path] else { return }
+                job.content = text
+                job.local = local
+                self.applyTags(job)
+                if isFirst {
+                    self.traceResult("▸ 标签候选 " + (local.isEmpty ? "（没抽到）" : local.joined(separator: " · ")))
+                }
+                self.refineWithLLM(job)
+            }
+        }
+        return job
+    }
+
+    /// 规则之外再问一次模型：可以自创标签。每次拖拽最多问 6 个文件，别一次拖一堆就把模型打满
+    private func refineWithLLM(_ job: FDTagJob) {
+        guard !job.llmTried else { return }
+        job.llmTried = true
+        guard llmBudget > 0, FDLLM.available else { return }
+        llmBudget -= 1
+        let name = job.src.lastPathComponent
+        let content = job.content
+        let local = job.local
+        let vocab = FDTags.vocabTop(40)
+        let user = FDTags.cached(job.dest ?? job.src).map { Array($0.user) } ?? []
+        tagLLMQueue.async { [weak self] in
+            let llm = FDLLM.tag(fileName: name, content: content, candidates: local,
+                                 vocab: vocab, userTags: user)
+            DispatchQueue.main.async {
+                guard let self, let job = self.tagJobs[job.src.path] else { return }
+                job.llmTags = llm ?? []
+                job.llmDone = true
+                self.applyTags(job)
+                if let l = llm, !l.isEmpty {
+                    self.traceResult("▸ AI 标签 " + l.joined(separator: " · "))
+                }
+            }
+        }
+    }
+
+    /// 归档之后才落盘：本地候选 + 模型标签都并进标签库（被你删过的不加回）
+    private func applyTags(_ job: FDTagJob) {
+        guard let dest = job.dest else { return }
+        var added = FDTags.addAuto(job.local, to: dest)
+        added += FDTags.addAuto(job.llmTags, to: dest)
+        if !added.isEmpty {
+            FD.log("标签 \(dest.lastPathComponent)：\(added.joined(separator: " · "))")
+        }
+    }
+
+    private func trimJobs() {
+        guard tagJobs.count > 40 else { return }
+        let done = tagJobs.filter { $0.value.dest != nil && ($0.value.llmDone || !$0.value.llmTried) }
+            .keys.sorted()
+        for k in done {
+            tagJobs.removeValue(forKey: k)
+            if tagJobs.count <= 24 { break }
         }
     }
 
@@ -1203,6 +1303,8 @@ final class FDController {
         lastContent = nil
         lastVerdict = nil
         dragged = files
+        llmBudget = 6
+        startTagJobs(files)
         present(for: first.lastPathComponent)
         guard key != lastTraceKey else { return }
         lastTraceKey = key
@@ -1340,6 +1442,7 @@ final class FDController {
             return
         }
         anchorProvider?()
+        llmBudget = 6
         present(for: urls[0].lastPathComponent, pending: urls)
         toast?("已读取 \(urls.count) 个文件，点一个格子")
     }

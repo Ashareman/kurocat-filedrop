@@ -53,6 +53,150 @@ if let idx = CommandLine.arguments.firstIndex(of: "--palace-shot"),
     exit(0)
 }
 
+// 豆包（办公模式）· 2026-12-10：开放标签
+//   KuroCat --tag-test <文件> [--llm]        只看会打什么标签，不写盘
+//   KuroCat --tag-selftest                   标签库 / 分词 / Finder 标签自检（临时目录，不动真实数据）
+//   KuroCat --tag-panel-shot <png> <文件>     打开标签条截图（不保存）
+//   KuroCat --tag-e2e <文件> [--shot <png>]  走一遍「归档 → 标签 → 标签条」，全在临时目录里
+//   KuroCat --tags [标签]                    列出标签库，或某个标签下的文件
+//   KuroCat --tag-backfill [n] [--llm]       给已归档的最近 n 个文件补标签（会写 Finder 标签）
+
+if let idx = CommandLine.arguments.firstIndex(of: "--tag-test"),
+   idx + 1 < CommandLine.arguments.count {
+    let u = URL(fileURLWithPath: CommandLine.arguments[idx + 1])
+    let text = FDText.extract(u)
+    let client = FDMatcher.shared.decide(u.lastPathComponent, content: text).client
+    let local = FDTagger.local(.init(fileName: u.lastPathComponent, content: text,
+                                     client: client,
+                                     learned: FDTags.learned(FDTagger.nameTokens(u.lastPathComponent))))
+    print("文件：\(u.lastPathComponent)")
+    print("正文：\(text.count) 字；匹配客户：\(client.map { FD.display($0) } ?? "（无）")")
+    print("本地标签：\(local.isEmpty ? "（无）" : local.joined(separator: " · "))")
+    if CommandLine.arguments.contains("--llm") {
+        let user = FDTags.cached(u).map { Array($0.user) } ?? []
+        if let llm = FDLLM.tag(fileName: u.lastPathComponent, content: text, candidates: local,
+                               vocab: FDTags.vocabTop(40), userTags: user) {
+            print("模型标签：\(llm.joined(separator: " · "))")
+        } else {
+            print("模型标签：（没拿到）")
+        }
+    }
+    print("（只分析，没写盘）")
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--tag-selftest") {
+    exit(FDTagSelfTest.run())
+}
+
+if let idx = CommandLine.arguments.firstIndex(of: "--tag-panel-shot"),
+   idx + 2 < CommandLine.arguments.count {
+    let path = CommandLine.arguments[idx + 1]
+    let u = URL(fileURLWithPath: CommandLine.arguments[idx + 2])
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    FDTagPanel.shared.show(for: u, note: "自检截图")
+    RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+    FDTagPanel.shared.snapshot(to: path)
+    print("snapshot: \(path)")
+    exit(0)
+}
+
+if let idx = CommandLine.arguments.firstIndex(of: "--tag-e2e"),
+   idx + 1 < CommandLine.arguments.count {
+    let src = URL(fileURLWithPath: CommandLine.arguments[idx + 1])
+    var shot: String?
+    if let si = CommandLine.arguments.firstIndex(of: "--shot"), si + 1 < CommandLine.arguments.count {
+        shot = CommandLine.arguments[si + 1]
+    }
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let fm = FileManager.default
+    let root = URL(fileURLWithPath: NSTemporaryDirectory())
+        .appendingPathComponent("fdtag-e2e-\(Int(Date().timeIntervalSince1970))")
+    let inbox = root.appendingPathComponent("inbox")
+    let dest = root.appendingPathComponent("dest/客户项目/2-BBPOS/硬件资料")
+    try? fm.createDirectory(at: inbox, withIntermediateDirectories: true)
+    setenv("FILEDROP_TAGS_FILE", root.appendingPathComponent("tags.json").path, 1)
+    setenv("FILEDROP_ARCHIVE_FILE", root.appendingPathComponent("archive.jsonl").path, 1)
+    let copy = inbox.appendingPathComponent(src.lastPathComponent)
+    try? fm.copyItem(at: src, to: copy)
+
+    // 1) 拖入：起标签任务
+    FDController.shared.draggingChanged([copy], physics: nil)
+    // 2) 落位：归档 + 落标签 + 弹标签条
+    FDController.shared.commit([copy], to: dest, label: "客户项目/2-BBPOS/硬件资料", source: "自检")
+    // 3) 等标签落盘（本地先到，模型稍后；最多 20 秒）
+    let deadline = Date().addingTimeInterval(20)
+    var moved: URL?
+    while Date() < deadline {
+        RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.25))
+        if moved == nil,
+           let names = try? fm.contentsOfDirectory(atPath: dest.path),
+           let n = names.first(where: { !$0.hasPrefix(".") }) {
+            moved = dest.appendingPathComponent(n)
+        }
+        guard let m = moved, let job = FDController.shared.debugJobs[copy.path] else { continue }
+        _ = FDTags.refresh(m)
+        if job.llmTried && job.llmDone { break }
+    }
+    guard let m = moved else { print("失败：文件没归档进 \(dest.path)"); exit(1) }
+    let job = FDController.shared.debugJobs[copy.path]
+    let e = FDTags.refresh(m)
+    print("归档后：\(m.path)")
+    print("本地标签：\(job.map { $0.local.isEmpty ? "（无）" : $0.local.joined(separator: " · ") } ?? "（没起任务）")")
+    print("模型标签：\(job.map { $0.llmTags.isEmpty ? ($0.llmTried ? "（没拿到）" : "（没走模型）") : $0.llmTags.joined(separator: " · ") } ?? "（没起任务）")")
+    print("标签库里的标签：\(e.tags.isEmpty ? "（无）" : e.tags.joined(separator: " · "))")
+    print("Finder 标签：\(FDTags.finderTags(m).isEmpty ? "（无）" : FDTags.finderTags(m).joined(separator: " · "))")
+    let log = (try? String(contentsOf: FDArchiveLog.file, encoding: .utf8)) ?? ""
+    print("归档流水 \(log.split(separator: "\n").count) 条")
+    if let s = shot {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        FDTagPanel.shared.snapshot(to: s)
+        print("snapshot: \(s)")
+    }
+    print("临时目录：\(root.path)")
+    exit(0)
+}
+
+if let idx = CommandLine.arguments.firstIndex(of: "--tags") {
+    if idx + 1 < CommandLine.arguments.count {
+        let tag = CommandLine.arguments[idx + 1]
+        let files = FDTags.files(with: tag)
+        print("标签「\(tag)」下 \(files.count) 个文件：")
+        for f in files { print("  \(f.path)") }
+    } else {
+        let all = FDTags.allTags()
+        print("标签库共 \(all.count) 个标签：")
+        for t in all { print("  \(t.tag)  \(t.n) 个文件\(t.user ? "（含人工）" : "")") }
+    }
+    exit(0)
+}
+
+if let idx = CommandLine.arguments.firstIndex(of: "--tag-backfill") {
+    let n = idx + 1 < CommandLine.arguments.count ? (Int(CommandLine.arguments[idx + 1]) ?? 20) : 20
+    let useLLM = CommandLine.arguments.contains("--llm")
+    var done = 0
+    for r in FDArchiveLog.recent(n) {
+        let u = URL(fileURLWithPath: r.fullPath)
+        guard FileManager.default.fileExists(atPath: u.path) else { continue }
+        let text = FDText.extract(u)
+        let client = FDMatcher.shared.decide(u.lastPathComponent, content: text).client
+        let local = FDTagger.local(.init(fileName: u.lastPathComponent, content: text,
+                                         client: client,
+                                         learned: FDTags.learned(FDTagger.nameTokens(u.lastPathComponent))))
+        var added = FDTags.addAuto(local, to: u)
+        if useLLM, let llm = FDLLM.tag(fileName: u.lastPathComponent, content: text, candidates: local,
+                                       vocab: FDTags.vocabTop(40), userTags: []) {
+            added += FDTags.addAuto(llm, to: u)
+        }
+        print("\(r.file)：\(added.isEmpty ? "（无新增）" : added.joined(separator: " · "))")
+        done += 1
+    }
+    print("已补 \(done) 个文件的标签")
+    exit(0)
+}
+
 // 豆包（办公模式）· 2026-12-09：客户信息补录卡片
 //   KuroCat --kb-edit-selftest                          把每个客户档案拷到临时目录，补录几项再按原规则读回来核对（不动真实知识库）
 //   KuroCat --kb-edit-shot Breville /tmp/p.png [字段标签]   打开补录卡片截图（不保存）

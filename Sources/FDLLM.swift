@@ -231,6 +231,48 @@ enum FDLLM {
         return result
     }
 
+    /// 豆包（办公模式）· 2026-12-10：给文件起标签。可以自创，不受归档类别框架限制
+    static func tag(fileName: String, content: String?, candidates: [String],
+                    vocab: [String], userTags: [String]) -> [String]? {
+        let cfg = FDLLMConfig.load()
+        guard cfg.enabled else { return nil }
+        let body = String((content ?? "").prefix(1200))
+        let prompt = """
+        你是文件标签助手。给这个文件起 2–5 个标签，方便以后靠标签找回它。
+
+        要求：
+        - 标签要短（2–8 个字），是主题 / 型号 / 场景 / 用途这类能区分文件的词
+        - 优先复用「已有标签」里合适的；确实没有合适的才自创新标签
+        - 不要输出「客户资料 / 公司资料 / 个人隐私资料 / 学习资料 / 紧急资料」这类归档类别
+        - 不要输出「文件 / 资料 / 文档 / 报告 / 记录 / 附件」这类泛词，也不要照抄文件名
+        - 这个文件已经有人工标签：\(userTags.isEmpty ? "（无）" : userTags.joined(separator: "、"))，不要重复
+
+        已有标签（常用的在前）：\(vocab.isEmpty ? "（还没有）" : vocab.joined(separator: "、"))
+        规则引擎的候选：\(candidates.isEmpty ? "（无）" : candidates.joined(separator: "、"))
+
+        文件名：\(fileName)
+        正文片段：
+        \(body.isEmpty ? "（读不到正文）" : body)
+
+        只输出一个 JSON，不要任何解释文字：
+        {"tags":["标签1","标签2"]}
+        """
+        guard let text = ask(prompt, timeout: 16) else { return nil }
+        guard let inner = extractJSON(text),
+              let o = try? JSONSerialization.jsonObject(with: inner) as? [String: Any],
+              let arr = o["tags"] as? [String] else { return nil }
+        let base = (fileName as NSString).deletingPathExtension.lowercased()
+        var out: [String] = []
+        for raw in arr {
+            guard let t = FDTags.clean(raw) else { continue }
+            if t.lowercased() == base { continue }
+            if out.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame }) { continue }
+            out.append(t)
+            if out.count >= 5 { break }
+        }
+        return out
+    }
+
     /// 模型有时会包一层 ```json，抠出来
     private static func extractJSON(_ s: String) -> Data? {
         var t = s.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -1404,6 +1404,13 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         fb.addSubview(fs)
         filingList = list
         filingScroll = fs
+        // 豆包（办公模式）· 2026-12-10：点记录开标签条；标签变了就重画
+        list.onClick = { rec in
+            FDTagPanel.shared.show(for: URL(fileURLWithPath: rec.fullPath), note: rec.to)
+        }
+        NotificationCenter.default.addObserver(forName: .fdTagsChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.filingList?.needsDisplay = true
+        }
 
         root.addSubview(fb)
         filingBox = fb
@@ -2082,7 +2089,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         filingRecords = FDArchiveLog.recent(80)
         folderGraph?.reload()
         filingList?.records = filingRecords
-        meta?.stringValue = "最近归位 \(filingRecords.count) 个 · 拖到左边节点上即可改判"
+        meta?.stringValue = "最近归位 \(filingRecords.count) 个 · 拖到左边节点上即可改判 · 点记录改标签"
     }
 
     /// 拖到别的节点 = 我判错了
@@ -2104,6 +2111,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
             FD.log("改判移动失败：\(error.localizedDescription)")
             return
         }
+        // 豆包（办公模式）· 2026-12-10：标签跟着文件走
+        FDTags.rekey(from: src, to: dest)
         FDArchiveLog.append(FDArchiveRecord(file: fileName, from: rec.to, to: nodePath,
                                             fullPath: dest.path, source: "纠正",
                                             confidence: "", time: Date()))

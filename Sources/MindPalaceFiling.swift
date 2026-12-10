@@ -19,8 +19,12 @@ struct FDArchiveRecord {
 }
 
 enum FDArchiveLog {
+    /// 归档流水位置。`FILEDROP_ARCHIVE_FILE` 只给命令行自检用，指向临时文件就不动真实流水
     static var file: URL {
-        FileManager.default.homeDirectoryForCurrentUser
+        if let p = ProcessInfo.processInfo.environment["FILEDROP_ARCHIVE_FILE"], !p.isEmpty {
+            return URL(fileURLWithPath: p)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".filedrop/archive.jsonl")
     }
 
@@ -295,9 +299,11 @@ final class MPFolderGraph: NSView {
 final class MPFilingList: NSView {
     var records: [FDArchiveRecord] = [] { didSet { build() } }
     var onBeginDrag: ((FDArchiveRecord, NSEvent) -> Void)?
+    /// 豆包（办公模式）· 2026-12-10：点一下某条记录 = 打开标签条改标签
+    var onClick: ((FDArchiveRecord) -> Void)?
 
     private var rows: [MPFilingRow] = []
-    private let rowH: CGFloat = 52
+    private let rowH: CGFloat = 62
 
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -317,6 +323,7 @@ final class MPFilingList: NSView {
             let row = MPFilingRow(frame: NSRect(x: 8, y: CGFloat(i) * rowH, width: bounds.width - 16, height: rowH - 6),
                                   record: r)
             row.onDrag = { [weak self] rec, ev in self?.beginDrag(rec, ev) }
+            row.onClick = { [weak self] rec in self?.onClick?(rec) }
             addSubview(row)
             rows.append(row)
         }
@@ -357,7 +364,10 @@ private final class DragSource: NSObject, NSDraggingSource {
 final class MPFilingRow: NSView {
     let record: FDArchiveRecord
     var onDrag: ((FDArchiveRecord, NSEvent) -> Void)?
+    /// 豆包（办公模式）· 2026-12-10：单击（没拖动）= 打开标签条
+    var onClick: ((FDArchiveRecord) -> Void)?
     private var hover = false { didSet { needsDisplay = true } }
+    private var downPoint: NSPoint?
 
     init(frame: NSRect, record: FDArchiveRecord) {
         self.record = record
@@ -373,7 +383,14 @@ final class MPFilingRow: NSView {
 
     override func mouseEntered(with event: NSEvent) { hover = true }
     override func mouseExited(with event: NSEvent) { hover = false }
+    override func mouseDown(with event: NSEvent) { downPoint = convert(event.locationInWindow, from: nil) }
     override func mouseDragged(with event: NSEvent) { onDrag?(record, event) }
+    override func mouseUp(with event: NSEvent) {
+        defer { downPoint = nil }
+        guard let d = downPoint else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        if hypot(p.x - d.x, p.y - d.y) < 4 { onClick?(record) }
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         if hover {
@@ -391,6 +408,29 @@ final class MPFilingRow: NSView {
             .font: NSFont.systemFont(ofSize: 10.5),
             .foregroundColor: NSColor(white: 1, alpha: 0.42)
         ]).draw(at: NSPoint(x: 10, y: bounds.maxY - 36))
+
+        // 标签行：琥珀色是你打的，蓝色是系统起的；没有标签时提示点一下就能加
+        var x: CGFloat = 10
+        let y = bounds.maxY - 51
+        if let e = FDTags.cached(URL(fileURLWithPath: record.fullPath)), !e.tags.isEmpty {
+            for t in e.tags.prefix(6) {
+                let isUser = e.user.contains(t)
+                let s = NSAttributedString(string: "#" + t, attributes: [
+                    .font: NSFont.systemFont(ofSize: 10),
+                    .foregroundColor: isUser ? FDTheme.accent.withAlphaComponent(0.92)
+                                             : NSColor(srgbRed: 0.45, green: 0.78, blue: 0.95, alpha: 0.78)
+                ])
+                let w = s.size().width
+                if x + w > bounds.maxX - 44 { break }
+                s.draw(at: NSPoint(x: x, y: y))
+                x += w + 7
+            }
+        } else if hover {
+            NSAttributedString(string: "＋ 标签", attributes: [
+                .font: NSFont.systemFont(ofSize: 10),
+                .foregroundColor: NSColor(white: 1, alpha: 0.3)
+            ]).draw(at: NSPoint(x: 10, y: y))
+        }
 
         // 来源角标
         let label = record.source.isEmpty ? "—" : record.source

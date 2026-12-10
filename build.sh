@@ -101,6 +101,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/MindPalace.swift"
     "$ROOT/Sources/MindPalaceFiling.swift"
     "$ROOT/Sources/FDOrganize.swift"
+    "$ROOT/Sources/FDTags.swift"      # 豆包（办公模式）· 2026-12-10：开放标签层
     "$ROOT/Sources/FDLLM.swift"
     "$ROOT/Sources/FDClip.swift"
     "$ROOT/Sources/FDIdle.swift"
