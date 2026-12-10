@@ -46,6 +46,28 @@ enum FDArchiveLog {
         }
     }
 
+    /// 文件改名（标签写进文件名）后，把流水里的路径和文件名跟过去
+    static func repath(from oldPath: String, to newPath: String) {
+        guard oldPath != newPath,
+              let text = try? String(contentsOf: file, encoding: .utf8) else { return }
+        let newName = (newPath as NSString).lastPathComponent
+        var changed = false
+        var lines: [String] = []
+        for line in text.split(separator: "\n") {
+            guard let d = line.data(using: .utf8),
+                  var o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                  (o["path"] as? String) == oldPath else { lines.append(String(line)); continue }
+            o["path"] = newPath
+            o["file"] = newName
+            guard let nd = try? JSONSerialization.data(withJSONObject: o),
+                  let s = String(data: nd, encoding: .utf8) else { lines.append(String(line)); continue }
+            lines.append(s)
+            changed = true
+        }
+        guard changed else { return }
+        try? (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
+    }
+
     /// 最近 n 条，新的在前
     static func recent(_ n: Int = 40) -> [FDArchiveRecord] {
         guard let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
@@ -397,7 +419,7 @@ final class MPFilingRow: NSView {
             NSColor(white: 1, alpha: 0.06).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
         }
-        var name = record.file
+        var name = FDTags.plainName(record.file)      // 标签行已经单独画了，名字里那截不重复显示
         if name.count > 26 { name = String(name.prefix(25)) + "…" }
         NSAttributedString(string: name, attributes: [
             .font: NSFont.systemFont(ofSize: 12.5),

@@ -1408,8 +1408,10 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         list.onClick = { rec in
             FDTagPanel.shared.show(for: URL(fileURLWithPath: rec.fullPath), note: rec.to)
         }
-        NotificationCenter.default.addObserver(forName: .fdTagsChanged, object: nil, queue: .main) { [weak self] _ in
-            self?.filingList?.needsDisplay = true
+        NotificationCenter.default.addObserver(forName: .fdTagsChanged, object: nil, queue: .main) { [weak self] note in
+            guard let self else { return }
+            self.reloadFiling()                       // 改名后流水与内存记录要跟上
+            if self.kbView == "tags" { self.kbTagsChanged(note.object as? FDTags.Change) }
         }
 
         root.addSubview(fb)
@@ -2101,9 +2103,9 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         guard FDLayout.ensure(destDir) != nil else { return }
         var dest = destDir.appendingPathComponent(fileName)
         if fm.fileExists(atPath: dest.path) {
-            let base = (fileName as NSString).deletingPathExtension
-            let ext = (fileName as NSString).pathExtension
-            dest = destDir.appendingPathComponent(ext.isEmpty ? "\(base)-2" : "\(base)-2.\(ext)")
+            // 让位后缀放在标签段前面，标签段仍在文件名末尾（豆包（办公模式）· 2026-12-10）
+            dest = destDir.appendingPathComponent(FDTags.nameWithTags(plain: FDTags.plainName(fileName),
+                                                                     tags: FDTags.tagsInName(fileName), unique: "-2"))
         }
         do {
             if fm.fileExists(atPath: src.path) { try fm.moveItem(at: src, to: dest) }
@@ -2113,10 +2115,10 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         }
         // 豆包（办公模式）· 2026-12-10：标签跟着文件走
         FDTags.rekey(from: src, to: dest)
-        FDArchiveLog.append(FDArchiveRecord(file: fileName, from: rec.to, to: nodePath,
+        FDArchiveLog.append(FDArchiveRecord(file: dest.lastPathComponent, from: rec.to, to: nodePath,
                                             fullPath: dest.path, source: "纠正",
                                             confidence: "", time: Date()))
-        FDLearn.record(fileName: fileName, suggested: rec.to, chosen: nodePath, via: "drag")
+        FDLearn.record(fileName: FDTags.plainName(fileName), suggested: rec.to, chosen: nodePath, via: "drag")
         FD.log("改判 \(fileName)：\(rec.to) → \(nodePath)")
         reloadFiling()
     }
@@ -2191,7 +2193,9 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     private var kbDemoTimer: Timer?
     private var kbDemoIndex = 0
     private var kbSideMode = "cust"          // cust / folder
-    private var kbView = "graph"             // overview / graph / todos / timeline / universe
+    private var kbView = "graph"             // overview / graph / todos / timeline / tags / universe
+    private var kbTag = ""                   // 标签视图里选中的标签（空 = 全部文件）
+    private var kbTagFile: URL?              // 标签视图里选中的文件
     private var kbType = "all"
     private var kbCluster = "none"
     private var kbTodoLine = ""
@@ -2253,7 +2257,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
             let b = ehButton(t, action: #selector(kbSideTabTapped(_:)), tag: i)
             tabBar.addSubview(b); tabBar.left.append(b); kbSideTabs.append(b)
         }
-        for (i, t) in ["总览", "知识图谱", "待办 0", "时间线"].enumerated() {
+        for (i, t) in ["总览", "知识图谱", "待办 0", "时间线", "标签 0"].enumerated() {
             let b = ehButton(t, action: #selector(kbViewTabTapped(_:)), tag: i)
             tabBar.addSubview(b); tabBar.center.append(b); kbViewTabs.append(b)
         }
@@ -2424,7 +2428,9 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let idx = MPIndex.shared
         let ci = MPCustomerIndex.shared
         var out: [MPListView.Item] = []
-        if idx.notes.isEmpty {
+        if kbView == "tags" {
+            out = kbTagSideItems()
+        } else if idx.notes.isEmpty {
             out = [.hint("正在读库…")]
         } else if kbSideMode == "cust" {
             if ci.isBuilt, !ci.customers.isEmpty {
@@ -2459,7 +2465,9 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let idx = MPIndex.shared
         let ci = MPCustomerIndex.shared
         var out: [MPListView.Item] = []
-        if idx.notes.isEmpty {
+        if kbView == "tags" {
+            out = kbTagFile != nil ? kbTagFileItems(kbTagFile!) : kbTagHomeItems()
+        } else if idx.notes.isEmpty {
             out = [.hint("正在读库…")]
         } else if let h = customerHub, h < idx.notes.count, let c = ci.hubOf[h] {
             out = kbCustomerItems(c)
@@ -2478,6 +2486,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         case "overview": list.items = kbOverviewItems()
         case "todos": list.items = kbTodoItems()
         case "timeline": list.items = kbTimelineItems()
+        case "tags": list.items = kbTagItems()
         default: list.items = []
         }
         kbScrollTop(kbListScroll)
@@ -2496,6 +2505,131 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         kbArea?.stats.stringValue = "知识图谱 · \(idx.notes.count) 个节点 · \(links) 条双链 · \(nCust) 个客户枢纽 · 滚轮缩放 / 拖拽平移 / 双击去 Obsidian"
     }
 
+    // MARK: 标签视图（豆包（办公模式）· 2026-12-10：按标签浏览所有文件）
+
+    private func kbRelPath(_ u: URL) -> String {
+        let root = FDLayout.root.path
+        let p = u.path
+        return p.hasPrefix(root + "/") ? String(p.dropFirst(root.count + 1)) : p
+    }
+
+    private func kbTagSideItems() -> [MPListView.Item] {
+        let all = FDTags.allFiles()
+        var out: [MPListView.Item] = []
+        out.append(.folder("全部文件", all.count, kbTag.isEmpty) { [weak self] in self?.kbPickTag("") })
+        let tags = FDTags.allTags()
+        var shown = 0
+        for t in tags {
+            let n = FDTags.files(with: t.tag).count
+            guard n > 0 else { continue }
+            shown += 1
+            out.append(.folder(t.tag, n, t.tag == kbTag) { [weak self] in self?.kbPickTag(t.tag) })
+        }
+        if shown == 0 {
+            out.append(.hint("还没有标签。\n\n把文件拖给 KuroCat 归档，标签会写进文件名尾部；也可以在归位页点一条记录给它打标签。"))
+        }
+        return out
+    }
+
+    private func kbTagItems() -> [MPListView.Item] {
+        let files: [(URL, FDTags.Entry)]
+        if kbTag.isEmpty {
+            files = FDTags.allFiles()
+        } else {
+            files = FDTags.files(with: kbTag).map { ($0, FDTags.cached($0) ?? FDTags.Entry()) }
+        }
+        guard !files.isEmpty else {
+            return [.hint(kbTag.isEmpty
+                          ? "标签库里还没有文件。\n\n把文件拖给 KuroCat 归档，标签会写进文件名尾部；也可以在归位页点一条记录给它打标签。"
+                          : "「\(kbTag)」下还没有文件。")]
+        }
+        var out: [MPListView.Item] = []
+        out.append(.title(kbTag.isEmpty ? "全部文件" : "#\(kbTag)",
+                          "\(files.count) 个文件 · 标签写在文件名尾部，Windows / Linux 打开也能看见", nil))
+        out.append(.gap(4))
+        var byDir: [String: [(URL, FDTags.Entry)]] = [:]
+        for f in files {
+            let dir = (kbRelPath(f.0) as NSString).deletingLastPathComponent
+            byDir[dir.isEmpty ? "（根目录）" : dir, default: []].append(f)
+        }
+        for d in byDir.keys.sorted() {
+            out.append(.section(d, "\(byDir[d]!.count)"))
+            for (u, e) in byDir[d]! {
+                out.append(.note(false, FDTags.plainName(u), e.tags.map { "#\($0)" }.joined(separator: " ")) { [weak self] in
+                    self?.kbPickTagFile(u)
+                })
+            }
+        }
+        return out
+    }
+
+    private func kbTagHomeItems() -> [MPListView.Item] {
+        let tags = FDTags.allTags().filter { $0.n > 0 }
+        var out: [MPListView.Item] = []
+        out.append(.title("标签", "\(tags.count) 个标签 · \(FDTags.allFiles().count) 个文件", nil))
+        out.append(.hint("左边选一个标签，中间列这个标签下的所有文件；点文件看详情，可以在这里改标签。\n\n标签写在文件名尾部（原名 [#标签].ext），不依赖 Finder 标签，Windows / Linux 客户端也能用。"))
+        if !tags.isEmpty {
+            out.append(.section("用得最多", ""))
+            out.append(.chips(tags.prefix(14).map { t in
+                (t.tag, t.user ? EHT.amber : EHT.cyan, t.tag == kbTag, { [weak self] in self?.kbPickTag(t.tag) } as (() -> Void)?)
+            }))
+        }
+        return out
+    }
+
+    private func kbTagFileItems(_ u: URL) -> [MPListView.Item] {
+        let e = FDTags.refresh(u)
+        var out: [MPListView.Item] = []
+        out.append(.title(FDTags.plainName(u), kbRelPath(u), nil))
+        out.append(.section("标签", "\(e.tags.count)/\(FDTags.maxTags)"))
+        if e.tags.isEmpty {
+            out.append(.hint("还没有标签。"))
+        } else {
+            out.append(.chips(e.tags.map { t in
+                (t, e.user.contains(t) ? EHT.amber : EHT.cyan, false, nil as (() -> Void)?)
+            }))
+        }
+        out.append(.button("改标签…") { FDTagPanel.shared.show(for: u, note: "宫殿") })
+        out.append(.button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([u]) })
+        out.append(.gap(6))
+        out.append(.field("文件名", u.lastPathComponent, false, nil))
+        out.append(.field("位置", kbRelPath(u), false, nil))
+        let size = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        out.append(.field("大小", ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file), false, nil))
+        let upd: String = {
+            guard !e.updated.isEmpty, let d = ISO8601DateFormatter().date(from: e.updated) else { return "—" }
+            let f = DateFormatter()
+            f.dateFormat = "yyyy-MM-dd HH:mm"
+            return f.string(from: d)
+        }()
+        out.append(.field("标签更新", upd, false, nil))
+        out.append(.hint("蓝 = 系统起的，琥珀 = 你打的。\n在资源管理器里改文件名里的 [#…] 段，等于改标签。"))
+        return out
+    }
+
+    private func kbPickTag(_ t: String) {
+        kbTag = (t == kbTag && !t.isEmpty) ? "" : t
+        kbTagFile = nil
+        kbRenderSide()
+        kbRenderList()
+        kbRenderDrawer()
+    }
+
+    private func kbPickTagFile(_ u: URL) {
+        kbTagFile = u
+        kbRenderDrawer()
+    }
+
+    /// 标签变了（改名 / 增删）：标签视图跟着刷新
+    private func kbTagsChanged(_ ch: FDTags.Change?) {
+        if let ch, let cur = kbTagFile, ch.from.path == cur.path { kbTagFile = ch.to }
+        if let cur = kbTagFile, !FileManager.default.fileExists(atPath: cur.path) { kbTagFile = nil }
+        kbRenderSide()
+        kbRenderList()
+        kbRenderDrawer(keepScroll: true)
+        kbRenderTabs()
+    }
+
     private func kbRenderTabs() {
         let idx = MPIndex.shared
         let ci = MPCustomerIndex.shared
@@ -2507,8 +2641,9 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
             b.title = sideTitles[i]
             ehStyle(b, on: (i == 0) == (kbSideMode == "cust"))
         }
-        let viewTitles = ["总览", "知识图谱", "待办 \(todos)", "时间线"]
-        let cur = ["overview", "graph", "todos", "timeline"].firstIndex(of: kbView) ?? -1
+        let tagCount = FDTags.allTags().filter { $0.n > 0 }.count
+        let viewTitles = ["总览", "知识图谱", "待办 \(todos)", "时间线", "标签 \(tagCount)"]
+        let cur = ["overview", "graph", "todos", "timeline", "tags"].firstIndex(of: kbView) ?? -1
         for (i, b) in kbViewTabs.enumerated() where i < viewTitles.count {
             b.title = viewTitles[i]
             ehStyle(b, on: i == cur)
@@ -2946,7 +3081,9 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         kbView = v
         kbStopDemo()
         kbApplyView()
+        kbRenderSide()
         kbRenderList()
+        kbRenderDrawer()
         kbRenderTabs()
     }
 
@@ -2961,7 +3098,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     }
 
     @objc private func kbViewTabTapped(_ sender: NSButton) {
-        let views = ["overview", "graph", "todos", "timeline"]
+        let views = ["overview", "graph", "todos", "timeline", "tags"]
         guard sender.tag < views.count else { return }
         kbSetView(views[sender.tag])
     }
@@ -3040,6 +3177,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [weak self] in
             guard let self else { return }
             self.kbView = view
+            if view == "tags", !self.kbTag.isEmpty, let u = FDTags.files(with: self.kbTag).first { self.kbTagFile = u }
             self.kbCluster = cluster
             self.kbGraph?.setCluster(cluster)
             self.kbApplyView()
@@ -3080,6 +3218,21 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
                     }
                 }
             }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { self.snapshot(to: path) }
+        }
+    }
+
+    /// 调试：打开知识库页的标签视图 → 可选选中标签和第一个文件 → 截图
+    func debugKBTags(tag: String, to path: String) {
+        open()
+        selectNotes()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [weak self] in
+            guard let self else { return }
+            self.kbTag = tag
+            self.kbTagFile = tag.isEmpty ? nil : FDTags.files(with: tag).first
+            self.kbView = "tags"
+            self.kbApplyView()
+            self.kbRenderAll()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { self.snapshot(to: path) }
         }
     }

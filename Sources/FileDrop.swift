@@ -314,7 +314,7 @@ final class FDMatcher {
                                          options: [.skipsHiddenFiles]) else { continue }
             for case let u as URL in en {
                 if u.pathComponents.count - dir.pathComponents.count > 3 { en.skipDescendants(); continue }
-                bag.formUnion(tokens(u.lastPathComponent))
+                bag.formUnion(tokens(FDTags.plainName(u.lastPathComponent)))      // 名字里的标签段不进索引
                 budget -= 1
                 if budget <= 0 { break }
             }
@@ -1102,7 +1102,7 @@ final class FDController {
             let urls = dragged.isEmpty ? pending : dragged
             guard !urls.isEmpty else { return }
             if let f = urls.first(where: { !FD.isSkin($0) }) {
-                FDLearn.record(fileName: f.lastPathComponent,
+                FDLearn.record(fileName: FDTags.plainName(f.lastPathComponent),
                                suggested: lastVerdict.map { "\($0.category)/\($0.target)" } ?? lastPlanLabel,
                                chosen: "\(cat)/\(name)",
                                via: "manual")
@@ -1127,8 +1127,9 @@ final class FDController {
         let files = urls.filter { !FD.isSkin($0) }
         guard let first = files.first else { return }
         let content = lastContent
-        let matched = FDMatcher.shared.decide(first.lastPathComponent, content: content).client
-        let plan = FDOrganize.plan(fileName: first.lastPathComponent, content: content,
+        let firstName = FDTags.plainName(first.lastPathComponent)
+        let matched = FDMatcher.shared.decide(firstName, content: content).client
+        let plan = FDOrganize.plan(fileName: firstName, content: content,
                                    clientMatched: matched)
         var category = plan.category
         var sub = plan.sub
@@ -1139,12 +1140,12 @@ final class FDController {
             category = v.category
             sub = v.target
             if v.category == "客户资料" {
-                sub = "\(v.target)/\(FDOrganize.docType(first.lastPathComponent, content: content))"
+                sub = "\(v.target)/\(FDOrganize.docType(firstName, content: content))"
             }
         }
         guard let base = FDLayout.dir(for: category) else { return }
         let dir = base.appendingPathComponent(sub)
-        FDLearn.record(fileName: first.lastPathComponent,
+        FDLearn.record(fileName: firstName,
                        suggested: lastPlanLabel.isEmpty ? plan.sub : lastPlanLabel,
                        chosen: "\(category)/\(sub)",
                        via: lastVerdict == nil ? "rule" : "llm")
@@ -1183,7 +1184,7 @@ final class FDController {
                     let job = self.tagJobs[u.path] ?? self.ensureJob(u, isFirst: false)
                     job.dest = dest
                     self.applyTags(job)
-                    if firstDest == nil { firstDest = dest }
+                    if firstDest == nil { firstDest = job.dest ?? dest }      // 加标签可能把文件改了名
                 }
                 var msg = ""
                 if ok > 0 {
@@ -1225,7 +1226,7 @@ final class FDController {
         if let j = tagJobs[f.path] { return j }
         let job = FDTagJob(src: f)
         tagJobs[f.path] = job
-        let name = f.lastPathComponent
+        let name = FDTags.plainName(f.lastPathComponent)
         let learned = FDTags.learned(FDTagger.nameTokens(name))
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let text = FDText.extract(f)
@@ -1251,7 +1252,7 @@ final class FDController {
         job.llmTried = true
         guard llmBudget > 0, FDLLM.available else { return }
         llmBudget -= 1
-        let name = job.src.lastPathComponent
+        let name = FDTags.plainName(job.src.lastPathComponent)
         let content = job.content
         let local = job.local
         let vocab = FDTags.vocabTop(40)
@@ -1273,12 +1274,14 @@ final class FDController {
 
     /// 归档之后才落盘：本地候选 + 模型标签都并进标签库（被你删过的不加回）
     private func applyTags(_ job: FDTagJob) {
-        guard let dest = job.dest else { return }
-        var added = FDTags.addAuto(job.local, to: dest)
-        added += FDTags.addAuto(job.llmTags, to: dest)
-        if !added.isEmpty {
-            FD.log("标签 \(dest.lastPathComponent)：\(added.joined(separator: " · "))")
-        }
+        guard var dest = job.dest else { return }
+        let a = FDTags.addAuto(job.local, to: dest)
+        dest = a.url
+        if !a.added.isEmpty { FD.log("标签 \(dest.lastPathComponent)：\(a.added.joined(separator: " · "))") }
+        let b = FDTags.addAuto(job.llmTags, to: dest)
+        dest = b.url
+        if !b.added.isEmpty { FD.log("标签 \(dest.lastPathComponent)：\(b.added.joined(separator: " · "))") }
+        job.dest = dest
     }
 
     private func trimJobs() {
@@ -1305,12 +1308,12 @@ final class FDController {
         dragged = files
         llmBudget = 6
         startTagJobs(files)
-        present(for: first.lastPathComponent)
+        present(for: FDTags.plainName(first.lastPathComponent))
         guard key != lastTraceKey else { return }
         lastTraceKey = key
 
         // 先按文件名给一版结论
-        var e = FDMatcher.shared.explain(first.lastPathComponent)
+        var e = FDMatcher.shared.explain(FDTags.plainName(first.lastPathComponent))
         if files.count > 1 {
             e.lines.insert("▸ 这次拖了 \(files.count) 个，按第一个判断", at: 1)
         }
@@ -1321,7 +1324,7 @@ final class FDController {
         ensureCatVisible?()
 
         // 后台读正文，读完再修正结论
-        let name = first.lastPathComponent
+        let name = FDTags.plainName(first.lastPathComponent)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let text = FDText.extract(first)
             guard let self, text.count > 20 else { return }
@@ -1443,7 +1446,7 @@ final class FDController {
         }
         anchorProvider?()
         llmBudget = 6
-        present(for: urls[0].lastPathComponent, pending: urls)
+        present(for: FDTags.plainName(urls[0].lastPathComponent), pending: urls)
         toast?("已读取 \(urls.count) 个文件，点一个格子")
     }
 }
