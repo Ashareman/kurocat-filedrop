@@ -274,7 +274,7 @@ enum FDLLM {
     }
 
     /// 模型有时会包一层 ```json，抠出来
-    private static func extractJSON(_ s: String) -> Data? {
+    static func extractJSON(_ s: String) -> Data? {
         var t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         if let a = t.range(of: "```json") { t = String(t[a.upperBound...]) }
         if let a = t.range(of: "```") { t = String(t[..<a.lowerBound]) }

@@ -108,7 +108,13 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/FDTheme.swift"
     "$ROOT/Sources/FDWeekly.swift"
     "$ROOT/Sources/FDTutor.swift"
-    "$ROOT/Sources/FDProfile.swift"   # 豆包（办公模式）· 2026-12-09：用户画像
+    "$ROOT/Sources/FDProfile.swift"   # 豆包（办公模式）· 2026-12-09：用户画像（12-10 起只留数据层，画像由飞书登录识别生成）
+    "$ROOT/Sources/FDLark.swift"      # 豆包（办公模式）· 2026-12-10：飞书接入层（lark-cli 封装 / 状态 / 身份）
+    "$ROOT/Sources/FDLarkRole.swift"  # 豆包（办公模式）· 2026-12-10：岗位识别与推荐
+    "$ROOT/Sources/FDLarkTodos.swift" # 豆包（办公模式）· 2026-12-10：待办 ↔ 多维表格双向同步
+    "$ROOT/Sources/FDLarkAbsorb.swift" # 豆包（办公模式）· 2026-12-10：飞书消息吸收 + FAQ 反哺
+    "$ROOT/Sources/FDMaowChat.swift"  # 豆包（办公模式）· 2026-12-10：MAOWCHAT 匿名聊天室入口
+    "$ROOT/Sources/FDLarkWindow.swift" # 豆包（办公模式）· 2026-12-10：飞书面板
     "$ROOT/Sources/MPCustomer.swift"  # 豆包（办公模式）· 2026-12-09：客户项目归纳 + 左侧信息面板
     "$ROOT/Sources/MPHorizon.swift"   # 豆包（办公模式）· 2026-12-09：知识库页 Event Horizon 主题 / 自绘列表 / 宇宙视图
     "$ROOT/Sources/MPHorizonGraph.swift"  # 豆包（办公模式）· 2026-12-09：知识库页图谱画布

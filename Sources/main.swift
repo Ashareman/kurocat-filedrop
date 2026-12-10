@@ -466,19 +466,10 @@ if CommandLine.arguments.contains("--weekly") {
 }
 
 // 豆包（办公模式）· 2026-12-09：画像相关命令行（不启动桌宠，供验证用）
-//   KuroCat --profile-shot /tmp/p.png     截一张首次引导的画像面板
 //   KuroCat --profile-save /tmp/p.json    用给定 JSON 落盘并写知识库
 //                                         （配 FILEDROP_PROFILE / FILEDROP_VAULT 可指向临时位置）
 //   KuroCat --profile-print               打印当前画像与个人风格块
-if let idx = CommandLine.arguments.firstIndex(of: "--profile-shot"),
-   idx + 1 < CommandLine.arguments.count {
-    let app = NSApplication.shared
-    app.setActivationPolicy(.accessory)
-    FDProfileWindowController.shared.debugShot(to: CommandLine.arguments[idx + 1])
-    RunLoop.current.run(until: Date().addingTimeInterval(1.6))
-    exit(0)
-}
-
+//   （画像面板已随「个人画像」入口一起取消，截图请用 --lark-shot）
 if let idx = CommandLine.arguments.firstIndex(of: "--profile-save"),
    idx + 1 < CommandLine.arguments.count {
     _ = NSApplication.shared
@@ -512,6 +503,84 @@ if CommandLine.arguments.contains("--profile-print") {
     let style = FDProfile.stylePrompt(p)
     print("--- 个人风格块 ---")
     print(style.isEmpty ? "（空）" : style)
+    exit(0)
+}
+
+// 豆包（办公模式）· 2026-12-10：飞书相关命令行（不启动桌宠，供验证与自动化用）
+//   KuroCat --lark-login              登录飞书 + 识别岗位，打印结果
+//   KuroCat --lark-todos-sync         待办与「KuroCat 待办」多维表格同步一次
+//   KuroCat --lark-absorb             扫一遍飞书群消息，打印新候选
+//   KuroCat --lark-absorb-accept-all  把全部候选收进知识库（00_收件箱/飞书吸收-<日期>.md）
+//   KuroCat --lark-faq                生成一期 FAQ 并发布到飞书
+//   KuroCat --lark-shot <页> <png>    截一张飞书面板（页：0 身份 / 1 待办 / 2 吸收 / 3 FAQ / 4 MAOWCHAT）
+//   状态与多维表格可用 KUROCAT_LARK_STATE / KUROCAT_LARK_TODO_BASE / KUROCAT_LARK_TODO_TABLE 指向别处
+if CommandLine.arguments.contains("--lark-login") {
+    _ = NSApplication.shared
+    let (id, err) = FDLarkAccount.loginSync()
+    guard let id else {
+        FileHandle.standardError.write("飞书登录失败：\(err)\n".data(using: .utf8)!)
+        exit(1)
+    }
+    print("已登录：\(id.name) <\(id.email)> \(id.openID)\(id.city.isEmpty ? "" : " · " + id.city)")
+    let r = FDLarkRole.recognizeSync()
+    print("识别：\(r.by) / \(r.confidence)")
+    for (k, v) in r.fields.sorted(by: { $0.key < $1.key }) { print("  \(FDProfileData.label(k))：\(v)") }
+    for e in r.evidence { print("  依据：\(e)") }
+    for k in r.kept { print("  保留：\(k)") }
+    for rec in r.recommendations { print("  建议：\(rec.title) —— \(rec.detail)") }
+    exit(r.ok ? 0 : 1)
+}
+
+if CommandLine.arguments.contains("--lark-todos-sync") {
+    _ = NSApplication.shared
+    let s = FDLarkTodos.syncNow()
+    print(s.message)
+    exit(s.ok ? 0 : 1)
+}
+
+// 只读：打印本地待办的「本地ID」，用来和多维表格里的「本地ID」对号（排查重复建记录）
+if CommandLine.arguments.contains("--lark-todos-keys") {
+    _ = NSApplication.shared
+    let local = FDIdle.scanVault() + FDIdle.shared.scanLife() + FDIdle.shared.scanFeishu()
+    for t in local {
+        print("\(FDLark.stableKey(source: t.source, text: t.text, noteRel: t.noteRel))\t\(t.source)\t\(t.noteRel)\t\(t.text)")
+    }
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--lark-absorb") {
+    _ = NSApplication.shared
+    let r = FDLarkAbsorb.scanNow()
+    print(r.message)
+    for it in FDLarkAbsorb.pending() {
+        print("  · \(it.title)｜\(it.chat) · \(it.sender) · \(FDLark.prettyTime(it.time))")
+        print("    \(it.summary)")
+    }
+    exit(r.ok ? 0 : 1)
+}
+
+if CommandLine.arguments.contains("--lark-absorb-accept-all") {
+    _ = NSApplication.shared
+    let n = FDLarkAbsorb.acceptAll()
+    print(n == 0 ? "没有可收的候选" : "收进知识库 \(n) 条")
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--lark-faq") {
+    _ = NSApplication.shared
+    let r = FDLarkFAQ.generateNow()
+    print(r.message)
+    if !r.url.isEmpty { print(r.url) }
+    exit(r.ok ? 0 : 1)
+}
+
+if let idx = CommandLine.arguments.firstIndex(of: "--lark-shot"),
+   idx + 2 < CommandLine.arguments.count {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let page = Int(CommandLine.arguments[idx + 1]) ?? 0
+    FDLarkWindowController.shared.debugShot(tab: page, to: CommandLine.arguments[idx + 2])
+    RunLoop.current.run(until: Date().addingTimeInterval(1.8))
     exit(0)
 }
 

@@ -1,0 +1,455 @@
+//
+//  FDLarkTodos.swift
+//  待办 ↔ 飞书多维表格「KuroCat 待办」双向同步。
+//
+//  推：本地没勾的待办写进多维表格（形成工作记录）。
+//  拉：飞书里勾掉的，本地也勾掉；转办给别人的，本地不再提醒；飞书里直接加的，出现在猫的待办里。
+//  两边靠「本地ID」（来源+文本+笔记路径的哈希）对上号，不靠标题猜。
+//
+//  豆包（办公模式）· 2026-12-10 新增
+//
+
+import Foundation
+
+enum FDLarkTodos {
+
+    /// 豆包（办公模式）· 2026-12-10：为本机建的「KuroCat 待办」多维表格
+    static let defaultBaseToken = "Vs0CbNQcwa9qrGsXy2hcZZtEn6b"
+    static let defaultTableID = "tblceaX9yt2i5R5y"
+    static let defaultBaseURL = "https://jq7qlkhaskb.feishu.cn/base/Vs0CbNQcwa9qrGsXy2hcZZtEn6b"
+
+    struct Summary {
+        var ok = false
+        var message = ""
+        var local = 0
+        var remote = 0
+        var created = 0
+        var updated = 0
+        var completed = 0
+        var delegated = 0
+        var external = 0
+        var duplicates = 0
+        var at = ""
+
+        var text: String {
+            var t = "本地 \(local) 条 · 飞书 \(remote) 条 · 新增 \(created) · 更新 \(updated) · " +
+            "飞书勾掉 \(completed) · 转办 \(delegated) · 飞书新加 \(external)"
+            if duplicates > 0 { t += " · 飞书里有 \(duplicates) 组重复的本地ID（建议在多维表格里删掉旧的那条）" }
+            return t
+        }
+    }
+
+    // MARK: 配置
+
+    private static var todoSection: [String: Any] { FDLark.section("todo") }
+
+    static var baseToken: String {
+        let env = ProcessInfo.processInfo.environment["KUROCAT_LARK_TODO_BASE"]
+        if let env, !env.isEmpty { return env }
+        return (todoSection["base_token"] as? String) ?? defaultBaseToken
+    }
+
+    static var tableID: String {
+        let env = ProcessInfo.processInfo.environment["KUROCAT_LARK_TODO_TABLE"]
+        if let env, !env.isEmpty { return env }
+        return (todoSection["table_id"] as? String) ?? defaultTableID
+    }
+
+    static var baseURL: String {
+        (todoSection["base_url"] as? String) ?? defaultBaseURL
+    }
+
+    /// 自动同步间隔（分钟）；0 = 关
+    static var autoMinutes: Int {
+        get { (todoSection["auto_minutes"] as? Int) ?? 15 }
+        set { FDLark.updateState { $0["todo"] = FDLark.section("todo").merging(["auto_minutes": newValue]) { _, b in b } } }
+    }
+
+    static var lastSync: String { (todoSection["last_sync"] as? String) ?? "" }
+    static var lastSummary: String { (todoSection["last_summary"] as? String) ?? "" }
+
+    static func configured() -> Bool { !baseToken.isEmpty && !tableID.isEmpty }
+
+    // MARK: 转办 / 飞书新增
+
+    private static var hiddenCache: Set<String> = []
+    private static var hiddenAt = Date.distantPast
+    private static let hiddenLock = NSLock()
+
+    private static func hiddenKeys() -> Set<String> {
+        hiddenLock.lock(); defer { hiddenLock.unlock() }
+        if Date().timeIntervalSince(hiddenAt) < 30 { return hiddenCache }
+        let d = (FDLark.section("todo")["delegated"] as? [String: Any]) ?? [:]
+        hiddenCache = Set(d.keys)
+        hiddenAt = Date()
+        return hiddenCache
+    }
+
+    static func invalidateCaches() {
+        hiddenLock.lock(); hiddenAt = .distantPast; hiddenLock.unlock()
+    }
+
+    /// 已转办给别人的待办：猫不再提醒
+    static func isDelegated(_ t: FDTodo) -> Bool { hiddenKeys().contains(FDDone.key(t)) }
+
+    /// 飞书多维表格里直接加的待办（没有本地ID 的记录）
+    static func externalTodos() -> [FDTodo] {
+        let ext = (FDLark.section("todo")["external"] as? [String: [String: Any]]) ?? [:]
+        return ext.keys.sorted().compactMap { rid in
+            guard let e = ext[rid], let t = e["text"] as? String, !t.isEmpty else { return nil }
+            let todo = externalTodo(rid: rid, e)
+            return FDDone.isDone(todo) ? nil : todo
+        }
+    }
+
+    private static func externalTodo(rid: String, _ e: [String: Any]) -> FDTodo {
+        var t = FDTodo(text: e["text"] as? String ?? "",
+                       noteRel: "lark:" + rid,
+                       noteTitle: "飞书多维表格",
+                       modified: Date())
+        if let l = e["link"] as? String, !l.isEmpty { t.link = l }
+        t.source = "飞书表格"
+        return t
+    }
+
+    // MARK: 同步
+
+    private static var running = false
+    private static let runLock = NSLock()
+
+    static func sync(completion: ((Summary) -> Void)? = nil) {
+        runLock.lock()
+        if running {
+            runLock.unlock()
+            var s = Summary()
+            s.message = "正在同步"
+            completion?(s)
+            return
+        }
+        running = true
+        runLock.unlock()
+        FDLark.queue.async {
+            let s = syncNow()
+            runLock.lock(); running = false; runLock.unlock()
+            DispatchQueue.main.async { completion?(s) }
+        }
+    }
+
+    /// 到点了就同步一次（AppDelegate 每分钟问一次）
+    static func autoSyncIfDue() {
+        let m = autoMinutes
+        guard m > 0, FDLarkAccount.me().isLoggedIn, configured() else { return }
+        let last = ISO8601DateFormatter().date(from: lastSync) ?? .distantPast
+        guard Date().timeIntervalSince(last) >= Double(m) * 60 else { return }
+        sync { s in
+            if s.ok, s.created + s.updated + s.completed + s.delegated + s.external > 0 {
+                FD.log("待办同步：\(s.text)")
+            }
+        }
+    }
+
+    /// 同步版（后台队列与命令行用）
+    static func syncNow() -> Summary {
+        var s = Summary()
+        let base = baseToken, table = tableID
+        guard configured() else { s.message = "还没配置「KuroCat 待办」多维表格"; return s }
+        guard FDLark.cliInstalled else { s.message = "找不到 lark-cli"; return s }
+        let me = FDLarkAccount.me()
+        guard me.isLoggedIn else { s.message = "先登录飞书"; return s }
+
+        var sec = todoSection
+        var map = (sec["map"] as? [String: [String: Any]]) ?? [:]
+        var delegated = (sec["delegated"] as? [String: [String: Any]]) ?? [:]
+        var external = (sec["external"] as? [String: [String: Any]]) ?? [:]
+        let now = FDLark.now()
+
+        // 1. 远端
+        let (remote, listError) = listRecords(base: base, table: table)
+        if let listError {
+            s.message = "读多维表格失败：\(listError)"
+            return s
+        }
+        s.remote = remote.count
+        var remoteByKey: [String: [String: Any]] = [:]
+        var dupKeys = Set<String>()
+        for r in remote {
+            if let k = FDLark.str(r["本地ID"]), !k.isEmpty {
+                if remoteByKey[k] != nil { dupKeys.insert(k) }
+                remoteByKey[k] = r
+            }
+        }
+        s.duplicates = dupKeys.count
+
+        // 2. 本地
+        let local = FDIdle.scanVault() + FDIdle.shared.scanLife() + FDIdle.shared.scanFeishu()
+        s.local = local.count
+
+        // 2.1 本地状态里没有、飞书里已经有的（换了机器 / 状态丢了）：按「本地ID」认回来，不重复建
+        var localByKey: [String: FDTodo] = [:]
+        for t in local { localByKey[FDLark.stableKey(source: t.source, text: t.text, noteRel: t.noteRel)] = t }
+        for (k, r) in remoteByKey where map[k] == nil {
+            let rid = FDLark.str(r["_id"]) ?? ""
+            guard !rid.isEmpty else { continue }
+            let t = localByKey[k]
+            map[k] = ["record_id": rid,
+                      "status": FDLark.select(r["状态"]) ?? "",
+                      "assignee": FDLark.user(r["负责人"])?.id ?? "",
+                      "text": t?.text ?? (FDLark.str(r["标题"]) ?? ""),
+                      "noteRel": t?.noteRel ?? "",
+                      "noteTitle": t?.noteTitle ?? (FDLark.str(r["来源笔记"]) ?? ""),
+                      "source": t?.source ?? (FDLark.select(r["来源"]) ?? "知识库")]
+        }
+
+        // 3. 拉：飞书里勾掉的 → 本地也勾；转办给别人的 → 本地不再提醒
+        var doneKeys = FDDone.all()
+        for (k, var m) in map {
+            guard let r = remoteByKey[k], let rid = FDLark.str(r["_id"]) else { continue }
+            m["record_id"] = rid
+            let status = FDLark.select(r["状态"]) ?? ""
+            let who = FDLark.user(r["负责人"])
+            let t = FDTodo(text: m["text"] as? String ?? "",
+                           noteRel: m["noteRel"] as? String ?? "",
+                           noteTitle: m["noteTitle"] as? String ?? "",
+                           modified: Date(),
+                           source: m["source"] as? String ?? "知识库")
+            // 认回来的记录如果本地已经没有这条待办（noteRel 为空），没法算本地勾选键，也就没法在猫里屏蔽
+            let tracked = !t.noteRel.isEmpty
+            let dk = FDDone.key(t)
+            if status == "已完成" {
+                if tracked, !doneKeys.contains(dk) {
+                    FDDone.mark(t)
+                    FDDone.closeSource(t)
+                    doneKeys.insert(dk)
+                    s.completed += 1
+                }
+                if delegated[dk] != nil { delegated.removeValue(forKey: dk) }
+            } else if let who, who.id != me.openID {
+                if tracked {
+                    if delegated[dk] == nil { s.delegated += 1 }
+                    delegated[dk] = ["assignee": who.id, "name": who.name, "at": FDLark.isoNow()]
+                }
+            } else if delegated[dk] != nil {
+                delegated.removeValue(forKey: dk)
+                s.delegated += 1
+            }
+            m["status"] = status
+            m["assignee"] = who?.id ?? ""
+            map[k] = m
+        }
+
+        // 4. 飞书里直接加的（没有本地ID）
+        for r in remote where (FDLark.str(r["本地ID"]) ?? "").isEmpty {
+            let rid = FDLark.str(r["_id"]) ?? ""
+            guard !rid.isEmpty else { continue }
+            let status = FDLark.select(r["状态"]) ?? ""
+            if status == "已完成" {
+                if external.removeValue(forKey: rid) != nil { s.external += 1 }
+                continue
+            }
+            let title = (FDLark.str(r["标题"]) ?? "").lkTrim
+            guard !title.isEmpty else { continue }
+            let assignee = FDLark.user(r["负责人"])?.id ?? ""
+            if !assignee.isEmpty, assignee != me.openID { continue }      // 派给别人的不进我的猫
+            var e: [String: Any] = [
+                "text": title,
+                "link": FDLark.str(r["链接"]) ?? "",
+                "source": FDLark.select(r["来源"]) ?? "飞书表格",
+                "due": FDLark.str(r["截止日期"]) ?? "",
+                "assignee": assignee
+            ]
+            // 本地勾过、飞书里又改回未完成：尊重飞书，不再自动勾回去
+            if FDDone.isDone(externalTodo(rid: rid, e)) { e["reopened"] = true }
+            if external[rid] == nil { s.external += 1 }
+            external[rid] = e
+        }
+
+        // 5. 推
+        var creates: [[String: Any]] = []
+        var createKeys: [String] = []
+        var updates: [String: [String: Any]] = [:]
+        func merge(_ rid: String, _ f: [String: Any]) {
+            updates[rid] = (updates[rid] ?? [:]).merging(f) { a, _ in a }
+        }
+
+        for t in local {
+            let k = FDLark.stableKey(source: t.source, text: t.text, noteRel: t.noteRel)
+            if var m = map[k] {
+                if let rid = m["record_id"] as? String, !rid.isEmpty,
+                   (m["text"] as? String) != t.text {
+                    merge(rid, ["标题": t.text, "更新时间": now])
+                    m["text"] = t.text
+                    map[k] = m
+                }
+                continue
+            }
+            creates.append(fields(for: t, key: k, me: me, now: now))
+            createKeys.append(k)
+        }
+
+        // 本地勾掉的（done.jsonl）
+        if let text = try? String(contentsOf: FDDone.file, encoding: .utf8) {
+            for line in text.split(separator: "\n") {
+                guard let d = line.data(using: .utf8),
+                      let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                      let key = o["key"] as? String else { continue }
+                let parts = key.components(separatedBy: "|")
+                guard parts.count >= 4 else { continue }
+                let source = parts[0]
+                let noteTitle = parts[parts.count - 1]
+                let noteRel = parts[parts.count - 2]
+                let todoText = parts[1..<(parts.count - 2)].joined(separator: "|")
+                let k = FDLark.stableKey(source: source, text: todoText, noteRel: noteRel)
+                guard var m = map[k], let rid = m["record_id"] as? String, !rid.isEmpty,
+                      (m["status"] as? String) != "已完成" else { continue }
+                let doneAt = (o["t"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) } ?? Date()
+                merge(rid, ["状态": ["已完成"], "完成时间": stamp(doneAt), "更新时间": now])
+                m["status"] = "已完成"
+                map[k] = m
+            }
+        }
+
+        // 飞书里加的、在猫这边勾掉的
+        for (rid, e) in external {
+            guard (e["reopened"] as? Bool) != true else { continue }
+            if FDDone.isDone(externalTodo(rid: rid, e)) {
+                merge(rid, ["状态": ["已完成"], "完成时间": now, "更新时间": now])
+                external.removeValue(forKey: rid)
+            }
+        }
+
+        // 6. 写远端（串行，每批 200）
+        var writeError = ""
+        var idx = 0
+        while idx < creates.count {
+            let end = min(idx + 200, creates.count)
+            let chunk = Array(creates[idx..<end])
+            let keys = Array(createKeys[idx..<end])
+            let (ids, err) = batchCreate(base: base, table: table, records: chunk)
+            if let err {
+                writeError = err
+                break
+            }
+            guard ids.count == chunk.count else {
+                writeError = "写入条数对不上（要 \(chunk.count) 条，返回 \(ids.count) 条）"
+                break
+            }
+            for (i, k) in keys.enumerated() {
+                let t = local.first { FDLark.stableKey(source: $0.source, text: $0.text, noteRel: $0.noteRel) == k }
+                map[k] = ["record_id": ids[i], "status": "待办", "assignee": me.openID,
+                          "text": t?.text ?? "", "noteRel": t?.noteRel ?? "",
+                          "noteTitle": t?.noteTitle ?? "", "source": t?.source ?? "知识库"]
+            }
+            s.created += chunk.count
+            idx = end
+        }
+        if writeError.isEmpty, !updates.isEmpty {
+            let items = updates.map { ($0.key, $0.value) }.sorted { $0.0 < $1.0 }
+            var j = 0
+            while j < items.count {
+                let end = min(j + 200, items.count)
+                var body: [String: [String: Any]] = [:]
+                for (rid, f) in items[j..<end] { body[rid] = f }
+                let r = FDLark.runJSON(["base", "+record-batch-update", "--base-token", base,
+                                        "--table-id", table],
+                                       json: ["update_records": body], timeout: 120)
+                if !r.ok {
+                    writeError = r.error.isEmpty ? "更新失败" : r.error
+                    break
+                }
+                j = end
+            }
+            if writeError.isEmpty { s.updated = updates.count }
+        }
+
+        // 7. 存状态
+        sec["base_token"] = base
+        sec["table_id"] = table
+        sec["map"] = map
+        sec["delegated"] = delegated
+        sec["external"] = external
+        sec["last_sync"] = FDLark.isoNow()
+        sec["last_summary"] = s.text
+        FDLark.setSection("todo", sec)
+        invalidateCaches()
+
+        s.at = now
+        s.ok = writeError.isEmpty
+        s.message = writeError.isEmpty ? s.text : "写入多维表格失败：\(writeError)（已写入 \(s.created) 条）"
+        FD.log("待办同步：\(s.message)")
+        return s
+    }
+
+    // MARK: 字段
+
+    private static func fields(for t: FDTodo, key: String, me: FDLarkIdentity, now: String) -> [String: Any] {
+        let prio = ["high": "高", "low": "低"][t.urgency] ?? "中"
+        let src = ["飞书": "飞书消息", "任务": "飞书任务", "飞书表格": "飞书表格"][t.source] ?? t.source
+        return [
+            "标题": t.text,
+            "状态": ["待办"],
+            "优先级": [prio],
+            "来源": [src],
+            "客户": customer(of: t),
+            "负责人": [["id": me.openID]],
+            "来源笔记": t.noteTitle,
+            "链接": t.link ?? "",
+            "本地ID": key,
+            "备注": "KuroCat 同步",
+            "更新时间": now
+        ]
+    }
+
+    /// 这条待办属于哪个客户：先看笔记在不在客户目录，再看正文里有没有客户名
+    static func customer(of t: FDTodo) -> String {
+        let comps = t.noteRel.split(separator: "/").map(String.init)
+        if let i = comps.firstIndex(of: "04_客户项目"), i + 1 < comps.count {
+            return comps[i + 1]
+                .replacingOccurrences(of: "客户-", with: "")
+                .replacingOccurrences(of: ".md", with: "")
+        }
+        for n in FDLark.knownCustomers() where t.text.localizedCaseInsensitiveContains(n) { return n }
+        return ""
+    }
+
+    private static func stamp(_ d: Date) -> String {
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = TimeZone.current
+        return df.string(from: d)
+    }
+
+    // MARK: 多维表格读写
+
+    /// 读整张表；失败给一句错误
+    static func listRecords(base: String, table: String) -> ([[String: Any]], String?) {
+        var out: [[String: Any]] = []
+        var offset = 0
+        while true {
+            let r = FDLark.run(["base", "+record-list", "--base-token", base, "--table-id", table,
+                                "--limit", "200", "--offset", "\(offset)", "--format", "json"],
+                               timeout: 120)
+            guard r.ok, let rows = r.data["data"] as? [[Any]],
+                  let fields = r.data["fields"] as? [String],
+                  let ids = r.data["record_id_list"] as? [String] else {
+                return (out, r.error.isEmpty ? "没有返回记录" : r.error)
+            }
+            for (i, row) in rows.enumerated() where i < ids.count {
+                var rec: [String: Any] = ["_id": ids[i]]
+                for (j, name) in fields.enumerated() where j < row.count { rec[name] = row[j] }
+                out.append(rec)
+            }
+            let more = (r.data["has_more"] as? Bool) ?? false
+            if !more || rows.isEmpty { break }
+            offset += rows.count
+        }
+        return (out, nil)
+    }
+
+    static func batchCreate(base: String, table: String, records: [[String: Any]]) -> ([String], String?) {
+        let r = FDLark.runJSON(["base", "+record-batch-create", "--base-token", base, "--table-id", table],
+                               json: ["create_records": records], timeout: 120)
+        guard r.ok else { return ([], r.error.isEmpty ? "创建失败" : r.error) }
+        return ((r.data["record_id_list"] as? [String]) ?? [], nil)
+    }
+}

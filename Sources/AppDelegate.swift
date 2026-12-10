@@ -230,13 +230,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         idle.start()
         idle.warmUp()
 
-        // 豆包（办公模式）· 2026-12-09：第一次启动弹一次画像引导；保存或点「以后再说」后不再弹
-        if FDProfile.needsOnboarding {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-                guard let self, FDProfile.needsOnboarding else { return }
-                self.presentProfile(firstRun: true)
-            }
-        }
+        // 豆包（办公模式）· 2026-12-10：画像入口取消，首次启动改成提示登录飞书
+        startLark()
 
         if ProcessInfo.processInfo.environment["KUROCAT_CLIPTEST"] != nil {
             func put(_ t: String) {
@@ -1193,12 +1188,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         findItem.target = self
         menu.addItem(findItem)
 
-        // 豆包（办公模式）· 2026-12-09：个人画像入口（首次启动也会自动弹一次）
-        let who = FDProfile.load().name
-        let profileItem = NSMenuItem(title: who.isEmpty ? "👤 个人画像…" : "👤 个人画像 · \(who)",
-                                     action: #selector(openProfile), keyEquivalent: "")
-        profileItem.target = self
-        menu.addItem(profileItem)
+        // 豆包（办公模式）· 2026-12-10：飞书入口（个人画像入口已取消）
+        let me = FDLarkAccount.me()
+        let larkItem = NSMenuItem(title: me.isLoggedIn ? "🐱 飞书 · \(me.name)" : "🐱 飞书（登录 / 待办 / 吸收 / FAQ）",
+                                  action: #selector(openLark), keyEquivalent: "")
+        larkItem.target = self
+        menu.addItem(larkItem)
+        let maowItem = NSMenuItem(title: "💬 MAOWCHAT 匿名聊天室", action: #selector(openMaowChat), keyEquivalent: "")
+        maowItem.target = self
+        menu.addItem(maowItem)
 
         // 周报
         let weeklyItem = NSMenuItem(title: "📅 本周周报", action: nil, keyEquivalent: "")
@@ -1586,9 +1584,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ctrl.onLanguageChanged = { [weak self] in
                 self?.wakeToActive(immediateRedraw: true)
             }
-            // 豆包（办公模式）· 2026-12-09：设置 → 系统 → 个人画像
-            ctrl.onOpenProfile = { [weak self] in
-                self?.openProfile()
+            // 豆包（办公模式）· 2026-12-10：设置 → 系统 → 飞书
+            ctrl.onOpenLark = { [weak self] in
+                self?.openLark()
             }
             releaseOnClose(ctrl.window) { [weak self] in self?.settingsWindow = nil }
             settingsWindow = ctrl
@@ -1648,16 +1646,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         MindPalace.shared.openSearch()
     }
 
-    /// 豆包（办公模式）· 2026-12-09：打开个人画像面板
-    @objc func openProfile() {
-        presentProfile(firstRun: false)
-    }
+    // MARK: 飞书（豆包（办公模式）· 2026-12-10）
 
-    private func presentProfile(firstRun: Bool) {
-        FDProfileWindowController.shared.onSaved = { [weak self] msg in
+    /// 接上飞书：待办过滤与新增、后台定时（同步 / 吸收 / FAQ）、首次启动提示登录
+    private func startLark() {
+        FDIdle.filterOut = { FDLarkTodos.isDelegated($0) }
+        FDIdle.extraTodos = { FDLarkTodos.externalTodos() }
+        FDLarkWindowController.shared.onToast = { [weak self] msg in
             self?.overlayWindow.catView.showToast(text: msg)
         }
-        FDProfileWindowController.shared.present(firstRun: firstRun)
+        let t = Timer(timeInterval: 60, repeats: true) { _ in
+            FDLarkTodos.autoSyncIfDue()
+            FDLarkAbsorb.autoScanIfDue()
+            FDLarkFAQ.autoGenerateIfDue()
+        }
+        RunLoop.main.add(t, forMode: .common)
+        if !FDLarkAccount.me().isLoggedIn {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                guard let self, !FDLarkAccount.me().isLoggedIn else { return }
+                self.overlayWindow.catView.showToast(text: "用飞书登录，猫就能认出你的岗位")
+                self.openLarkPanel(tab: 0)
+            }
+        }
+    }
+
+    @objc func openLark() { openLarkPanel(tab: 0) }
+
+    func openLarkPanel(tab: Int) { FDLarkWindowController.shared.present(tab: tab) }
+
+    @objc func openMaowChat() {
+        if !FDMaowChat.open() { openLarkPanel(tab: 4) }
     }
 
     @objc func generateWeekly() {

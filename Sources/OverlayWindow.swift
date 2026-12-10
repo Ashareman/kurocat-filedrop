@@ -1578,8 +1578,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     var getAutoStart: (() -> Bool)?
     var setAutoStart: ((Bool) -> Void)?
     var onLanguageChanged: (() -> Void)?
-    /// 豆包（办公模式）· 2026-12-09：系统页签里的「个人画像」入口
-    var onOpenProfile: (() -> Void)?
+    /// 豆包（办公模式）· 2026-12-10：系统页签里的「飞书」入口（个人画像入口已取消）
+    var onOpenLark: (() -> Void)?
 
     private var activeTab: Int = 0
     private var skinPopup: NSPopUpButton?
@@ -2199,14 +2199,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 card.addSubview(lgSeg); langSeg = lgSeg
                 addRowDivider(card, yPos: r8 + rh)
 
-                // 豆包（办公模式）· 2026-12-09：个人画像入口
+                // 豆包（办公模式）· 2026-12-10：飞书入口
                 let r9 = 3 + rh * 9
-                card.addSubview(makeLabel(tr("个人画像（组织架构 / 职业信息 / 学习目标）",
-                                             "Profile (org / career / learning goal)",
-                                             "Профиль (орг. структура / карьера / цель обучения)"), yPos: r9, width: 300))
-                let pfBtn = makeBtn(tr("编辑…", "Edit…", "Изменить…"),
+                card.addSubview(makeLabel(tr("飞书（登录 / 待办 / 吸收 / FAQ / MAOWCHAT）",
+                                             "Feishu (login / to-dos / absorb / FAQ / MAOWCHAT)",
+                                             "Feishu (вход / задачи / поглощение / FAQ / MAOWCHAT)"), yPos: r9, width: 400))
+                let pfBtn = makeBtn(tr("打开…", "Open…", "Открыть…"),
                                     variant: .secondary,
-                                    action: #selector(onTapProfile),
+                                    action: #selector(onTapLark),
                                     frame: NSRect(x: cardW - 16 - 84, y: r9 + 7, width: 84, height: 26),
                                     fontSize: 12)
                 card.addSubview(pfBtn)
@@ -2290,9 +2290,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         onOpenSkinManager?()
     }
 
-    /// 豆包（办公模式）· 2026-12-09
-    @objc private func onTapProfile() {
-        onOpenProfile?()
+    /// 豆包（办公模式）· 2026-12-10
+    @objc private func onTapLark() {
+        onOpenLark?()
     }
 
     @objc private func onKBSelected() {

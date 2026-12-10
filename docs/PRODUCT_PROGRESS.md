@@ -5,6 +5,18 @@
 
 最后更新：2026-12-10（当前最新线上版本：`v1.7.3`）
 
+## 2026-12-10 · 与飞书深度结合：登录识别岗位、待办同步多维表格、消息吸收 + FAQ 反哺、MAOWCHAT
+
+- 豆包（办公模式）：用户要求「从四个方向与飞书结合」，并明确「聊天室用妙搭」「不用问意见，把功能全部完成」「做好 git 管理」。
+- **① 用户画像入口取消，改为飞书登录识别**：`FDProfile.swift` 删掉画像窗口与首次引导，只留数据层；新增 `FDLark.swift`（lark-cli 封装、状态 `~/.filedrop/lark.json`、身份）、`FDLarkRole.swift`（线索 = 群名 + 本人近期发言 + 知识库客户目录 → DeepSeek 推断 → 关键词规则兜底；空字段直接填、上次识别填的跟着更新、人手改过的不覆盖并记入 `kept`）、`FDLarkWindow.swift`（五页签面板：身份 / 待办 / 吸收 / FAQ / MAOWCHAT）。首次启动未登录飞书时 2.5 秒后自动打开面板身份页；右键菜单去掉「👤 个人画像」，加「🐱 飞书…」与「💬 MAOWCHAT」。
+- **② 待办 ↔ 飞书多维表格**（`FDLarkTodos.swift`）：推 = 本地未勾待办建记录（标题 / 状态 / 优先级 / 来源 / 客户 / 负责人 / 来源笔记 / 链接 / 本地ID）；拉 = 飞书勾掉的本地也勾、转办给别人的猫不再提醒、飞书里直接加的进猫的待办；靠「本地ID」（来源 + 文本 + 笔记路径的 SHA-256 前 16 位）对号，本地状态丢了会按本地ID 从飞书认回来，不重复建。
+- **③ 知识库主动吸收 + FAQ 反哺**（`FDLarkAbsorb.swift`）：扫群 → 预筛 → 模型挑 ≤8 条（或规则兜底）→ 候选列表；点「收进知识库」写 `00_收件箱/飞书吸收-<日期>.md`（署名 KuroCat（飞书吸收），变更记录只追加）；FAQ 每周五 17:00 从「问题排查」笔记 + 最近收进来的内容出 ≤12 条问答 → 本地 `~/.filedrop/faq/` → 飞书云文档 → 给自己 / 指定群发消息。
+- **④ MAOWCHAT 匿名聊天室**（`FDMaowChat.swift`）：数据层是「MAOWCHAT 匿名聊天室」多维表格（房间 / 马甲 / 消息 / 点赞 / 举报五张表，不存任何身份字段），前端用妙搭；猫端入口 = 右键菜单「💬 MAOWCHAT」+ 面板页（填妙搭网址、打开多维表格、打开搭建规格、复制妙搭提示词）。妙搭应用本身要在妙搭里搭，规格见 `docs/MAOWCHAT-妙搭搭建规格.md`。
+- 命令行（不启动桌宠）：`--lark-login`、`--lark-todos-sync`、`--lark-todos-keys`、`--lark-absorb`、`--lark-absorb-accept-all`、`--lark-faq`、`--lark-shot <页> <png>`；测试用环境变量 `KUROCAT_LARK_STATE` / `KUROCAT_LARK_CLI` / `KUROCAT_LARK_TODO_BASE` / `KUROCAT_LARK_TODO_TABLE` / `KUROCAT_LARK_ABSORB` / `FILEDROP_PROFILE` / `FILEDROP_VAULT`。`--profile-shot` 随画像窗口一起删除。
+- 踩坑：lark-cli 的 `--json @文件` / `--file` 只认白名单目录（cwd / `/tmp` / `~/Doubao` 等），`~/.filedrop` 不在里面 → JSON 临时文件改放 `/tmp`、被拒时退回内联 JSON；FAQ 正文走 `--content -`（stdin），失败再退回 `/tmp` 文件。
+- 自检：登录识别（模型 / high）、待办首次同步 197 条、飞书勾掉反向同步、飞书新增外部待办、换机器认回记录、吸收 8 条候选并收进知识库、FAQ 12 条并生成飞书文档、五个页签截图都跑过；`check-rig.sh` / `check-skins.sh` / `check-eye-closure.sh` / `parse_test` / `./build.sh` 全过。已替换 `~/Applications/KuroCat-FileDrop.app`（上一版备份 `~/Library/Application Support/KuroCat/backup/KuroCat-FileDrop-20261210-lark-before.app`）。
+- 未做 / 待定：妙搭应用本身没搭（助手无法代建）；妙搭能否直接读写多维表格未确认，规格里给了模式 A / B 两种接入方式；飞书通讯录读不到部门与职务，岗位靠模型推断（面板里可手改，手改后不再被覆盖）；Windows / Linux 未移植（`FDLark` 里已按 `lark-cli.exe` 与 `NSTemporaryDirectory()` 留好位置）。
+
 ## 2026-12-10 · 拖到猫头上之后改发卡牌（几个选项就几张牌）
 
 - 豆包（办公模式）：用户要求「拖文件到猫猫头上后，下面弹出的内容改成卡牌效果，比如有 5 个选项则弹出五张卡牌」。
@@ -148,7 +160,8 @@
 | 优先级 | 状态 | 问题描述与明确要求 | 涉及端 | 备注 |
 |---|---|---|---|---|
 | **P2** | 🟡 macOS 已做，Windows / Linux 未移植 | **拖放归档的开放标签层**：拖入文件后系统分析文件名与正文自动起标签（本地候选 + 模型挑补，可自创，不受「客户 / 个人 / 广和通」等既有框架限制），归档后弹标签条供手动增删；标签写进文件名尾部 `原名 [#标签一][#标签二].ext`（跨平台，Windows / Linux 打开就能看见；在资源管理器里改名字里的 `[#…]` 段等于改标签），`~/.filedrop/tags.json` 只做索引；归位页流水行显示标签、单击记录可改；删过的标签不再自动加回；宫殿「标签」视图按标签浏览所有文件。 | macOS / Windows / Linux | macOS：`Sources/FDTags.swift`（豆包（办公模式）· 2026-12-10）；规格见 `../交互规范.md` §2.5；Windows 移植时沿用同一套文件名标签段、`tags.json` 结构与合并顺序 |
-| **P2** | 🟡 macOS 已做，Windows / Linux 未移植 | **个人画像入口**：首次启动弹一次画像面板（基本信息 / 组织架构 / 5 项职业信息 / 希望工具帮到什么 / 学习目标，全部可选），之后在右键菜单「👤 个人画像…」与「设置 → 系统 → 编辑…」可改；保存后写 `~/.filedrop/profile.json` 与知识库笔记 `<vault>/95_管理/用户画像/笔记-用户画像.md`，并把「个人风格」块拼进检索问答提示词。部门为可搜索下拉 + 可手打，候选表在 `~/.filedrop/org.json`（飞书通讯录权限读不到部门名称，层级未核实）。 | macOS / Windows / Linux | macOS：`Sources/FDProfile.swift`（豆包（办公模式）· 2026-12-09）；规格见 `../交互规范.md` §5.6；Windows 移植时沿用同一套字段、文件路径与笔记格式 |
+| **P2** | 🟡 macOS 入口已取消（改为飞书登录识别），Windows / Linux 未移植 | **个人画像入口**：~~首次启动弹一次画像面板~~（2026-12-10 起取消，见下一行「与飞书结合」）；保存后写 `~/.filedrop/profile.json` 与知识库笔记 `<vault>/95_管理/用户画像/笔记-用户画像.md`，并把「个人风格」块拼进检索问答提示词。部门为可搜索下拉 + 可手打，候选表在 `~/.filedrop/org.json`（飞书通讯录权限读不到部门名称，层级未核实）。 | macOS / Windows / Linux | macOS：`Sources/FDProfile.swift`（豆包（办公模式）· 2026-12-09）；规格见 `../交互规范.md` §5.6；**2026-12-10 起不再有独立画像入口**：画像由「飞书登录 → 识别岗位」生成并写同一份 `profile.json` 与画像笔记，手改在飞书面板里做，手改过的字段不再被识别覆盖 |
+| **P2** | 🟡 macOS 已做，Windows / Linux 未移植 | **与飞书深度结合（四个方向）**：① 飞书登录 → 识别岗位并给建议（不再有画像入口）；② 待办与「KuroCat 待办」多维表格双向同步（工作记录、便于转办、多端同步）；③ 主动吸收飞书群消息补充本地知识库，每周反哺一期 FAQ 到飞书云文档；④ MAOWCHAT 匿名聊天室（多维表格做数据层 + 妙搭做前端，不存任何身份字段）。 | macOS / Windows / Linux | macOS：`Sources/FDLark*.swift` / `FDMaowChat.swift`（豆包（办公模式）· 2026-12-10）；妙搭搭建规格见 `docs/MAOWCHAT-妙搭搭建规格.md`；状态在 `~/.filedrop/lark.json`；Windows 移植时沿用同一套本地ID算法、多维表格字段名与状态结构 |
 | **P2** | 🟡 macOS 已做，Windows / Linux 未移植 | **知识库按客户项目归纳 + 左侧客户信息面板**：思维宫殿「知识库」页以客户档案页（`04_客户项目/客户-*.md`）为枢纽，把双链互指、枢纽 `related`、frontmatter `customer`、标题或路径含客户名/别名的笔记归为「强相关」，正文提及的归为「提及」；力学布局加入客户项目边（强 1.8 / 提及 0.45），不与主网络相连的分量（孤岛、小对子、独立客户项目簇）统一摆到外圈（布局缓存版本 4）；点客户枢纽节点或顶栏「客户项目」按钮后，左侧面板按 MCS / MTC / MBB 归口罗列该客户已收集的信息（范围对齐广和通《客户项目导入需求评估表》），待办（橙）与风险（红）高亮置顶，未收集项标「未收集」。 | macOS / Windows / Linux | macOS：`Sources/MPCustomer.swift`（豆包（办公模式）· 2026-12-09）；规格见 `../交互规范.md` §5.7；库内 SOC 按 MCS 归口为自行判定，可用 `~/.filedrop/product-lines.json` 覆盖；**2026-12-09 起客户信息改由知识库页右侧抽屉承载**（顶栏「客户项目」按钮与左侧浮层已删除，见上方「知识库页按 Event Horizon 风格原生重画」）；**未收集项可在抽屉里点击补录并写回客户档案**（见上方「客户信息补录卡片」） |
 | **P0** | 🟢 已纳入 v1.7.2 | **Linux/Wayland 全屏检测崩溃（#111）**：`isOtherWindowFullscreen()` 两次 `XGetWindowProperty` 调用加上 `gdk_x11_display_error_trap_push/pop` 并释放失败时的属性缓存，避免 XWayland 瞬态窗口触发 `BadWindow` SIGTRAP。 | Linux | 待原环境复测 |
 | **P1** | 🟢 已纳入 v1.7.2 | **Wayland 桌面光标冻结与 Windows 布局重键（#110 / #112）**：Linux `XQueryPointer` 无子窗口（`child == 0`）时仍采纳变化的根坐标；Windows `pollAsyncFallback` 按前台线程 `HKL` 解析主键区 VK，避免 Colemak 等自定义布局出现重复键与持键提前释放。 | Linux / Windows | 已添加键盘回归，待原环境复测 |

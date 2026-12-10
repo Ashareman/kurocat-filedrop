@@ -97,6 +97,11 @@ enum FDDone {
 final class FDIdle {
     static let shared = FDIdle()
 
+    /// 豆包（办公模式）· 2026-12-10：飞书接入用 —— 已转办给别人的待办不再进列表
+    static var filterOut: ((FDTodo) -> Bool)?
+    /// 豆包（办公模式）· 2026-12-10：飞书多维表格里直接加的待办
+    static var extraTodos: (() -> [FDTodo])?
+
     private var lastKeyAt = Date()
     private var armed = true          // 本轮闲置是否还没提示过
     private var timer: Timer?
@@ -217,7 +222,7 @@ final class FDIdle {
                 if s.count > 4 {
                     var cand = FDTodo(text: s, noteRel: rel, noteTitle: title, modified: mtime)
                     if rel.contains("剪藏待办") { cand.source = "剪藏" }
-                    if !FDDone.isDone(cand) { out.append(cand) }
+                    if !FDDone.isDone(cand), FDIdle.filterOut?(cand) != true { out.append(cand) }
                 }
                 if out.count >= 400 { stop.pointee = true }
             }
@@ -234,6 +239,10 @@ final class FDIdle {
         // 1. 你自己点「存成待办」收进来的最优先（可以同一条笔记出多条）
         let clips = scanTodos().filter { $0.source == "剪藏" }
         out += clips.prefix(min(2, n))
+        if out.count >= n { return Array(out.prefix(n)) }
+
+        // 1.5 飞书多维表格里直接加的
+        if let extra = FDIdle.extraTodos?(), let first = extra.first, out.count < n { out.append(first) }
         if out.count >= n { return Array(out.prefix(n)) }
 
         // 2. 飞书任务
@@ -286,7 +295,7 @@ final class FDIdle {
             if body.count < 2 { continue }
             var todo = FDTodo(text: body, noteRel: "", noteTitle: "生活清单", modified: Date())
             todo.source = "生活"
-            if !FDDone.isDone(todo) { out.append(todo) }
+            if !FDDone.isDone(todo), FDIdle.filterOut?(todo) != true { out.append(todo) }
         }
         lifeCache = out
         lifeAt = Date()
@@ -323,7 +332,7 @@ final class FDIdle {
             todo.link = it["link"] as? String
             todo.source = (it["source"] as? String) ?? "飞书"
             todo.urgency = (it["urgency"] as? String) ?? "mid"
-            if !FDDone.isDone(todo) { out.append(todo) }
+            if !FDDone.isDone(todo), FDIdle.filterOut?(todo) != true { out.append(todo) }
         }
         feishuCache = out
         feishuAt = Date()
