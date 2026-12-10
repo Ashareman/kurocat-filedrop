@@ -53,6 +53,25 @@ if let idx = CommandLine.arguments.firstIndex(of: "--palace-shot"),
     exit(0)
 }
 
+// 豆包（办公模式）· 2026-12-10：拖到猫头上之后落位卡牌
+//   KuroCat --cards-shot <png> [0|1] [悬停第几张] [拖入第几张] [anim]   把猫下面的卡牌摆出来截图（不碰真实文件）
+if let idx = CommandLine.arguments.firstIndex(of: "--cards-shot"),
+   idx + 1 < CommandLine.arguments.count {
+    let path = CommandLine.arguments[idx + 1]
+    let arg: (Int) -> String? = { i in
+        idx + i < CommandLine.arguments.count ? CommandLine.arguments[idx + i] : nil
+    }
+    let stage = Int(arg(2) ?? "0") ?? 0
+    let hover = arg(3).flatMap { Int($0) }
+    let drag = arg(4).flatMap { Int($0) }
+    let animated = CommandLine.arguments.contains("anim")
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    FDController.shared.debugCards(to: path, stage: stage, hover: hover, drag: drag, animated: animated)
+    print("snapshot: \(path)")
+    exit(0)
+}
+
 // 豆包（办公模式）· 2026-12-10：开放标签
 //   KuroCat --tag-test <文件> [--llm]        只看会打什么标签，不写盘
 //   KuroCat --tag-selftest                   标签库 / 分词 / 文件名标签自检（临时目录，不动真实数据）
