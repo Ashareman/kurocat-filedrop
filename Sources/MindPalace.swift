@@ -1257,6 +1257,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         stopKnowledgeWatch()
         kbGraph?.stopTimers()
         kbStopDemo()
+        (todoBox as? MPTodoPage)?.stop()
         panel?.orderOut(nil)
     }
 
@@ -1280,6 +1281,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     /// 当前选中的客户枢纽（知识库页左栏 / 抽屉 / 图谱共用）
     private var customerHub: Int?
     private var filingBox: NSView?
+    /// 豆包（办公模式）· 2026-12-11：「待办」页（时钟 + 倒计时 + 剪藏待办清单）
+    private var todoBox: NSView?
     private var folderGraph: MPFolderGraph?
     private var filingList: MPFilingList?
     private var filingScroll: NSScrollView?
@@ -1314,7 +1317,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         title.frame = NSRect(x: 86, y: 16, width: 100, height: 20)
         top.addSubview(title)
 
-        let seg = NSSegmentedControl(labels: ["知识库", "归位", "检索", "导师"], trackingMode: .selectOne,
+        let seg = NSSegmentedControl(labels: ["知识库", "归位", "检索", "导师", "待办"], trackingMode: .selectOne,
                                      target: self, action: #selector(modeChanged(_:)))
         seg.selectedSegment = 0
         seg.frame = NSRect(x: 186, y: 12, width: 196, height: 26)
@@ -1324,7 +1327,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
 
         // 豆包（办公模式）· 2026-12-09：四个模式页签改成 Event Horizon 的下划线文字页签
         var tx: CGFloat = 186
-        for (i, t) in ["知识库", "归位", "检索", "导师"].enumerated() {
+        for (i, t) in ["知识库", "归位", "检索", "导师", "待办"].enumerated() {
             let b = NSButton(title: t, target: self, action: #selector(tabTapped(_:)))
             b.tag = i
             b.isBordered = false
@@ -1343,7 +1346,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         }
         styleTabs(0)
 
-        let sf = NSSearchField(frame: NSRect(x: 492, y: 12, width: 230, height: 28))
+        let sf = NSSearchField(frame: NSRect(x: 520, y: 12, width: 206, height: 28))
         sf.placeholderString = "搜笔记名"
         sf.target = self
         sf.action = #selector(searchChanged)
@@ -1416,6 +1419,13 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
 
         root.addSubview(fb)
         filingBox = fb
+
+        // ── 待办模式（豆包（办公模式）· 2026-12-11）──
+        let todo = MPTodoPage(frame: NSRect(x: 0, y: 0, width: w, height: bodyH))
+        todo.autoresizingMask = [.width, .height]
+        todo.isHidden = true
+        root.addSubview(todo)
+        todoBox = todo
 
         // ── 检索模式：左图 + 右来源 ──
         let sb = NSView(frame: NSRect(x: 0, y: 0, width: w, height: bodyH))
@@ -1723,14 +1733,19 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let filing = seg == 1
         let searching = seg == 2
         let tutoring = seg == 3
+        let todoing = seg == 4
         notesBox?.isHidden = !knowing
         filingBox?.isHidden = !filing
         searchBox?.isHidden = !searching
         tutorBox?.isHidden = !tutoring
+        todoBox?.isHidden = !todoing
+        (todoBox as? MPTodoPage)?.stop()
         search?.isHidden = !searching          // 知识库页的搜索框在图谱栏里
         relayoutButton?.isHidden = knowing
         meta?.stringValue = ""
-        if tutoring {
+        if todoing {
+            (todoBox as? MPTodoPage)?.start()
+        } else if tutoring {
             enterTutor()
         } else if filing {
             reloadFiling()
@@ -2071,11 +2086,17 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     }
 
     func selectFiling() {
+        // 豆包（办公模式）· 2026-12-11：以前只切了页面、没动页签高亮，导致「显示的是归位、选中的却是知识库」
         modeControl?.selectedSegment = 1
-        notesBox?.isHidden = true
-        filingBox?.isHidden = false
-        search?.isHidden = true
-        reloadFiling()
+        styleTabs(1)
+        applyMode(1)
+    }
+
+    /// 自检用：切到待办页
+    func selectTodos() {
+        modeControl?.selectedSegment = 4
+        styleTabs(4)
+        applyMode(4)
     }
 
     func debugMove(_ file: String, to nodePath: String) { moveTo(file, nodePath) }

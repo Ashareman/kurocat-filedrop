@@ -100,11 +100,14 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/FileDrop.swift"
     "$ROOT/Sources/MindPalace.swift"
     "$ROOT/Sources/MindPalaceFiling.swift"
+    "$ROOT/Sources/MindPalaceTodos.swift"   # 豆包（办公模式）· 2026-12-11：思维宫殿「待办」页（时钟 + 倒计时）
     "$ROOT/Sources/FDOrganize.swift"
     "$ROOT/Sources/FDTags.swift"      # 豆包（办公模式）· 2026-12-10：开放标签层
     "$ROOT/Sources/FDLLM.swift"
     "$ROOT/Sources/FDClip.swift"
     "$ROOT/Sources/FDIdle.swift"
+    "$ROOT/Sources/FDTodoClock.swift" # 豆包（办公模式）· 2026-12-11：待办倒计时
+    "$ROOT/Sources/FDHotkeys.swift"   # 豆包（办公模式）· 2026-12-11：可配置全局热键 + 快速存入待办
     "$ROOT/Sources/FDTheme.swift"
     "$ROOT/Sources/FDWeekly.swift"
     "$ROOT/Sources/FDTutor.swift"

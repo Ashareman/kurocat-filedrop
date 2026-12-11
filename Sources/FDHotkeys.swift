@@ -1,0 +1,295 @@
+//
+//  FDHotkeys.swift
+//  全局快捷键（可配置）+ 快速存入待办的小面板。
+//
+//  豆包（办公模式）· 2026-12-11 新增
+//
+
+import AppKit
+import Carbon
+
+// MARK: - 动作
+
+enum FDHotkeyAction: String, CaseIterable {
+    case quickTodo       // 快速存入待办
+    case palace          // 打开 / 收起思维宫殿
+    case showTodos       // 显示待办
+    case clipVault       // 剪贴板文字收进知识库
+    case fileClipboard   // 剪贴板文件拿去归位
+    case nextSkin        // 切换皮肤
+
+    var title: String {
+        switch self {
+        case .quickTodo: return "快速存入待办"
+        case .palace: return "打开 / 收起思维宫殿"
+        case .showTodos: return "显示待办"
+        case .clipVault: return "剪贴板文字收进知识库"
+        case .fileClipboard: return "剪贴板文件拿去归位"
+        case .nextSkin: return "切换皮肤"
+        }
+    }
+
+    var hint: String {
+        switch self {
+        case .quickTodo: return "弹出小框，敲一行回车就记一条（⌘回车顺便起 25 分钟倒计时）"
+        case .palace: return "不用双击猫头"
+        case .showTodos: return "把剪藏待办卡片叫出来"
+        case .clipVault: return "先复制文字，再按热键"
+        case .fileClipboard: return "在访达里复制文件，再按热键"
+        case .nextSkin: return "在皮肤之间轮换，不用重启"
+        }
+    }
+
+    /// 默认组合（Carbon 修饰键位 + 虚拟键码）
+    var defaultSpec: FDHotkeySpec {
+        switch self {
+        case .quickTodo: return FDHotkeySpec(keyCode: 0x11, modifiers: FDHotkeySpec.ctrlOpt, enabled: true)      // ⌃⌥T
+        case .palace: return FDHotkeySpec(keyCode: 0x28, modifiers: FDHotkeySpec.ctrlOpt, enabled: true)         // ⌃⌥K
+        case .showTodos: return FDHotkeySpec(keyCode: 0x02, modifiers: FDHotkeySpec.ctrlOpt, enabled: true)      // ⌃⌥D
+        case .clipVault: return FDHotkeySpec(keyCode: 0x08, modifiers: FDHotkeySpec.ctrlOpt, enabled: true)      // ⌃⌥C
+        case .fileClipboard: return FDHotkeySpec(keyCode: 0x09, modifiers: FDHotkeySpec.cmdOpt, enabled: true)   // ⌥⌘V
+        case .nextSkin: return FDHotkeySpec(keyCode: 0x01, modifiers: FDHotkeySpec.ctrlOpt, enabled: false)      // ⌃⌥S（默认关）
+        }
+    }
+}
+
+// MARK: - 组合
+
+struct FDHotkeySpec: Equatable {
+    var keyCode: UInt32
+    var modifiers: UInt32
+    var enabled: Bool
+
+    static let ctrlOpt: UInt32 = UInt32(controlKey | optionKey)
+    static let cmdOpt: UInt32 = UInt32(cmdKey | optionKey)
+
+    var display: String { FDHotkeys.display(self) }
+}
+
+// MARK: - 管理
+
+final class FDHotkeys {
+    static let shared = FDHotkeys()
+
+    private var refs: [UInt32: EventHotKeyRef] = [:]
+    private var handlerRef: EventHandlerRef?
+    private let signature: OSType = 0x4B43_5448   // "KCTH"
+
+    /// 命中热键（主线程）
+    var onAction: ((FDHotkeyAction) -> Void)?
+
+    private init() {}
+
+    // MARK: 读写配置
+
+    private static func defaultsKey(_ a: FDHotkeyAction) -> String { "FD.hotkey.\(a.rawValue)" }
+
+    static func spec(for a: FDHotkeyAction) -> FDHotkeySpec {
+        guard let d = UserDefaults.standard.dictionary(forKey: defaultsKey(a)),
+              let k = d["key"] as? Int, let m = d["mod"] as? Int else { return a.defaultSpec }
+        return FDHotkeySpec(keyCode: UInt32(k), modifiers: UInt32(m), enabled: (d["on"] as? Bool) ?? true)
+    }
+
+    static func set(_ s: FDHotkeySpec, for a: FDHotkeyAction) {
+        UserDefaults.standard.set(["key": Int(s.keyCode), "mod": Int(s.modifiers), "on": s.enabled],
+                                  forKey: defaultsKey(a))
+    }
+
+    static func resetAll() {
+        for a in FDHotkeyAction.allCases { UserDefaults.standard.removeObject(forKey: defaultsKey(a)) }
+    }
+
+    /// 同一个组合有没有被别的动作占着
+    static func conflict(_ s: FDHotkeySpec, excluding a: FDHotkeyAction) -> FDHotkeyAction? {
+        guard s.enabled else { return nil }
+        return FDHotkeyAction.allCases.first { $0 != a && spec(for: $0) == s }
+    }
+
+    // MARK: 注册
+
+    func install() {
+        if handlerRef == nil {
+            var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+            InstallEventHandler(GetApplicationEventTarget(), { _, event, _ -> OSStatus in
+                var hotID = EventHotKeyID()
+                // 'hkid'：当前 SDK 的 Swift 接口里没有导出 kEventParamHotKeyID，直接用四字符码
+                let st = GetEventParameter(event,
+                                           EventParamName(0x686B6964),
+                                           EventParamType(typeEventHotKeyID),
+                                           nil,
+                                           MemoryLayout<EventHotKeyID>.size,
+                                           nil,
+                                           &hotID)
+                guard st == noErr else { return st }
+                let id = hotID.id
+                DispatchQueue.main.async { FDHotkeys.shared.dispatch(id) }
+                return noErr
+            }, 1, &spec, nil, &handlerRef)
+        }
+        for (_, r) in refs { UnregisterEventHotKey(r) }
+        refs.removeAll()
+        for (i, a) in FDHotkeyAction.allCases.enumerated() {
+            let s = FDHotkeys.spec(for: a)
+            guard s.enabled else { continue }
+            var ref: EventHotKeyRef?
+            let id = EventHotKeyID(signature: signature, id: UInt32(i + 1))
+            let st = RegisterEventHotKey(s.keyCode, s.modifiers, id, GetApplicationEventTarget(), 0, &ref)
+            if st == noErr, let ref { refs[UInt32(i + 1)] = ref }
+            else { FD.log("热键注册失败：\(a.title) (\(st))") }
+        }
+    }
+
+    private func dispatch(_ id: UInt32) {
+        let i = Int(id) - 1
+        guard i >= 0, i < FDHotkeyAction.allCases.count else { return }
+        onAction?(FDHotkeyAction.allCases[i])
+    }
+
+    // MARK: 显示
+
+    static func display(_ s: FDHotkeySpec) -> String {
+        guard s.enabled else { return "未设置" }
+        var out = ""
+        if s.modifiers & UInt32(controlKey) != 0 { out += "⌃" }
+        if s.modifiers & UInt32(optionKey) != 0 { out += "⌥" }
+        if s.modifiers & UInt32(shiftKey) != 0 { out += "⇧" }
+        if s.modifiers & UInt32(cmdKey) != 0 { out += "⌘" }
+        return out + keyName(s.keyCode)
+    }
+
+    static func carbonModifiers(_ flags: NSEvent.ModifierFlags) -> UInt32 {
+        var m: UInt32 = 0
+        if flags.contains(.control) { m |= UInt32(controlKey) }
+        if flags.contains(.option) { m |= UInt32(optionKey) }
+        if flags.contains(.shift) { m |= UInt32(shiftKey) }
+        if flags.contains(.command) { m |= UInt32(cmdKey) }
+        return m
+    }
+
+    static func keyName(_ code: UInt32) -> String { names[code] ?? "键\(code)" }
+
+    private static let names: [UInt32: String] = [
+        0x00: "A", 0x01: "S", 0x02: "D", 0x03: "F", 0x04: "H", 0x05: "G", 0x06: "Z", 0x07: "X",
+        0x08: "C", 0x09: "V", 0x0B: "B", 0x0C: "Q", 0x0D: "W", 0x0E: "E", 0x0F: "R", 0x10: "Y",
+        0x11: "T", 0x12: "1", 0x13: "2", 0x14: "3", 0x15: "4", 0x16: "6", 0x17: "5", 0x18: "=",
+        0x19: "9", 0x1A: "7", 0x1B: "-", 0x1C: "8", 0x1D: "0", 0x1E: "]", 0x1F: "O", 0x20: "U",
+        0x21: "[", 0x22: "I", 0x23: "P", 0x24: "Return", 0x25: "L", 0x26: "J", 0x27: "'", 0x28: "K",
+        0x29: ";", 0x2A: "\\", 0x2B: ",", 0x2C: "/", 0x2D: "N", 0x2E: "M", 0x2F: ".", 0x30: "Tab",
+        0x31: "空格", 0x33: "Delete", 0x35: "Esc",
+        0x7A: "F1", 0x78: "F2", 0x63: "F3", 0x76: "F4", 0x60: "F5", 0x61: "F6", 0x62: "F7",
+        0x64: "F8", 0x65: "F9", 0x6D: "F10", 0x67: "F11", 0x6F: "F12",
+        0x7B: "←", 0x7C: "→", 0x7D: "↓", 0x7E: "↑"
+    ]
+}
+
+// MARK: - 快速存入待办
+
+final class FDKeyPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
+
+final class FDQuickTodoPanel: NSObject, NSTextFieldDelegate {
+    static let shared = FDQuickTodoPanel()
+
+    private var panel: FDKeyPanel?
+    private var field: NSTextField?
+    private var hint: NSTextField?
+
+    /// 存进去：text、要不要顺手起 25 分钟倒计时
+    var onSave: ((String, Bool) -> Void)?
+
+    static let w: CGFloat = 440
+    static let h: CGFloat = 104
+
+    var visible: Bool { panel?.isVisible ?? false }
+
+    func toggle() { if visible { hide() } else { show() } }
+
+    func show() {
+        if panel == nil { build() }
+        guard let p = panel, let f = field else { return }
+        f.stringValue = ""
+        let sc = NSScreen.main ?? NSScreen.screens.first
+        if let vf = sc?.visibleFrame {
+            p.setFrame(NSRect(x: vf.midX - FDQuickTodoPanel.w / 2,
+                              y: vf.midY - FDQuickTodoPanel.h / 2 + 60,
+                              width: FDQuickTodoPanel.w,
+                              height: FDQuickTodoPanel.h),
+                       display: true)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        p.makeKeyAndOrderFront(nil)
+        p.orderFrontRegardless()
+        p.makeFirstResponder(f)
+    }
+
+    func hide() { panel?.orderOut(nil) }
+
+    private func build() {
+        let p = FDKeyPanel(contentRect: NSRect(x: 0, y: 0, width: FDQuickTodoPanel.w, height: FDQuickTodoPanel.h),
+                           styleMask: [.borderless],
+                           backing: .buffered,
+                           defer: false)
+        p.level = .floating
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.isReleasedWhenClosed = false
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.hidesOnDeactivate = false
+
+        let host = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: FDQuickTodoPanel.w, height: FDQuickTodoPanel.h))
+        host.material = .hudWindow
+        host.blendingMode = .behindWindow
+        host.state = .active
+        host.wantsLayer = true
+        host.layer?.cornerRadius = 14
+        host.layer?.masksToBounds = true
+        host.layer?.borderWidth = 1
+        host.layer?.borderColor = NSColor(white: 1, alpha: 0.12).cgColor
+        p.contentView = host
+
+        let title = NSTextField(labelWithString: "🐾 快速存入待办")
+        title.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        title.textColor = NSColor(white: 1, alpha: 0.9)
+        title.frame = NSRect(x: 18, y: FDQuickTodoPanel.h - 30, width: 220, height: 18)
+        host.addSubview(title)
+
+        let f = NSTextField(frame: NSRect(x: 16, y: 38, width: FDQuickTodoPanel.w - 32, height: 30))
+        f.bezelStyle = .roundedBezel
+        f.font = .systemFont(ofSize: 15)
+        f.placeholderString = "要做什么？"
+        f.target = self
+        f.action = #selector(onEnter)
+        f.delegate = self
+        host.addSubview(f)
+        field = f
+
+        let h = NSTextField(labelWithString: "回车存入 · ⌘回车 存入并倒计时 25 分钟 · Esc 取消")
+        h.font = .systemFont(ofSize: 10.5)
+        h.textColor = NSColor(white: 1, alpha: 0.45)
+        h.frame = NSRect(x: 18, y: 12, width: FDQuickTodoPanel.w - 36, height: 14)
+        host.addSubview(h)
+        hint = h
+
+        panel = p
+    }
+
+    @objc private func onEnter() {
+        guard let f = field else { return }
+        let text = f.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { NSSound.beep(); return }
+        let withTimer = NSEvent.modifierFlags.contains(.command)
+        hide()
+        onSave?(text, withTimer)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            hide()
+            return true
+        }
+        return false
+    }
+}

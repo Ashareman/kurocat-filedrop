@@ -2,11 +2,12 @@
 //  FDLarkTodos.swift
 //  待办 ↔ 飞书多维表格「KuroCat 待办」双向同步。
 //
-//  推：本地没勾的待办写进多维表格（形成工作记录）。
-//  拉：飞书里勾掉的，本地也勾掉；转办给别人的，本地不再提醒；飞书里直接加的，出现在猫的待办里。
+//  推：本地没勾的「剪藏待办」写进多维表格（形成工作记录）。
+//  拉：飞书里勾掉的，本地也勾掉；转办给别人的，本地不再提醒。
+//  清：多维表格只保留剪藏出来的待办，其余记录（知识库 / 生活 / 飞书 / 手工加的）同步时清掉，删前备份到 ~/.filedrop/backup/。
 //  两边靠「本地ID」（来源+文本+笔记路径的哈希）对上号，不靠标题猜。
 //
-//  豆包（办公模式）· 2026-12-10 新增
+//  豆包（办公模式）· 2026-12-10 新增；2026-12-11 改为只保留剪藏待办
 //
 
 import Foundation
@@ -28,12 +29,14 @@ enum FDLarkTodos {
         var completed = 0
         var delegated = 0
         var external = 0
+        var pruned = 0
         var duplicates = 0
         var at = ""
 
         var text: String {
             var t = "本地 \(local) 条 · 飞书 \(remote) 条 · 新增 \(created) · 更新 \(updated) · " +
-            "飞书勾掉 \(completed) · 转办 \(delegated) · 飞书新加 \(external)"
+            "飞书勾掉 \(completed) · 转办 \(delegated)"
+            if pruned > 0 { t += " · 清掉非剪藏 \(pruned) 条" }
             if duplicates > 0 { t += " · 飞书里有 \(duplicates) 组重复的本地ID（建议在多维表格里删掉旧的那条）" }
             return t
         }
@@ -92,25 +95,8 @@ enum FDLarkTodos {
     /// 已转办给别人的待办：猫不再提醒
     static func isDelegated(_ t: FDTodo) -> Bool { hiddenKeys().contains(FDDone.key(t)) }
 
-    /// 飞书多维表格里直接加的待办（没有本地ID 的记录）
-    static func externalTodos() -> [FDTodo] {
-        let ext = (FDLark.section("todo")["external"] as? [String: [String: Any]]) ?? [:]
-        return ext.keys.sorted().compactMap { rid in
-            guard let e = ext[rid], let t = e["text"] as? String, !t.isEmpty else { return nil }
-            let todo = externalTodo(rid: rid, e)
-            return FDDone.isDone(todo) ? nil : todo
-        }
-    }
-
-    private static func externalTodo(rid: String, _ e: [String: Any]) -> FDTodo {
-        var t = FDTodo(text: e["text"] as? String ?? "",
-                       noteRel: "lark:" + rid,
-                       noteTitle: "飞书多维表格",
-                       modified: Date())
-        if let l = e["link"] as? String, !l.isEmpty { t.link = l }
-        t.source = "飞书表格"
-        return t
-    }
+    /// 豆包（办公模式）· 2026-12-11：多维表格只保留剪藏出来的待办，飞书里直接加的记录不再进猫
+    static func externalTodos() -> [FDTodo] { [] }
 
     // MARK: 同步
 
@@ -164,12 +150,47 @@ enum FDLarkTodos {
         let now = FDLark.now()
 
         // 1. 远端
-        let (remote, listError) = listRecords(base: base, table: table)
+        let (allRemote, listError) = listRecords(base: base, table: table)
         if let listError {
             s.message = "读多维表格失败：\(listError)"
             return s
         }
-        s.remote = remote.count
+        s.remote = allRemote.count
+        var remote = allRemote
+
+        // 1.1 豆包（办公模式）· 2026-12-11：多维表格只保留剪藏出来的待办，其余记录清掉。
+        // 删之前把原样记录备份到 ~/.filedrop/backup/，删错还能找回来。
+        let drop = remote.filter { !(FDLark.str($0["本地ID"]) ?? "").hasPrefix("clip-") }
+        if !drop.isEmpty {
+            let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".filedrop/backup")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let name = now.replacingOccurrences(of: ":", with: "").replacingOccurrences(of: " ", with: "-")
+            let file = dir.appendingPathComponent("lark-todos-prune-\(name).json")
+            var backedUp = false
+            if let d = try? JSONSerialization.data(withJSONObject: drop, options: [.prettyPrinted]) {
+                do { try d.write(to: file); backedUp = true } catch { FD.log("备份非剪藏记录失败：\(error.localizedDescription)") }
+            }
+            // 备份没落盘就不删，宁可留着也不让记录凭空消失
+            var ids = backedUp ? drop.compactMap { FDLark.str($0["_id"]) }.filter { !$0.isEmpty } : []
+            while !ids.isEmpty {
+                let chunk = Array(ids.prefix(50))
+                var args = ["base", "+record-delete", "--base-token", base, "--table-id", table]
+                for id in chunk { args += ["--record-id", id] }
+                args.append("--yes")
+                let r = FDLark.run(args, timeout: 120)
+                guard r.ok else {
+                    FD.log("清理非剪藏记录失败：\(r.error.isEmpty ? "删除失败" : r.error)")
+                    break
+                }
+                s.pruned += chunk.count
+                ids.removeFirst(chunk.count)
+            }
+            remote = remote.filter { (FDLark.str($0["本地ID"]) ?? "").hasPrefix("clip-") }
+            map = map.filter { $0.key.hasPrefix("clip-") }
+            delegated = delegated.filter { $0.key.hasPrefix("剪藏|") }
+            external = [:]
+        }
+
         var remoteByKey: [String: [String: Any]] = [:]
         var dupKeys = Set<String>()
         for r in remote {
@@ -180,8 +201,8 @@ enum FDLarkTodos {
         }
         s.duplicates = dupKeys.count
 
-        // 2. 本地
-        let local = FDIdle.scanVault() + FDIdle.shared.scanLife() + FDIdle.shared.scanFeishu()
+        // 2. 本地（只认剪藏出来的待办）
+        let local = FDIdle.scanClips()
         s.local = local.count
 
         // 2.1 本地状态里没有、飞书里已经有的（换了机器 / 状态丢了）：按「本地ID」认回来，不重复建
@@ -237,33 +258,7 @@ enum FDLarkTodos {
             map[k] = m
         }
 
-        // 4. 飞书里直接加的（没有本地ID）
-        for r in remote where (FDLark.str(r["本地ID"]) ?? "").isEmpty {
-            let rid = FDLark.str(r["_id"]) ?? ""
-            guard !rid.isEmpty else { continue }
-            let status = FDLark.select(r["状态"]) ?? ""
-            if status == "已完成" {
-                if external.removeValue(forKey: rid) != nil { s.external += 1 }
-                continue
-            }
-            let title = (FDLark.str(r["标题"]) ?? "").lkTrim
-            guard !title.isEmpty else { continue }
-            let assignee = FDLark.user(r["负责人"])?.id ?? ""
-            if !assignee.isEmpty, assignee != me.openID { continue }      // 派给别人的不进我的猫
-            var e: [String: Any] = [
-                "text": title,
-                "link": FDLark.str(r["链接"]) ?? "",
-                "source": FDLark.select(r["来源"]) ?? "飞书表格",
-                "due": FDLark.str(r["截止日期"]) ?? "",
-                "assignee": assignee
-            ]
-            // 本地勾过、飞书里又改回未完成：尊重飞书，不再自动勾回去
-            if FDDone.isDone(externalTodo(rid: rid, e)) { e["reopened"] = true }
-            if external[rid] == nil { s.external += 1 }
-            external[rid] = e
-        }
-
-        // 5. 推
+        // 4. 推
         var creates: [[String: Any]] = []
         var createKeys: [String] = []
         var updates: [String: [String: Any]] = [:]
@@ -305,15 +300,6 @@ enum FDLarkTodos {
                 merge(rid, ["状态": ["已完成"], "完成时间": stamp(doneAt), "更新时间": now])
                 m["status"] = "已完成"
                 map[k] = m
-            }
-        }
-
-        // 飞书里加的、在猫这边勾掉的
-        for (rid, e) in external {
-            guard (e["reopened"] as? Bool) != true else { continue }
-            if FDDone.isDone(externalTodo(rid: rid, e)) {
-                merge(rid, ["状态": ["已完成"], "完成时间": now, "更新时间": now])
-                external.removeValue(forKey: rid)
             }
         }
 

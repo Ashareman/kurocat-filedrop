@@ -116,6 +116,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }) {
             outsideClickMonitors.append(monitor)
         }
+        // 豆包（办公模式）· 2026-12-11：鼠标一动就立刻刷新「猫身上才接鼠标」，不等渲染循环。
+        // 猫睡着 / 久置时渲染降到每秒 15 次甚至暂停，以前第一下双击会从猫身上漏到后面的窗口，
+        // 表现成「要双击两次才打开思维宫殿」。
+        let hoverHandler: (NSEvent) -> Void = { [weak self] _ in
+            guard let self, let w = self.overlayWindow else { return }
+            guard w.frame.insetBy(dx: -40, dy: -40).contains(NSEvent.mouseLocation) else { return }
+            self.overlayWindow.catView.updateHoverAndClickThrough()
+        }
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved], handler: hoverHandler) {
+            outsideClickMonitors.append(m)
+        }
+        if let m = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved], handler: { event in
+            hoverHandler(event)
+            return event
+        }) {
+            outsideClickMonitors.append(m)
+        }
 
         let catView = overlayWindow.catView
         catView.onRequestPermission = { [weak self] in
@@ -165,6 +182,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         clipBubble.anchorProvider = { [weak self] in
             self?.overlayWindow.frame ?? .zero
         }
+        // 豆包（办公模式）· 2026-12-11：待办卡片也跟着猫走；每行可以起 25 分钟倒计时
+        todoPanel.anchorProvider = { [weak self] in
+            self?.overlayWindow.frame ?? .zero
+        }
+        todoPanel.onClock = { [weak self] t in
+            let starting = FDTodoClock.shared.entry(FDDone.key(t)) == nil
+            FDTodoClock.shared.toggle(t)
+            self?.overlayWindow.catView.showToast(text: starting
+                ? "⏱ 25 分钟后提醒：\(t.text.prefix(16))"
+                : "已取消倒计时")
+        }
 
         // 复制东西时猫头冒💡
         clipBubble.onSave = { text in
@@ -208,21 +236,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             fd.draggingEnded(physics: physics)
             fd.commitToTop(urls)
         }
-        fd.installHotKey()
+        // 豆包（办公模式）· 2026-12-11：可配置全局热键 + 快速存入待办 + 倒计时到点提醒
+        FDHotkeys.shared.onAction = { [weak self] a in self?.handleHotkey(a) }
+        FDHotkeys.shared.install()
+        FDQuickTodoPanel.shared.onSave = { [weak self] text, withTimer in
+            let one = FDClip.saveAsTodo(text)
+            var msg = "已存成待办 · \(one.prefix(18))"
+            if withTimer, let t = FDIdle.shared.scanTodos().first(where: { $0.text == one }) {
+                FDTodoClock.shared.start(t, minutes: 25)
+                msg = "已存成待办，25 分钟后提醒"
+            }
+            self?.overlayWindow.catView.showToast(text: msg)
+            self?.showTodos()
+        }
+        FDTodoClock.shared.onFire = { [weak self] e in
+            guard let self else { return }
+            FD.log("倒计时到点：\(e.text.prefix(24))")
+            (NSSound(named: "Glass") ?? NSSound(named: "Ping"))?.play()
+            self.overlayWindow.catView.showToast(text: "⏰ 到点了：\(e.text.prefix(18))")
+            if let t = FDIdle.shared.scanTodos().first(where: { FDDone.key($0) == e.key }) {
+                self.showTodos([t], title: "⏰ 到点了")
+            }
+        }
+        FDTodoClock.shared.start()
         FDLLMConfig.saveSample()
 
-        // 空闲提醒：抬出知识库里没勾的待办
+        // 空闲提醒：抬出剪藏待办
         idle.onIdle = { [weak self] todos in
             guard let self else { return }
             let picked = todos.isEmpty ? [] : Array(todos.prefix(3))
-            self.todoPanel.onOpen = { t in
-                if let l = t.link, !l.isEmpty, let u = URL(string: l) {
-                    NSWorkspace.shared.open(u)
-                } else if !t.noteRel.isEmpty {
-                    self.openNoteRel(t.noteRel)
-                }
-            }
-            self.todoPanel.show(picked, near: self.overlayWindow.frame)
+            self.showTodos(picked)
         }
         idle.isPanelVisible = { [weak self] in
             (self?.todoPanel.visible ?? false) || MindPalace.shared.isOpen
@@ -1049,6 +1092,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let wasBlinking = physics.isBlinking
         let wasYawning = physics.isYawning
         let wasToastActive = view.toastActive
+        view.flushPendingDrag()
         physics.step(dt: dt, windowFrameInScreen: physicsFrame)
         KeySoundEngine.shared.updatePurrMood(
             petIntensity: Float(max(physics.petHeadIntensity, physics.petBodyIntensity)),
@@ -1060,6 +1104,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
         view.updateHoverAndClickThrough()
         view.tickToast(dt: dt)
+        // 豆包（办公模式）· 2026-12-11：待办卡片与剪贴板气泡每帧跟着猫走
+        todoPanel.reposition()
+        clipBubble.reposition()
 
         let lastDirectInput = max(input.lastKeyActivityTime, input.lastMouseClickTime, lastDemoKeyTime)
         let mouseMoving = now - input.lastMouseMoveTime < 0.12
@@ -1588,6 +1635,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ctrl.onOpenLark = { [weak self] in
                 self?.openLark()
             }
+            // 豆包（办公模式）· 2026-12-11：液态玻璃开关
+            ctrl.onLiquidGlassChanged = { [weak self] in
+                self?.applyLiquidGlassMode()
+                self?.wakeToActive(immediateRedraw: true)
+            }
             releaseOnClose(ctrl.window) { [weak self] in self?.settingsWindow = nil }
             settingsWindow = ctrl
         }
@@ -1651,7 +1703,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 接上飞书：待办过滤与新增、后台定时（同步 / 吸收 / FAQ）、首次启动提示登录
     private func startLark() {
         FDIdle.filterOut = { FDLarkTodos.isDelegated($0) }
-        FDIdle.extraTodos = { FDLarkTodos.externalTodos() }
         FDLarkWindowController.shared.onToast = { [weak self] msg in
             self?.overlayWindow.catView.showToast(text: msg)
         }
@@ -1695,12 +1746,92 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSWorkspace.shared.open(f)
     }
 
-    @objc func showIdleNow() {
+    /// 豆包（办公模式）· 2026-12-11：把剪藏待办卡片叫出来（热键 / 菜单 / 空闲提醒 / 倒计时到点都用它）
+    func showTodos(_ todos: [FDTodo]? = nil, title: String? = nil) {
         todoPanel.onOpen = { [weak self] t in
             if let l = t.link, !l.isEmpty, let u = URL(string: l) { NSWorkspace.shared.open(u) }
             else if !t.noteRel.isEmpty { self?.openNoteRel(t.noteRel) }
         }
-        todoPanel.show(Array(idle.pick(3)), near: overlayWindow.frame)
+        let list = todos ?? Array(idle.pick(3))
+        todoPanel.show(list, near: overlayWindow.frame, keepTimer: true, title: title)
+    }
+
+    @objc func showIdleNow() {
+        showTodos()
+    }
+
+    /// 豆包（办公模式）· 2026-12-11：全局热键
+    private func handleHotkey(_ a: FDHotkeyAction) {
+        switch a {
+        case .quickTodo:
+            FDQuickTodoPanel.shared.toggle()
+        case .palace:
+            MindPalace.shared.toggle()
+        case .showTodos:
+            showTodos()
+        case .clipVault:
+            guard let text = NSPasteboard.general.string(forType: .string),
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                overlayWindow.catView.showToast(text: "剪贴板里没有文字")
+                return
+            }
+            let rel = FDClip.saveToVault(text)
+            overlayWindow.catView.showToast(text: "已收进知识库 · \(rel)")
+        case .fileClipboard:
+            FDController.shared.pasteFromClipboard()
+        case .nextSkin:
+            cycleSkin()
+        }
+    }
+
+    /// 豆包（办公模式）· 2026-12-11：后台换肤 —— 在内置毛色 / 导入皮肤 / 液态玻璃之间轮换，不用重启
+    @objc func cycleSkin() {
+        let s = CatSettings.shared
+        var tokens: [String] = CatCoatTheme.allCases.map { "coat:\($0.rawValue)" }
+        tokens += SkinLibrary.shared.skins.map { "custom:\($0.id)" }
+        tokens.append("glass")
+        let cur = s.liquidGlass ? "glass" : (s.customSkin.isEmpty ? "coat:\(s.coatTheme.rawValue)" : "custom:\(s.customSkin)")
+        let i = tokens.firstIndex(of: cur) ?? 0
+        applySkinToken(tokens[(i + 1) % tokens.count])
+        overlayWindow.catView.showToast(text: "皮肤：\(s.activeSkin.localizedName)")
+    }
+
+    /// 应用一个皮肤标识：coat:<毛色> / custom:<id> / glass（液态玻璃）
+    func applySkinToken(_ token: String) {
+        let s = CatSettings.shared
+        if token == "glass" {
+            s.liquidGlass = true
+            s.customSkin = ""
+            s.coatTheme = .classicBlack
+        } else if token.hasPrefix("custom:") {
+            s.liquidGlass = false
+            s.overrideSkinIris = false
+            s.customSkin = String(token.dropFirst(7))
+        } else if token.hasPrefix("coat:"), let coat = CatCoatTheme(rawValue: String(token.dropFirst(5))) {
+            s.liquidGlass = false
+            s.overrideSkinIris = false
+            s.customSkin = ""
+            s.coatTheme = coat
+            switch coat {
+            case .classicBlack: s.eyeTheme = .neonChartreuse
+            case .siamese: s.eyeTheme = .siameseBlue
+            case .shorthair: s.eyeTheme = .softAmber
+            case .orangeWhite: s.eyeTheme = .referenceHazel
+            }
+        }
+        applyLiquidGlassMode()
+        onSettingsChangedExternally()
+    }
+
+    /// 液态玻璃开关变化时：把毛玻璃底板挂上 / 摘掉
+    func applyLiquidGlassMode() {
+        overlayWindow.catView.setLiquidGlass(CatSettings.shared.liquidGlass)
+    }
+
+    /// 皮肤 / 设置被外部改了（热键、命令行），让设置窗口和猫都刷新
+    func onSettingsChangedExternally() {
+        settingsWindow?.refresh()
+        overlayWindow.catView.needsDisplay = true
     }
 
     func openNoteRel(_ rel: String) {

@@ -1792,8 +1792,13 @@ enum CatRenderer {
     }
 
     // Keep only the currently displayed keyboard. Retina scale can change when the window moves screens.
+    /// 豆包（办公模式）· 2026-12-11：性能自检用的计数器（平时不写，调试时才往里加）
+    static var debugCounters: [String: Int] = [:]
     private static var keyboardArtwork: KeyboardArtwork?
+    /// 豆包（办公模式）· 2026-12-11：拖拽时键盘的缩放会在两个档位之间来回跳，多留一格旧贴图，避免来回重建
+    private static var keyboardArtworkSpare: (style: KeyboardStyle, artwork: KeyboardArtwork)?
     private static var marqueeCycleCache: (key: MarqueeCycleKey, bitmaps: [Int: KeyboardBitmap])?
+    private static var marqueeCycleSpare: (key: MarqueeCycleKey, bitmaps: [Int: KeyboardBitmap])?
     private static let marqueeStops: [CGFloat] = (0..<24).map { CGFloat($0) / 23.0 }
 
     private static func drawKeyboard(
@@ -1809,7 +1814,14 @@ enum CatRenderer {
         let style = KeyboardStyle(kbSkin: kbSkin, showLegends: showLegends, flipped: flipped,
                                   levelKeyboard: KeyboardLayout.levelKeyboard, scale: scale)
         if keyboardArtwork?.style != style {
-            keyboardArtwork = makeKeyboardArtwork(style: style)
+            if let spare = keyboardArtworkSpare, spare.style == style {
+                keyboardArtwork = spare.artwork
+                debugCounters["kbArtworkSpareHit", default: 0] += 1
+            } else {
+                if let old = keyboardArtwork { keyboardArtworkSpare = (old.style, old) }
+                keyboardArtwork = makeKeyboardArtwork(style: style)
+                debugCounters["kbArtworkRebuild", default: 0] += 1
+            }
             marqueeCycleCache = nil
         }
         guard let artwork = keyboardArtwork else { return }
@@ -1828,7 +1840,12 @@ enum CatRenderer {
             let bucket = marqueeBucket(phase: physics.marqueePhase, asleep: asleep)
             let cKey = MarqueeCycleKey(style: style, glowColor: glowRGBA, steps: steps, mode: marqueeMode)
             if marqueeCycleCache?.key != cKey {
-                marqueeCycleCache = (cKey, Dictionary(minimumCapacity: steps))
+                if let spare = marqueeCycleSpare, spare.key == cKey {
+                    marqueeCycleCache = spare
+                } else {
+                    if let old = marqueeCycleCache { marqueeCycleSpare = old }
+                    marqueeCycleCache = (cKey, Dictionary(minimumCapacity: steps))
+                }
             }
             if let cached = marqueeCycleCache?.bitmaps[bucket] {
                 cached.draw(in: ctx)

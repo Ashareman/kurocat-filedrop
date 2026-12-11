@@ -403,6 +403,44 @@ final class MPFilingRow: NSView {
 
     override var mouseDownCanMoveWindow: Bool { false }
 
+    // 豆包（办公模式）· 2026-12-11：悬停时右下角出现「打开」「文件夹」两个小按钮；右键出菜单；双击直接打开
+    private func openRect() -> NSRect { NSRect(x: bounds.maxX - 8 - 48 - 6 - 44, y: 6, width: 44, height: 18) }
+    private func folderRect() -> NSRect { NSRect(x: bounds.maxX - 8 - 48, y: 6, width: 48, height: 18) }
+
+    private func openFile() {
+        let u = URL(fileURLWithPath: record.fullPath)
+        guard FileManager.default.fileExists(atPath: u.path) else { NSSound.beep(); return }
+        NSWorkspace.shared.open(u)
+    }
+
+    private func revealInFinder() {
+        let u = URL(fileURLWithPath: record.fullPath)
+        if FileManager.default.fileExists(atPath: u.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([u])
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([u.deletingLastPathComponent()])
+        }
+    }
+
+    @objc private func ctxOpenFile() { openFile() }
+    @objc private func ctxReveal() { revealInFinder() }
+    @objc private func ctxTags() { onClick?(record) }
+
+    override func rightMouseDown(with event: NSEvent) {
+        let m = NSMenu()
+        let o = NSMenuItem(title: "打开文件", action: #selector(ctxOpenFile), keyEquivalent: "")
+        o.target = self
+        m.addItem(o)
+        let f = NSMenuItem(title: "打开文件所在的文件夹", action: #selector(ctxReveal), keyEquivalent: "")
+        f.target = self
+        m.addItem(f)
+        m.addItem(.separator())
+        let t = NSMenuItem(title: "改标签…", action: #selector(ctxTags), keyEquivalent: "")
+        t.target = self
+        m.addItem(t)
+        NSMenu.popUpContextMenu(m, with: event, for: self)
+    }
+
     override func mouseEntered(with event: NSEvent) { hover = true }
     override func mouseExited(with event: NSEvent) { hover = false }
     override func mouseDown(with event: NSEvent) { downPoint = convert(event.locationInWindow, from: nil) }
@@ -411,7 +449,10 @@ final class MPFilingRow: NSView {
         defer { downPoint = nil }
         guard let d = downPoint else { return }
         let p = convert(event.locationInWindow, from: nil)
-        if hypot(p.x - d.x, p.y - d.y) < 4 { onClick?(record) }
+        if folderRect().contains(p) { revealInFinder(); return }
+        if openRect().contains(p) { openFile(); return }
+        guard hypot(p.x - d.x, p.y - d.y) < 4 else { return }
+        if event.clickCount >= 2 { openFile() } else { onClick?(record) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -470,5 +511,19 @@ final class MPFilingRow: NSView {
         ])
         let bb = s.boundingRect(with: tag.size, options: .usesLineFragmentOrigin)
         s.draw(at: NSPoint(x: tag.midX - bb.width / 2, y: tag.midY - bb.height / 2))
+
+        // 豆包（办公模式）· 2026-12-11：悬停按钮
+        if hover {
+            for (r, t) in [(openRect(), "打开"), (folderRect(), "文件夹")] {
+                NSColor(white: 1, alpha: 0.11).setFill()
+                NSBezierPath(roundedRect: r, xRadius: 5, yRadius: 5).fill()
+                let ts = NSAttributedString(string: t, attributes: [
+                    .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
+                    .foregroundColor: NSColor(white: 1, alpha: 0.88)
+                ])
+                let tb = ts.boundingRect(with: r.size, options: .usesLineFragmentOrigin)
+                ts.draw(at: NSPoint(x: r.midX - tb.width / 2, y: r.midY - tb.height / 2))
+            }
+        }
     }
 }

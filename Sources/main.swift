@@ -1,6 +1,32 @@
 import Foundation
 import AppKit
 
+// 豆包（办公模式）· 2026-12-11：性能自检   KuroCat --perf-drag [帧数]
+if let idx = CommandLine.arguments.firstIndex(of: "--perf-drag") {
+    let frames = (idx + 1 < CommandLine.arguments.count) ? (Int(CommandLine.arguments[idx + 1]) ?? 240) : 240
+    let scale = (idx + 2 < CommandLine.arguments.count) ? (Double(CommandLine.arguments[idx + 2]) ?? 2) : 2
+    let glass = (idx + 3 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 3] == "1" : false
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let v = CatCanvasView(frame: NSRect(x: 0, y: 0, width: CatPhysics.canvasSize.width,
+                                        height: CatPhysics.canvasSize.height + CatCanvasView.contentTopInset))
+    print(v.debugPerfDrag(frames: frames, scale: CGFloat(scale), glass: glass))
+    exit(0)
+}
+
+// 豆包（办公模式）· 2026-12-11：液态玻璃皮肤自检截图   KuroCat --glass-shot <png> [drag]
+if let idx = CommandLine.arguments.firstIndex(of: "--glass-shot"),
+   idx + 1 < CommandLine.arguments.count {
+    let path = CommandLine.arguments[idx + 1]
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let v = CatCanvasView(frame: NSRect(x: 0, y: 0, width: CatPhysics.canvasSize.width,
+                                        height: CatPhysics.canvasSize.height + CatCanvasView.contentTopInset))
+    v.debugGlassShot(to: path, dragging: CommandLine.arguments.contains("drag"))
+    print("snapshot: \(path)")
+    exit(0)
+}
+
 // Support headless multi-pose preview rendering for visual verification
 // 调试：KuroCat --clip-shot /tmp/c.png "要问的内容"
 if let idx = CommandLine.arguments.firstIndex(of: "--clip-shot"),
@@ -541,7 +567,7 @@ if CommandLine.arguments.contains("--lark-todos-sync") {
 // 只读：打印本地待办的「本地ID」，用来和多维表格里的「本地ID」对号（排查重复建记录）
 if CommandLine.arguments.contains("--lark-todos-keys") {
     _ = NSApplication.shared
-    let local = FDIdle.scanVault() + FDIdle.shared.scanLife() + FDIdle.shared.scanFeishu()
+    let local = FDIdle.scanClips()
     for t in local {
         print("\(FDLark.stableKey(source: t.source, text: t.text, noteRel: t.noteRel))\t\(t.source)\t\(t.noteRel)\t\(t.text)")
     }

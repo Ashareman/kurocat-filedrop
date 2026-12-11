@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import UniformTypeIdentifiers
+import Accelerate
 
 private struct RenderedPose {
     struct ForegroundAppearance: Equatable {
@@ -286,6 +287,32 @@ final class CatCanvasView: NSView {
     private var cachedForegroundPose: RenderedPose?
     private var cachedForegroundBackingScale: CGFloat = 0
 
+    // 豆包（办公模式）· 2026-12-11：拖拽时有没有真的移动过（没移动的抬起才算「点了一下」）
+    private var dragMoved = false
+    /// 上一次「点了一下猫头」的时间：系统没把第二下算成双击时，自己按 0.45 秒内连点两下判定
+    private var lastHeadClickAt: Date?
+
+    // 豆包（办公模式）· 2026-12-11：液态玻璃皮肤 —— 毛玻璃底板 + 离屏合成
+    private weak var glassBackdrop: NSVisualEffectView?
+    private let glassMaskLayer = CALayer()
+    private var glassMaskAt: CFTimeInterval = 0
+    private var cachedGlassImage: CGImage?
+    private var cachedGlassPose: RenderedPose?
+    private var cachedGlassBackingScale: CGFloat = 0
+
+    // 豆包（办公模式）· 2026-12-11：绘制耗时统计（KUROCAT_PERFLOG=1 时开）
+    static var perfLogging = ProcessInfo.processInfo.environment["KUROCAT_PERFLOG"] != nil
+    static var perfCount = 0
+    static var perfTotal: CFTimeInterval = 0
+    static var perfMax: CFTimeInterval = 0
+
+    static func perfReset() { perfCount = 0; perfTotal = 0; perfMax = 0 }
+    static func perfSummary() -> String {
+        guard perfCount > 0 else { return "没有绘制" }
+        return String(format: "绘制 %d 次 · 平均 %.2fms · 最慢 %.2fms",
+                      perfCount, perfTotal / Double(perfCount) * 1000, perfMax * 1000)
+    }
+
     // MARK: - Toast (drawn directly on the canvas, above the cat's head)
     private var toastText: String? = nil
     private var toastProgress: CGFloat = 0
@@ -315,6 +342,15 @@ final class CatCanvasView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        let perfT0 = CatCanvasView.perfLogging ? CFAbsoluteTimeGetCurrent() : 0
+        defer {
+            if CatCanvasView.perfLogging {
+                let d = CFAbsoluteTimeGetCurrent() - perfT0
+                CatCanvasView.perfCount += 1
+                CatCanvasView.perfTotal += d
+                if d > CatCanvasView.perfMax { CatCanvasView.perfMax = d }
+            }
+        }
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(bounds)
 
@@ -370,6 +406,13 @@ final class CatCanvasView: NSView {
 
         cachedForegroundImage = nil
         cachedForegroundPose = nil
+        // 豆包（办公模式）· 2026-12-11：液态玻璃皮肤走离屏合成
+        if settings.liquidGlass {
+            drawLiquidGlassScene(in: ctx, pose: currentPose, showPill: showPill, pillText: pillText)
+            lastDrawnPose = currentPose
+            ctx.restoreGState()
+            return
+        }
         CatRenderer.draw(in: ctx, physics: physics, showPermissionPill: showPill,
                          permissionPillText: pillText)
         if toastActive, let text = toastText {
@@ -377,6 +420,383 @@ final class CatCanvasView: NSView {
         }
         lastDrawnPose = currentPose
         ctx.restoreGState()
+    }
+
+    // MARK: - 性能（豆包（办公模式）· 2026-12-11）
+
+    /// 离屏位图复用池：同一尺寸只建一次，省掉每帧 mmap / 清零 / munmap。
+    /// 借出期间这块画布不会再次被借出（嵌套调用会拿到另一块），用完归还。
+    private static var bitmapPool: [String: CGContext] = [:]
+    private static var bitmapOut: [ObjectIdentifier: String] = [:]
+    static func checkoutBitmap(width: Int, height: Int) -> CGContext? {
+        guard width > 0, height > 0 else { return nil }
+        let key = "\(width)x\(height)"
+        let c: CGContext
+        if let pooled = bitmapPool.removeValue(forKey: key) {
+            c = pooled
+        } else {
+            guard let made = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                       space: fgColorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            c = made
+        }
+        bitmapOut[ObjectIdentifier(c)] = key
+        c.clear(CGRect(x: 0, y: 0, width: width, height: height))
+        return c
+    }
+    static func checkinBitmap(_ c: CGContext) {
+        guard let key = bitmapOut.removeValue(forKey: ObjectIdentifier(c)) else { return }
+        if bitmapPool.count >= 6 { bitmapPool.removeAll() }
+        bitmapPool[key] = c
+    }
+
+    private var pendingDragOrigin: CGPoint?
+    private var pendingDragFrame: NSRect?
+    private var lastDragFlush: CFTimeInterval = 0
+
+    /// 拖拽时鼠标事件一秒可能一两百个：窗口移动 / 缩放合并成每帧一次（renderTick 调它，事件里兜底）
+    func flushPendingDrag() {
+        guard let win = window, pendingDragOrigin != nil || pendingDragFrame != nil else { return }
+        lastDragFlush = CACurrentMediaTime()
+        if let f = pendingDragFrame {
+            pendingDragFrame = nil
+            pendingDragOrigin = nil
+            if win.frame != f { win.setFrame(f, display: true) }
+            return
+        }
+        guard let o = pendingDragOrigin else { return }
+        pendingDragOrigin = nil
+        if win.frame.origin != o { win.setFrameOrigin(o) }
+    }
+
+    /// 整只猫（不含提示条 / toast）画进一张离屏位图
+    func renderSceneImage(scale: CGFloat, size: CGSize? = nil) -> CGImage? {
+        let totalCanvasH = CatPhysics.canvasSize.height + CatCanvasView.contentTopInset
+        let viewSize = (size ?? bounds.size)
+        let bw = viewSize.width > 1 ? viewSize.width : CatPhysics.canvasSize.width
+        let bh = viewSize.height > 1 ? viewSize.height : totalCanvasH
+        let pxW = max(1, Int((bw * scale).rounded()))
+        let pxH = max(1, Int((bh * scale).rounded()))
+        guard let off = Self.checkoutBitmap(width: pxW, height: pxH) else { return nil }
+        off.saveGState()
+        off.translateBy(x: 0, y: CGFloat(pxH))
+        off.scaleBy(x: CGFloat(pxW) / bw, y: -CGFloat(pxH) / bh)
+        off.scaleBy(x: bw / CatPhysics.canvasSize.width, y: bh / totalCanvasH)
+        off.translateBy(x: 0, y: CatCanvasView.contentTopInset)
+        CatRenderer.draw(in: off, physics: physics, showPermissionPill: false, permissionPillText: "")
+        off.restoreGState()
+        let img = off.makeImage()
+        Self.checkinBitmap(off)
+        return img
+    }
+
+    // MARK: - 液态玻璃（豆包（办公模式）· 2026-12-11）
+
+    /// 把毛玻璃底板挂到猫画布下面；底板的遮罩就是猫的剪影
+    func attachGlassBackdrop(_ v: NSVisualEffectView) {
+        glassBackdrop = v
+        v.wantsLayer = true
+        glassMaskLayer.contentsGravity = .resize
+        v.layer?.mask = glassMaskLayer
+        v.isHidden = !CatSettings.shared.liquidGlass
+    }
+
+    func setLiquidGlass(_ on: Bool) {
+        glassBackdrop?.isHidden = !on
+        cachedGlassImage = nil
+        cachedGlassPose = nil
+        needsDisplay = true
+    }
+
+    private func drawLiquidGlassScene(in ctx: CGContext, pose: RenderedPose, showPill: Bool, pillText: String) {
+        let fullScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        // 拖拽 / 缩放时每帧都要重建：先用半分辨率（玻璃本来就是磨砂的，看不出差别），松手立刻恢复全清
+        let backingScale = isDraggingOrResizing ? max(1, fullScale * 0.5) : fullScale
+        let totalCanvasH = CatPhysics.canvasSize.height + CatCanvasView.contentTopInset
+        let needRebuild: Bool = {
+            guard cachedGlassImage != nil, let p = cachedGlassPose, cachedGlassBackingScale == backingScale else { return true }
+            return pose.visiblyDiffers(from: p)
+        }()
+        if needRebuild {
+            if let base = renderSceneImage(scale: backingScale) {
+                cachedGlassImage = Self.glassComposite(base: base) ?? base
+                cachedGlassPose = pose
+                cachedGlassBackingScale = backingScale
+            }
+            updateGlassMask(cachedGlassImage)
+        }
+        guard let img = cachedGlassImage else { return }
+        ctx.saveGState()
+        ctx.translateBy(x: 0, y: CatPhysics.canvasSize.height)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: CatPhysics.canvasSize.width, height: totalCanvasH))
+        ctx.restoreGState()
+        CatRenderer.drawOverlays(in: ctx, showPermissionPill: showPill, permissionPillText: pillText)
+        if toastActive, let text = toastText {
+            drawToastPill(in: ctx, text: text, alpha: toastProgress)
+        }
+    }
+
+    /// 遮罩最多每秒换 30 次：剪影慢半拍看不出来，省掉一半的图层上传
+    private func updateGlassMask(_ image: CGImage?) {
+        guard let image, let backdrop = glassBackdrop else { return }
+        let now = CACurrentMediaTime()
+        guard now - glassMaskAt >= 1.0 / 30.0 else { return }
+        glassMaskAt = now
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glassMaskLayer.frame = backdrop.bounds
+        glassMaskLayer.contents = image
+        CATransaction.commit()
+    }
+
+    /// 玻璃质感：冰蓝染色 + 上亮下暗 + 左上高光（合成一张固定贴图）+ 一圈边缘光，最后整体压到 64% 不透明度。
+    /// 之前每帧新建 3 张整幅位图、边缘光靠 12 次整幅错位叠加，一帧 30 多毫秒；现在全部走复用池 + vImage。
+    private static func glassComposite(base: CGImage) -> CGImage? {
+        let w = base.width, h = base.height
+        let full = CGRect(x: 0, y: 0, width: w, height: h)
+        guard let c = checkoutBitmap(width: w, height: h) else { return nil }
+        c.draw(base, in: full)
+        if let overlay = glassOverlay(width: w, height: h) {
+            c.setBlendMode(.sourceAtop)
+            c.draw(overlay, in: full)
+            c.setBlendMode(.normal)
+        }
+        if let rim = rimImage(of: base) {
+            c.setAlpha(0.92)
+            c.draw(rim, in: full)
+            c.setAlpha(1)
+        }
+        // 整体压到 64% 不透明度，让底下的毛玻璃透出来
+        c.setBlendMode(.destinationOut)
+        c.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.36))
+        c.fill(full)
+        c.setBlendMode(.normal)
+        let img = c.makeImage()
+        checkinBitmap(c)
+        return img
+    }
+
+    /// 染色 + 渐变 + 高光：内容不随姿态变，按尺寸缓存一张
+    private static var glassOverlayCache: (key: String, image: CGImage)?
+    private static func glassOverlay(width: Int, height: Int) -> CGImage? {
+        let key = "\(width)x\(height)"
+        if let cached = glassOverlayCache, cached.key == key { return cached.image }
+        guard let c = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: fgColorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let full = CGRect(x: 0, y: 0, width: width, height: height)
+        c.setFillColor(CGColor(srgbRed: 0.78, green: 0.90, blue: 1.0, alpha: 0.40))
+        c.fill(full)
+        if let g = CGGradient(colorsSpace: fgColorSpace,
+                              colors: [CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.58),
+                                       CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.0),
+                                       CGColor(srgbRed: 0, green: 0.05, blue: 0.15, alpha: 0.20)] as CFArray,
+                              locations: [0, 0.55, 1]) {
+            c.drawLinearGradient(g, start: CGPoint(x: 0, y: CGFloat(height)), end: CGPoint(x: 0, y: 0), options: [])
+        }
+        let spot = CGPoint(x: CGFloat(width) * 0.44, y: CGFloat(height) * 0.76)
+        if let g = CGGradient(colorsSpace: fgColorSpace,
+                              colors: [CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.80), CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0)] as CFArray,
+                              locations: [0, 1]) {
+            c.drawRadialGradient(g, startCenter: spot, startRadius: 0,
+                                 endCenter: spot, endRadius: CGFloat(width) * 0.26, options: [])
+        }
+        guard let img = c.makeImage() else { return nil }
+        glassOverlayCache = (key, img)
+        return img
+    }
+
+    /// 边缘光：把剪影往里收一圈，剩下的那圈白边就是轮廓。
+    /// 做法：vImage 取 alpha 通道并腐蚀 r 像素（腐蚀后的区域就是「往里收」的部分），
+    /// 再用两次混合（白底 → 只留剪影 → 挖掉腐蚀区域）得到一圈内缘。
+    /// 位图宽 ≥ 540 时先缩到一半再算（省 4 倍），画回去时线性放大，轮廓光本来就是柔的。
+    private static func rimImage(of base: CGImage) -> CGImage? {
+        var src = base
+        if base.width >= 540, base.height >= 540 {
+            let sw = max(1, base.width / 2), sh = max(1, base.height / 2)
+            guard let small = checkoutBitmap(width: sw, height: sh) else { return nil }
+            small.draw(base, in: CGRect(x: 0, y: 0, width: sw, height: sh))
+            let img = small.makeImage()
+            checkinBitmap(small)
+            guard let img else { return nil }
+            src = img
+        }
+        let w = src.width, h = src.height
+        let flags = vImage_Flags(kvImageNoFlags)
+        var fmt = vImage_CGImageFormat(bitsPerComponent: 8, bitsPerPixel: 32,
+                                       colorSpace: Unmanaged.passUnretained(fgColorSpace),
+                                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                       version: 0, decode: nil, renderingIntent: .defaultIntent)
+        var srcBuf = vImage_Buffer()
+        guard vImageBuffer_InitWithCGImage(&srcBuf, &fmt, nil, src, flags) == kvImageNoError else { return nil }
+        defer { free(srcBuf.data) }
+        var alpha = vImage_Buffer(), eroded = vImage_Buffer(), rgbaA = vImage_Buffer(), rgbaE = vImage_Buffer()
+        let ok = vImageBuffer_Init(&alpha, vImagePixelCount(h), vImagePixelCount(w), 8, flags) == kvImageNoError
+            && vImageBuffer_Init(&eroded, vImagePixelCount(h), vImagePixelCount(w), 8, flags) == kvImageNoError
+            && vImageBuffer_Init(&rgbaA, vImagePixelCount(h), vImagePixelCount(w), 32, flags) == kvImageNoError
+            && vImageBuffer_Init(&rgbaE, vImagePixelCount(h), vImagePixelCount(w), 32, flags) == kvImageNoError
+        guard ok else {
+            free(alpha.data); free(eroded.data); free(rgbaA.data); free(rgbaE.data)
+            return nil
+        }
+        defer { free(alpha.data); free(eroded.data) }
+        vImageExtractChannel_ARGB8888(&srcBuf, &alpha, 3, flags)
+        let radius = max(1, Int((CGFloat(w) / 360.0 * 1.5).rounded()))
+        let side = 2 * radius + 1
+        // 核全 0 才是纯最小值滤波（核里的值会从像素里减掉，全 255 会把整幅减成 0）
+        let kernel = [UInt8](repeating: 0, count: side * side)
+        vImageErode_Planar8(&alpha, &eroded, 0, 0, kernel, vImagePixelCount(side), vImagePixelCount(side), flags)
+        // 通道掩码：0x8 alpha、0x4 red、0x2 green、0x1 blue；RGB 也写同一份，凑成合法的预乘灰度
+        vImageOverwriteChannels_ARGB8888(&alpha, &rgbaA, &rgbaA, 0x7, flags)
+        vImageOverwriteChannels_ARGB8888(&alpha, &rgbaA, &rgbaA, 0x8, flags)
+        vImageOverwriteChannels_ARGB8888(&eroded, &rgbaE, &rgbaE, 0x7, flags)
+        vImageOverwriteChannels_ARGB8888(&eroded, &rgbaE, &rgbaE, 0x8, flags)
+        guard let aImg = imageOwning(&rgbaA, width: w, height: h),
+              let eImg = imageOwning(&rgbaE, width: w, height: h) else {
+            free(rgbaA.data); free(rgbaE.data)
+            return nil
+        }
+        guard let rc = checkoutBitmap(width: w, height: h) else { return nil }
+        let full = CGRect(x: 0, y: 0, width: w, height: h)
+        rc.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        rc.fill(full)
+        rc.setBlendMode(.destinationIn)
+        rc.draw(aImg, in: full)
+        rc.setBlendMode(.destinationOut)
+        rc.draw(eImg, in: full)
+        rc.setBlendMode(.normal)
+        let rim = rc.makeImage()
+        checkinBitmap(rc)
+        return rim
+    }
+
+    /// 用一块 malloc 出来的像素建 CGImage，图片自己负责 free
+    private static func imageOwning(_ buf: inout vImage_Buffer, width: Int, height: Int) -> CGImage? {
+        guard let data = buf.data else { return nil }
+        let rowBytes = buf.rowBytes
+        guard let provider = CGDataProvider(dataInfo: nil, data: data, size: rowBytes * height,
+                                           releaseData: { _, ptr, _ in free(UnsafeMutableRawPointer(mutating: ptr)) }) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes,
+                       space: fgColorSpace, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    // MARK: - 自检（豆包（办公模式）· 2026-12-11）
+
+    /// 离屏模拟拖拽 N 帧，量纯绘制耗时（不含窗口移动）
+    func debugPerfDrag(frames: Int = 240, scale: CGFloat = 2, glass: Bool = false) -> String {
+        let totalH = CatPhysics.canvasSize.height + CatCanvasView.contentTopInset
+        let pxW = Int(CatPhysics.canvasSize.width * scale), pxH = Int(totalH * scale)
+        guard let c = CGContext(data: nil, width: pxW, height: pxH, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: Self.fgColorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return "建不了位图" }
+        var times: [Double] = []
+        var stepMs = 0.0
+        let frame = NSRect(x: 0, y: 0, width: CatPhysics.canvasSize.width, height: totalH)
+        CatRenderer.debugCounters = [:]
+        for i in 0..<frames {
+            let t = CGFloat(i) / 60
+            physics.setDragging(true, dragDx: 70 * sin(t * 3.1), dragDy: 45 * cos(t * 2.3))
+            let s0 = CFAbsoluteTimeGetCurrent()
+            physics.step(dt: 1.0 / 60.0, windowFrameInScreen: frame)
+            stepMs += (CFAbsoluteTimeGetCurrent() - s0) * 1000
+            c.clear(CGRect(x: 0, y: 0, width: pxW, height: pxH))
+            c.saveGState()
+            c.translateBy(x: 0, y: CGFloat(pxH))
+            c.scaleBy(x: scale, y: -scale)
+            c.translateBy(x: 0, y: CatCanvasView.contentTopInset)
+            let t0 = CFAbsoluteTimeGetCurrent()
+            let fullRect = CGRect(x: 0, y: 0, width: CatPhysics.canvasSize.width, height: totalH)
+            if glass {
+                if let base = renderSceneImage(scale: scale, size: fullRect.size) {
+                    let img = Self.glassComposite(base: base) ?? base
+                    c.saveGState()
+                    c.translateBy(x: 0, y: CatPhysics.canvasSize.height)
+                    c.scaleBy(x: 1, y: -1)
+                    c.draw(img, in: fullRect)
+                    c.restoreGState()
+                }
+            } else {
+                CatRenderer.draw(in: c, physics: physics, showPermissionPill: false, permissionPillText: "")
+            }
+            times.append((CFAbsoluteTimeGetCurrent() - t0) * 1000)
+            c.restoreGState()
+        }
+        physics.setDragging(false)
+        times.sort()
+        let avg = times.reduce(0, +) / Double(max(times.count, 1))
+        let p95 = times[min(times.count - 1, Int(Double(times.count) * 0.95))]
+        let counters = CatRenderer.debugCounters.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: " ")
+        let mode = glass ? "玻璃" : "原画"
+        return String(format: "拖拽绘制 %d 帧 @%.1fx %@ · 平均 %.2fms · P95 %.2fms · 最慢 %.2fms · 物理步进平均 %.3fms · %@",
+                      frames, scale, mode, avg, p95, times.last ?? 0, stepMs / Double(max(frames, 1)), counters)
+    }
+
+    /// 把液态玻璃皮肤画到一张假桌面底图上存成 PNG（真实效果还要看屏幕上的毛玻璃底板）
+    func debugGlassShot(to path: String, dragging: Bool = false) {
+        let scale: CGFloat = 2
+        let totalH = CatPhysics.canvasSize.height + CatCanvasView.contentTopInset
+        let pxW = Int(CatPhysics.canvasSize.width * scale), pxH = Int(totalH * scale)
+        let full = CGRect(x: 0, y: 0, width: pxW, height: pxH)
+        func ctx() -> CGContext? {
+            CGContext(data: nil, width: pxW, height: pxH, bitsPerComponent: 8, bytesPerRow: 0,
+                      space: Self.fgColorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        }
+        guard let base = ctx(), let out = ctx() else { return }
+        if dragging {
+            physics.setDragging(true, dragDx: 60, dragDy: -40)
+            for _ in 0..<20 { physics.step(dt: 1.0 / 60.0, windowFrameInScreen: full) }
+        }
+        base.translateBy(x: 0, y: CGFloat(pxH))
+        base.scaleBy(x: scale, y: -scale)
+        base.translateBy(x: 0, y: CatCanvasView.contentTopInset)
+        CatRenderer.draw(in: base, physics: physics, showPermissionPill: false, permissionPillText: "")
+        guard let raw = base.makeImage(), let glass = Self.glassComposite(base: raw) else { return }
+
+        // 假桌面：斜向渐变 + 几条「窗口」横条
+        let colors = [CGColor(srgbRed: 0.96, green: 0.55, blue: 0.25, alpha: 1),
+                      CGColor(srgbRed: 0.20, green: 0.45, blue: 0.85, alpha: 1),
+                      CGColor(srgbRed: 0.45, green: 0.25, blue: 0.70, alpha: 1)] as CFArray
+        if let g = CGGradient(colorsSpace: Self.fgColorSpace, colors: colors, locations: [0, 0.5, 1]) {
+            out.drawLinearGradient(g, start: CGPoint(x: 0, y: CGFloat(pxH)), end: CGPoint(x: CGFloat(pxW), y: 0), options: [])
+        }
+        out.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.55))
+        for i in 0..<14 {
+            let y = CGFloat(pxH) * (0.08 + CGFloat(i) * 0.065)
+            out.fill(CGRect(x: CGFloat(pxW) * 0.05, y: y, width: CGFloat(pxW) * (0.3 + CGFloat(i % 4) * 0.15), height: 10))
+        }
+
+        // 剪影范围内换成「模糊后」的底（只留渐变），再叠上 64% 的玻璃猫
+        if let sil = ctx() {
+            sil.draw(raw, in: full)
+            sil.setBlendMode(.sourceIn)
+            sil.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+            sil.fill(full)
+            if let silImg = sil.makeImage(),
+               let gray = CGContext(data: nil, width: pxW, height: pxH, bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) {
+                gray.setFillColor(gray: 0, alpha: 1)
+                gray.fill(full)
+                gray.draw(silImg, in: full)
+                if let mask = gray.makeImage() {
+                    out.saveGState()
+                    out.clip(to: full, mask: mask)
+                    if let g = CGGradient(colorsSpace: Self.fgColorSpace, colors: colors, locations: [0, 0.5, 1]) {
+                        out.drawLinearGradient(g, start: CGPoint(x: 0, y: CGFloat(pxH)),
+                                               end: CGPoint(x: CGFloat(pxW), y: 0), options: [])
+                    }
+                    out.restoreGState()
+                }
+            }
+        }
+        out.setAlpha(0.64)
+        out.draw(glass, in: full)
+        out.setAlpha(1)
+
+        guard let img = out.makeImage() else { return }
+        let rep = NSBitmapImageRep(cgImage: img)
+        if let d = rep.representation(using: .png, properties: [:]) {
+            try? d.write(to: URL(fileURLWithPath: path))
+        }
+        physics.setDragging(false)
     }
 
     private func renderForegroundBitmap(backingScale: CGFloat) -> CGImage? {
@@ -532,6 +952,7 @@ final class CatCanvasView: NSView {
     override func mouseDown(with event: NSEvent) {
         onUserInteraction?()
         pendingDoubleClickToggle = false
+        dragMoved = false
         guard let win = window else { return }
         let screenPt = NSEvent.mouseLocation
         let showPill = InputEngine.shared.status.needsAttention
@@ -646,11 +1067,14 @@ final class CatCanvasView: NSView {
                 ? (resizeAnchorScreenPt.y - newH)
                 : resizeAnchorScreenPt.y
             CatSettings.shared.scale = newScale
-            win.setFrame(CGRect(x: originX, y: originY, width: newW, height: newH), display: true)
-            needsDisplay = true
+            pendingDragFrame = CGRect(x: originX, y: originY, width: newW, height: newH)
+            if CACurrentMediaTime() - lastDragFlush > 0.05 { flushPendingDrag() }
             return
         }
         guard isDragging else { return }
+        if hypot(currentScreenPt.x - dragStartScreenPt.x, currentScreenPt.y - dragStartScreenPt.y) >= 4.0 {
+            dragMoved = true
+        }
         let prevX = win.frame.origin.x
         let prevY = win.frame.origin.y
         let newOrigin = CGPoint(
@@ -664,16 +1088,19 @@ final class CatCanvasView: NSView {
         let localDx = rawDx * cos(rad) - rawDy * sin(rad)
         let localDy = rawDx * sin(rad) + rawDy * cos(rad)
         physics.setDragging(true, dragDx: CatSettings.shared.flipHorizontal ? -localDx : localDx, dragDy: localDy)
-        win.setFrameOrigin(newOrigin)
+        pendingDragOrigin = newOrigin
+        if CACurrentMediaTime() - lastDragFlush > 0.05 { flushPendingDrag() }
     }
 
     override func mouseUp(with event: NSEvent) {
         onUserInteraction?()
         guard let win = window else { return }
+        flushPendingDrag()
+        let upPt = canvasPoint(fromScreenPoint: NSEvent.mouseLocation)
+        let onHead = upPt.map { $0.y < 210 && abs($0.x - CatPhysics.seatAnchor.x) < 82 } ?? false
         if pendingDoubleClickToggle {
             pendingDoubleClickToggle = false
-            let pt = canvasPoint(fromScreenPoint: NSEvent.mouseLocation)
-            let onHead = pt.map { $0.y < 210 && abs($0.x - CatPhysics.seatAnchor.x) < 82 } ?? false
+            lastHeadClickAt = nil
             if onHead {
                 MindPalace.shared.toggle()
             } else {
@@ -700,13 +1127,29 @@ final class CatCanvasView: NSView {
             return
         }
         guard isDragging else { return }
+        let wasClick = !dragMoved
         isDragging = false
+        dragMoved = false
         physics.setDragging(false)
         setCursorIfNeeded(.openHand)
         // Save position immediately so restarts always preserve exact coordinates
         UserDefaults.standard.set(Double(win.frame.origin.x), forKey: "KuroCat.PosX")
         UserDefaults.standard.set(Double(win.frame.origin.y), forKey: "KuroCat.PosY")
         UserDefaults.standard.synchronize()
+        // 豆包（办公模式）· 2026-12-11：兜底双击。系统没把第二下算成双击时（久置 / 睡着后第一下漏掉），
+        // 自己按「0.45 秒内同一位置连点两下猫头」判定，只点一下什么都不发生。
+        if wasClick, onHead, !CatSettings.shared.isEditMode {
+            let now = Date()
+            if let last = lastHeadClickAt, now.timeIntervalSince(last) < 0.45 {
+                lastHeadClickAt = nil
+                MindPalace.shared.toggle()
+                needsDisplay = true
+            } else {
+                lastHeadClickAt = now
+            }
+        } else {
+            lastHeadClickAt = nil
+        }
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -904,9 +1347,22 @@ final class OverlayWindow: NSPanel {
         applyWindowLevelAndBehavior()
         applyOBSMode()
 
+        // 豆包（办公模式）· 2026-12-11：contentView 改成两层 —— 下面一层毛玻璃底板（液态玻璃皮肤用），上面是猫画布
+        let host = NSView(frame: CGRect(origin: .zero, size: size))
+        host.autoresizingMask = [.width, .height]
+        let glass = NSVisualEffectView(frame: CGRect(origin: .zero, size: size))
+        glass.autoresizingMask = [.width, .height]
+        glass.material = .hudWindow
+        glass.blendingMode = .behindWindow
+        glass.state = .active
+        glass.isEmphasized = false
+        host.addSubview(glass)
+
         catView.frame = CGRect(origin: .zero, size: size)
         catView.autoresizingMask = [.width, .height]
-        contentView = catView
+        host.addSubview(catView)
+        catView.attachGlassBackdrop(glass)
+        contentView = host
     }
 
     func applyOBSMode() {
@@ -1580,6 +2036,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     var onLanguageChanged: (() -> Void)?
     /// 豆包（办公模式）· 2026-12-10：系统页签里的「飞书」入口（个人画像入口已取消）
     var onOpenLark: (() -> Void)?
+    /// 豆包（办公模式）· 2026-12-11：液态玻璃开关变化
+    var onLiquidGlassChanged: (() -> Void)?
+
+    private var hotkeyRecording: FDHotkeyAction?
+    private var hotkeyMonitor: Any?
+    private var liquidGlassSwitch: KuroSwitchControl?
 
     private var activeTab: Int = 0
     private var skinPopup: NSPopUpButton?
@@ -1653,6 +2115,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        stopHotkeyRecording()
         // Drop the view hierarchy & backing layers when closed so idle memory stays near zero.
         clearControlRefs()
         window?.contentView = nil
@@ -1672,6 +2135,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         autoHideSwitch = nil; autoHeadphonesSwitch = nil; obsHideSwitch = nil
         autoStartSwitch = nil; hourlySwitch = nil
         rotSlider = nil; rotValLabel = nil; scaleSlider = nil; scaleValLabel = nil
+        liquidGlassSwitch = nil
     }
 
     func syncWindowLevel() {
@@ -1803,7 +2267,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
 
         if activeTab == 0 {
-            addCard(rows: 9) { card, rh in
+            addCard(rows: 10) { card, rh in
                 // Row 0: Cat Skin + inline Rename / Delete (only when custom skin active)
                 let hasCustomActive = !s.customSkin.isEmpty && SkinLibrary.shared.skin(id: s.customSkin) != nil
                 card.addSubview(makeLabel(tr("猫咪皮肤", "Cat Skin", "Скин кота"), yPos: 3, width: 80))
@@ -1952,6 +2416,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 let swapSw = makeSwitch(s.skinSwapAnimation, action: #selector(onToggleSkinSwap), yPos: r8)
                 card.addSubview(swapSw)
                 skinSwapSwitch = swapSw
+                addRowDivider(card, yPos: r8 + rh)
+
+                // Row 9: 液态玻璃皮肤（豆包（办公模式）· 2026-12-11）
+                let r9 = 3 + rh * 9
+                card.addSubview(makeLabel(tr("液态玻璃皮肤（毛玻璃 + 高光，可后台切换）",
+                                             "Liquid Glass Skin (frosted glass, switchable live)",
+                                             "Скин «жидкое стекло» (матовое стекло, переключается на лету)"), yPos: r9, width: 360))
+                let glassSw = makeSwitch(s.liquidGlass, action: #selector(onToggleLiquidGlass), yPos: r9)
+                card.addSubview(glassSw)
+                liquidGlassSwitch = glassSw
             }
         } else if activeTab == 1 {
             addCard(rows: 17) { card, rh in
@@ -2211,6 +2685,36 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                                     fontSize: 12)
                 card.addSubview(pfBtn)
             }
+
+            // 豆包（办公模式）· 2026-12-11：全局热键（点一下按钮，再按下想要的新组合）
+            let actions = FDHotkeyAction.allCases
+            addCard(rows: actions.count + 1) { card, rh in
+                for (i, a) in actions.enumerated() {
+                    let y = 3 + rh * CGFloat(i)
+                    let lbl = makeLabel(a.title, yPos: y, width: 250)
+                    lbl.toolTip = a.hint
+                    card.addSubview(lbl)
+                    let recording = hotkeyRecording == a
+                    let btn = makeBtn(recording ? "按下新组合…" : FDHotkeys.display(FDHotkeys.spec(for: a)),
+                                      variant: recording ? .primary : .secondary,
+                                      action: #selector(onTapHotkey(_:)),
+                                      frame: NSRect(x: cardW - 16 - 124, y: y + 8, width: 124, height: 24),
+                                      fontSize: 12)
+                    btn.tag = i
+                    card.addSubview(btn)
+                    if i < actions.count - 1 { addRowDivider(card, yPos: y + rh) }
+                }
+                let y = 3 + rh * CGFloat(actions.count)
+                let tip = makeLabel("随时生效 · 录制时按 Delete 清除、Esc 取消 · 必须带 ⌘ / ⌃ / ⌥", yPos: y, width: 330)
+                tip.font = .systemFont(ofSize: 11)
+                tip.textColor = KuroUITheme.secondaryInk
+                card.addSubview(tip)
+                card.addSubview(makeBtn(tr("恢复默认", "Reset", "Сбросить"),
+                                        variant: .secondary,
+                                        action: #selector(onTapHotkeyReset),
+                                        frame: NSRect(x: cardW - 16 - 84, y: y + 8, width: 84, height: 24),
+                                        fontSize: 12))
+            }
         }
 
         doc.frame = NSRect(x: 0, y: 0, width: winW, height: max(bodyH, y + 6))
@@ -2253,6 +2757,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let idx = popup.indexOfSelectedItem
         guard idx >= 0 && idx < skinIds.count else { return }
         let token = skinIds[idx]
+        // 豆包（办公模式）· 2026-12-11：手动挑了毛色 / 导入皮肤，就退出液态玻璃
+        if CatSettings.shared.liquidGlass {
+            CatSettings.shared.liquidGlass = false
+            liquidGlassSwitch?.isOn = false
+            onLiquidGlassChanged?()
+        }
         if token.hasPrefix("custom:") {
             CatSettings.shared.overrideSkinIris = false
             CatSettings.shared.customSkin = String(token.dropFirst(7))
@@ -2293,6 +2803,67 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// 豆包（办公模式）· 2026-12-10
     @objc private func onTapLark() {
         onOpenLark?()
+    }
+
+    // MARK: 液态玻璃 / 热键（豆包（办公模式）· 2026-12-11）
+
+    @objc private func onToggleLiquidGlass() {
+        CatSettings.shared.liquidGlass = (liquidGlassSwitch?.isOn == true)
+        onLiquidGlassChanged?()
+        onSettingsChanged?()
+    }
+
+    @objc private func onTapHotkey(_ sender: NSButton) {
+        let i = sender.tag
+        guard i >= 0, i < FDHotkeyAction.allCases.count else { return }
+        let a = FDHotkeyAction.allCases[i]
+        stopHotkeyRecording()
+        hotkeyRecording = a
+        hotkeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            guard let self else { return event }
+            if event.keyCode == 53 {                       // Esc：取消
+                self.stopHotkeyRecording()
+                self.rebuildUI()
+                return nil
+            }
+            if event.keyCode == 51 || event.keyCode == 117 {   // Delete：清除
+                FDHotkeys.set(FDHotkeySpec(keyCode: 0, modifiers: 0, enabled: false), for: a)
+                self.stopHotkeyRecording()
+                FDHotkeys.shared.install()
+                self.rebuildUI()
+                return nil
+            }
+            let flags = event.modifierFlags
+            guard flags.contains(.command) || flags.contains(.control) || flags.contains(.option) else {
+                NSSound.beep()                              // 不带主修饰键会和打字冲突
+                return nil
+            }
+            let spec = FDHotkeySpec(keyCode: UInt32(event.keyCode),
+                                    modifiers: FDHotkeys.carbonModifiers(flags),
+                                    enabled: true)
+            if let other = FDHotkeys.conflict(spec, excluding: a) {
+                FDHotkeys.set(FDHotkeySpec(keyCode: 0, modifiers: 0, enabled: false), for: other)
+            }
+            FDHotkeys.set(spec, for: a)
+            self.stopHotkeyRecording()
+            FDHotkeys.shared.install()
+            self.rebuildUI()
+            return nil
+        }
+        rebuildUI()
+    }
+
+    @objc private func onTapHotkeyReset() {
+        stopHotkeyRecording()
+        FDHotkeys.resetAll()
+        FDHotkeys.shared.install()
+        rebuildUI()
+    }
+
+    private func stopHotkeyRecording() {
+        if let m = hotkeyMonitor { NSEvent.removeMonitor(m) }
+        hotkeyMonitor = nil
+        hotkeyRecording = nil
     }
 
     @objc private func onKBSelected() {

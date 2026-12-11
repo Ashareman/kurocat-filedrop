@@ -833,6 +833,10 @@ final class FDSlotView: NSView {
     var highlight: Int? { didSet { updateLift() } }
     var onPick: ((Int) -> Void)?
     var onDropPick: (([URL], Int) -> Void)?
+    /// 豆包（办公模式）· 2026-12-11：右键整张牌桌 = 取消
+    var onCancel: (() -> Void)?
+
+    override func rightMouseDown(with event: NSEvent) { onCancel?() }
 
     private var cards: [FDCardView] = []
     private var captions: [String] = []
@@ -1276,8 +1280,9 @@ final class FDController {
     private var slotView: FDSlotView?
     private var pending: [URL] = []
     private var hideAt: Date?
-    private var hotRef: EventHotKeyRef?
-    private var hotInstalled = false
+    /// 豆包（办公模式）· 2026-12-11：归宿没把握、牌摆出来等用户补充；此时松手后的自动收牌要停住
+    private var awaitingChoice = false
+    private var awaitingAt: Date?
     private var lastKey = ""
     private var lastPresent = Date.distantPast
     private var lastTraceKey = ""
@@ -1336,6 +1341,16 @@ final class FDController {
         hideAt = nil
         lastKey = ""
         stage = .category
+        awaitingChoice = false
+        awaitingAt = nil
+    }
+
+    /// 豆包（办公模式）· 2026-12-11：右键牌桌 = 先不归了
+    func cancelChoice() {
+        guard awaitingChoice else { return }
+        dismiss()
+        toast?("先不归了，文件还在原处")
+        FD.log("用户取消归位询问")
     }
 
     private func buildPanel() {
@@ -1357,6 +1372,7 @@ final class FDController {
             self?.dragged = urls
             self?.pick(i)
         }
+        v.onCancel = { [weak self] in self?.cancelChoice() }
         p.contentView = v
         panel = p
         slotView = v
@@ -1513,15 +1529,18 @@ final class FDController {
         guard let first = files.first else { return }
         let content = lastContent
         let firstName = FDTags.plainName(first.lastPathComponent)
-        let matched = FDMatcher.shared.decide(firstName, content: content).client
+        let decision = FDMatcher.shared.decide(firstName, content: content)
+        let matched = decision.client
         let plan = FDOrganize.plan(fileName: firstName, content: content,
                                    clientMatched: matched)
         var category = plan.category
         var sub = plan.sub
 
         // AI 有结论且类别合法，就以它为准
-        if let v = lastVerdict, FDLayout.dir(for: v.category) != nil,
-           !v.target.isEmpty, v.confidence != "low" {
+        let ai = lastVerdict.flatMap { v -> FDLLM.Verdict? in
+            (FDLayout.dir(for: v.category) != nil && !v.target.isEmpty && v.confidence != "low") ? v : nil
+        }
+        if let v = ai {
             category = v.category
             sub = v.target
             if v.category == "客户资料" {
@@ -1529,6 +1548,23 @@ final class FDController {
             }
         }
         guard let base = FDLayout.dir(for: category) else { return }
+
+        // 豆包（办公模式）· 2026-12-11：归宿明不明确？不明确就摆牌让用户补充，不无脑存放。
+        // 明确 = 学过 / 命中关键词 / 客户认得很准 / AI 很确定或与规则同向；「没匹配到客户」这种兜底一律算不明确。
+        let explicit = plan.reason.hasPrefix("你以前这么归过")
+            || plan.reason.hasPrefix("命中")
+            || (plan.reason.hasPrefix("客户") && decision.confidence == "强")
+        let clear: Bool
+        if let v = ai {
+            clear = v.confidence == "high" || v.category == plan.category
+        } else {
+            clear = explicit
+        }
+        guard clear else {
+            askWhere(files, name: firstName, guess: "\(category)/\(sub)", reason: plan.reason)
+            return
+        }
+
         let dir = base.appendingPathComponent(sub)
         FDLearn.record(fileName: firstName,
                        suggested: lastPlanLabel.isEmpty ? plan.sub : lastPlanLabel,
@@ -1537,6 +1573,24 @@ final class FDController {
         dismiss()
         commit(files, to: dir, label: "\(category)/\(sub)",
                source: lastVerdict == nil ? "规则" : "AI")
+    }
+
+    /// 归宿没把握：把牌摆出来，等用户点一张；两分钟没点就当没发生，文件留在原处
+    private func askWhere(_ files: [URL], name: String, guess: String, reason: String) {
+        stage = .category
+        dragged = files
+        awaitingChoice = true
+        let stamp = Date()
+        awaitingAt = stamp
+        present(for: name, pending: files)
+        thought.enqueue(["→ 没把握（\(reason)），先不归档，点一张牌告诉我放哪"])
+        toast?("没把握 · 帮我选一下放哪（右键取消）")
+        FD.log("归宿不明确，改为询问：\(name) → 候选 \(guess)｜\(reason)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in
+            guard let self, self.awaitingChoice, self.awaitingAt == stamp else { return }
+            self.dismiss()
+            self.toast?("没选就先不归了，文件还在原处")
+        }
     }
 
     func commit(_ urls: [URL], to dir: URL, label: String, source: String = "规则") {
@@ -1785,8 +1839,11 @@ final class FDController {
         physics?.fdMouthHold = 0
         lastTraceKey = ""
         ensureCatVisible?()
+        let stamp = lastPresent
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            self?.dismiss()
+            // 豆包（办公模式）· 2026-12-11：正在等用户补充归宿时不收牌；期间又摆了新牌也不收
+            guard let self, !self.awaitingChoice, self.lastPresent == stamp else { return }
+            self.dismiss()
         }
     }
 
@@ -1806,22 +1863,7 @@ final class FDController {
         pressWatch = t
     }
 
-    // MARK: 快捷键 ⌥⌘V
-
-    func installHotKey() {
-        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
-                                 eventKind: UInt32(kEventHotKeyPressed))
-        let id = EventHotKeyID(signature: OSType(0x46445250), id: 1)
-        let st = RegisterEventHotKey(UInt32(kVK_ANSI_V), UInt32(cmdKey | optionKey), id,
-                                     GetApplicationEventTarget(), 0, &hotRef)
-        FD.log("快捷键 ⌥⌘V 注册 status=\(st)")
-        guard st == noErr, !hotInstalled else { return }
-        hotInstalled = true
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
-            DispatchQueue.main.async { FDController.shared.pasteFromClipboard() }
-            return noErr
-        }, 1, &spec, nil, nil)
-    }
+    // MARK: 剪贴板里的文件（⌥⌘V，交给 FDHotkeys 统一注册）
 
     func pasteFromClipboard() {
         let urls = FDClipboard.read()

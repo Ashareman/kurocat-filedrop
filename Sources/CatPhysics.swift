@@ -282,6 +282,10 @@ final class CatSettings {
     var customSkin: String {
         didSet { UserDefaults.standard.set(customSkin, forKey: "KuroCat.CustomSkin") }
     }
+    /// 豆包（办公模式）· 2026-12-11：液态玻璃皮肤（毛玻璃底板 + 离屏合成），可后台切换、随时生效
+    var liquidGlass: Bool {
+        didSet { UserDefaults.standard.set(liquidGlass, forKey: "KuroCat.LiquidGlass") }
+    }
     private var cachedSkinKey: String = ""
     private var cachedSkinRev: Int = -1
     private var cachedSkinValue: SkinSpec?
@@ -367,6 +371,7 @@ final class CatSettings {
         eyeTheme = EyeColorTheme.saved(savedEye)
         overrideSkinIris = d.object(forKey: "KuroCat.OverrideSkinIris") as? Bool ?? false
         customSkin = d.string(forKey: "KuroCat.CustomSkin") ?? ""
+        liquidGlass = d.object(forKey: "KuroCat.LiquidGlass") as? Bool ?? false
         customKeyboard = d.string(forKey: "KuroCat.CustomKeyboard") ?? ""
         customSkinsDirectory = d.string(forKey: SkinLibrary.customDirectoryKey) ?? ""
     }

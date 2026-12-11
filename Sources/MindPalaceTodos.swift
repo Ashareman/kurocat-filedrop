@@ -1,0 +1,374 @@
+//
+//  MindPalaceTodos.swift
+//  KuroCat
+//
+//  思维宫殿「待办」页：时钟 + 倒计时 + 剪藏待办清单（只认剪藏出来的待办）。
+//
+//  豆包（办公模式）· 2026-12-11 新增
+//
+
+import AppKit
+
+/// 点了就跑的小按钮（闭包版 target-action）
+final class MPTapButton: NSButton {
+    var onTap: (() -> Void)?
+
+    convenience init(title: String) {
+        self.init(frame: .zero)
+        self.title = title
+        self.bezelStyle = .rounded
+        self.controlSize = .small
+        self.font = .systemFont(ofSize: 12)
+        self.target = self
+        self.action = #selector(fire)
+    }
+
+    @objc private func fire() { onTap?() }
+}
+
+/// 清单的滚动文档视图：原点在左上，行从上往下排
+private final class MPTodoDoc: NSView {
+    override var isFlipped: Bool { true }
+}
+
+/// 清单里的一行：勾选框 + 标题（点开笔记）+ 剩余时间 + 倒计时按钮
+final class MPTodoRow: NSView {
+    let todo: FDTodo
+    let key: String
+    var onDone: (() -> Void)?
+    var onOpen: (() -> Void)?
+    var onClock: (() -> Void)?
+    var onSelect: (() -> Void)?
+
+    private let box: NSButton
+    private let titleBtn: NSButton
+    private let remain = NSTextField(labelWithString: "")
+    private let clockBtn = MPTapButton(title: "⏱ 25′")
+
+    init(todo: FDTodo) {
+        self.todo = todo
+        self.key = FDDone.key(todo)
+        box = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+        titleBtn = NSButton(title: todo.text, target: nil, action: nil)
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 8
+
+        box.target = self
+        box.action = #selector(tapDone)
+        box.controlSize = .small
+        addSubview(box)
+
+        titleBtn.isBordered = false
+        titleBtn.alignment = .left
+        titleBtn.lineBreakMode = .byTruncatingTail
+        titleBtn.font = .systemFont(ofSize: 13)
+        titleBtn.contentTintColor = NSColor(white: 1, alpha: 0.92)
+        titleBtn.target = self
+        titleBtn.action = #selector(tapOpen)
+        addSubview(titleBtn)
+
+        remain.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        remain.textColor = .systemOrange
+        remain.alignment = .right
+        addSubview(remain)
+
+        clockBtn.onTap = { [weak self] in self?.onClock?() }
+        addSubview(clockBtn)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width
+        box.frame = NSRect(x: 10, y: 10, width: 18, height: 20)
+        clockBtn.frame = NSRect(x: w - 10 - 66, y: 7, width: 66, height: 26)
+        remain.frame = NSRect(x: w - 10 - 66 - 8 - 74, y: 11, width: 74, height: 18)
+        titleBtn.frame = NSRect(x: 36, y: 8, width: max(80, remain.frame.minX - 8 - 36), height: 24)
+    }
+
+    override func mouseDown(with event: NSEvent) { onSelect?() }
+
+    @objc private func tapDone() { onDone?() }
+    @objc private func tapOpen() { onSelect?(); onOpen?() }
+
+    func setSelected(_ on: Bool) {
+        layer?.backgroundColor = (on ? NSColor(white: 1, alpha: 0.09) : NSColor.clear).cgColor
+    }
+
+    func setRemaining(_ s: TimeInterval?) {
+        if let s {
+            remain.stringValue = FDTodoClock.fmt(s)
+            remain.isHidden = false
+            clockBtn.title = "取消"
+        } else {
+            remain.stringValue = ""
+            remain.isHidden = true
+            clockBtn.title = "⏱ 25′"
+        }
+    }
+}
+
+final class MPTodoPage: NSView {
+    private let clockCard = NSView()
+    private let cdCard = NSView()
+    private let clockLabel = NSTextField(labelWithString: "00:00:00")
+    private let dateLabel = NSTextField(labelWithString: "")
+    private let cdTitle = NSTextField(labelWithString: "")
+    private let cdLabel = NSTextField(labelWithString: "--:--")
+    private let cdHint = NSTextField(labelWithString: "")
+    private var cdButtons: [MPTapButton] = []
+    private let cancelBtn = MPTapButton(title: "取消")
+    private let headerLabel = NSTextField(labelWithString: "")
+    private let refreshBtn = MPTapButton(title: "刷新")
+    private let openNoteBtn = MPTapButton(title: "打开剪藏待办笔记")
+    private let emptyLabel = NSTextField(labelWithString: "")
+    private let scroll = NSScrollView()
+    private let doc = MPTodoDoc()
+
+    private var timer: Timer?
+    private var todos: [FDTodo] = []
+    private var selectedKey: String?
+    private var rows: [String: MPTodoRow] = [:]
+    private let green = NSColor(srgbRed: 0.42, green: 0.86, blue: 0.62, alpha: 1)
+    private var laidOutWidth: CGFloat = 0
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        build()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    deinit { timer?.invalidate() }
+
+    /// 进页时调用：重新扫一遍剪藏待办，并开每秒一次的时钟
+    func start() {
+        reload()
+        timer?.invalidate()
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    // MARK: - 搭建
+
+    private func build() {
+        wantsLayer = true
+        for c in [clockCard, cdCard] {
+            c.wantsLayer = true
+            c.layer?.backgroundColor = NSColor(white: 1, alpha: 0.045).cgColor
+            c.layer?.cornerRadius = 14
+            c.layer?.borderWidth = 1
+            c.layer?.borderColor = NSColor(white: 1, alpha: 0.08).cgColor
+            addSubview(c)
+        }
+
+        clockLabel.font = .monospacedDigitSystemFont(ofSize: 58, weight: .light)
+        clockLabel.textColor = NSColor(white: 1, alpha: 0.96)
+        dateLabel.font = .systemFont(ofSize: 14)
+        dateLabel.textColor = NSColor(white: 1, alpha: 0.5)
+        clockCard.addSubview(clockLabel)
+        clockCard.addSubview(dateLabel)
+
+        cdTitle.font = .systemFont(ofSize: 12.5)
+        cdTitle.textColor = NSColor(white: 1, alpha: 0.5)
+        cdTitle.lineBreakMode = .byTruncatingTail
+        cdLabel.font = .monospacedDigitSystemFont(ofSize: 46, weight: .medium)
+        cdCard.addSubview(cdTitle)
+        cdCard.addSubview(cdLabel)
+        for m in [5, 15, 25, 45] {
+            let b = MPTapButton(title: "\(m) 分钟")
+            b.onTap = { [weak self] in self?.startCountdown(minutes: m) }
+            cdCard.addSubview(b)
+            cdButtons.append(b)
+        }
+        cancelBtn.onTap = { [weak self] in self?.cancelCountdown() }
+        cdCard.addSubview(cancelBtn)
+        cdHint.font = .systemFont(ofSize: 11.5)
+        cdHint.textColor = NSColor(white: 1, alpha: 0.38)
+        cdHint.maximumNumberOfLines = 2
+        cdHint.lineBreakMode = .byWordWrapping
+        cdHint.stringValue = "先点右边一条待办，再点上面的分钟数；到点猫会响铃并把这条待办叫出来。"
+        cdCard.addSubview(cdHint)
+
+        headerLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        headerLabel.textColor = NSColor(white: 1, alpha: 0.92)
+        addSubview(headerLabel)
+        refreshBtn.onTap = { [weak self] in self?.reload() }
+        addSubview(refreshBtn)
+        openNoteBtn.onTap = { [weak self] in self?.openClipNote() }
+        addSubview(openNoteBtn)
+
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.documentView = doc
+        addSubview(scroll)
+
+        emptyLabel.font = .systemFont(ofSize: 13)
+        emptyLabel.textColor = NSColor(white: 1, alpha: 0.4)
+        emptyLabel.alignment = .center
+        emptyLabel.maximumNumberOfLines = 3
+        emptyLabel.stringValue = "还没有剪藏的待办。\n复制一段文字 → 拖到猫身上（或按 ⌃⌥T）→ 选「存成待办」，这里就会出现。"
+        addSubview(emptyLabel)
+    }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width, h = bounds.height
+        clockCard.frame = NSRect(x: 28, y: 26, width: 400, height: 150)
+        clockLabel.frame = NSRect(x: 22, y: 22, width: 356, height: 68)
+        dateLabel.frame = NSRect(x: 24, y: 100, width: 356, height: 22)
+
+        cdCard.frame = NSRect(x: 28, y: 196, width: 400, height: 262)
+        cdTitle.frame = NSRect(x: 22, y: 20, width: 356, height: 20)
+        cdLabel.frame = NSRect(x: 22, y: 46, width: 356, height: 58)
+        for (i, b) in cdButtons.enumerated() {
+            b.frame = NSRect(x: 22 + CGFloat(i) * 88, y: 118, width: 80, height: 28)
+        }
+        cancelBtn.frame = NSRect(x: 22, y: 156, width: 80, height: 28)
+        cdHint.frame = NSRect(x: 22, y: 198, width: 356, height: 44)
+
+        let rightX: CGFloat = 456
+        let rightW = max(300, w - rightX - 28)
+        headerLabel.frame = NSRect(x: rightX, y: 30, width: max(120, rightW - 240), height: 24)
+        openNoteBtn.frame = NSRect(x: w - 28 - 152, y: 26, width: 152, height: 28)
+        refreshBtn.frame = NSRect(x: w - 28 - 152 - 8 - 64, y: 26, width: 64, height: 28)
+        scroll.frame = NSRect(x: rightX, y: 68, width: rightW, height: max(120, h - 68 - 24))
+        emptyLabel.frame = NSRect(x: rightX, y: 130, width: rightW, height: 76)
+        if abs(laidOutWidth - rightW) > 0.5 { layoutRows(width: rightW) }
+    }
+
+    // MARK: - 数据
+
+    func reload() {
+        todos = FDIdle.shared.allTodos()
+        if let k = selectedKey, !todos.contains(where: { FDDone.key($0) == k }) { selectedKey = nil }
+        if selectedKey == nil { selectedKey = todos.first.map { FDDone.key($0) } }
+        rebuildRows()
+        headerLabel.stringValue = "剪藏待办 · \(todos.count) 条"
+        emptyLabel.isHidden = !todos.isEmpty
+        scroll.isHidden = todos.isEmpty
+        tick()
+    }
+
+    private func rebuildRows() {
+        rows.values.forEach { $0.removeFromSuperview() }
+        rows = [:]
+        for t in todos {
+            let r = MPTodoRow(todo: t)
+            let k = r.key
+            r.onDone = { [weak self] in
+                FDDone.mark(t)
+                FDDone.closeSource(t)
+                FDIdle.shared.invalidateCaches()
+                self?.reload()
+            }
+            r.onOpen = { [weak self] in self?.openRel(t.noteRel) }
+            r.onSelect = { [weak self] in self?.select(k) }
+            r.onClock = { [weak self] in
+                FDTodoClock.shared.toggle(t, minutes: 25)
+                self?.tick()
+            }
+            doc.addSubview(r)
+            rows[k] = r
+        }
+        let w = scroll.frame.width > 0 ? scroll.frame.width : max(300, bounds.width - 484)
+        layoutRows(width: w)
+    }
+
+    private func layoutRows(width: CGFloat) {
+        laidOutWidth = width
+        doc.frame = NSRect(x: 0, y: 0, width: width, height: max(CGFloat(rows.count) * 44 + 6, 10))
+        for (i, t) in todos.enumerated() {
+            rows[FDDone.key(t)]?.frame = NSRect(x: 0, y: CGFloat(i) * 44, width: width, height: 40)
+        }
+        applySelection()
+    }
+
+    private func select(_ key: String) {
+        selectedKey = key
+        applySelection()
+        tick()
+    }
+
+    private func applySelection() {
+        for (k, r) in rows { r.setSelected(k == selectedKey) }
+    }
+
+    // MARK: - 倒计时
+
+    private func startCountdown(minutes: Int) {
+        guard let k = selectedKey, let t = todos.first(where: { FDDone.key($0) == k }) else {
+            NSSound.beep()
+            return
+        }
+        FDTodoClock.shared.start(t, minutes: minutes)
+        tick()
+    }
+
+    private func cancelCountdown() {
+        if let k = selectedKey, FDTodoClock.shared.entry(k) != nil {
+            FDTodoClock.shared.cancel(key: k)
+        } else if let first = FDTodoClock.shared.active.first {
+            FDTodoClock.shared.cancel(key: first.key)
+        }
+        tick()
+    }
+
+    // MARK: - 每秒刷新
+
+    private func tick() {
+        let now = Date()
+        let tf = DateFormatter()
+        tf.locale = Locale(identifier: "en_US_POSIX")
+        tf.dateFormat = "HH:mm:ss"
+        clockLabel.stringValue = tf.string(from: now)
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "zh_CN")
+        df.dateFormat = "yyyy年M月d日 EEEE"
+        dateLabel.stringValue = df.string(from: now)
+
+        var shown: FDTodoClock.Entry?
+        if let k = selectedKey, let e = FDTodoClock.shared.entry(k) { shown = e }
+        else { shown = FDTodoClock.shared.active.first }
+        if let e = shown, let rem = FDTodoClock.shared.remaining(e.key) {
+            cdLabel.stringValue = FDTodoClock.fmt(rem)
+            cdLabel.textColor = rem < 60 ? .systemOrange : green
+            cdTitle.stringValue = "倒计时 · " + e.text
+        } else {
+            cdLabel.stringValue = "--:--"
+            cdLabel.textColor = NSColor(white: 1, alpha: 0.3)
+            cdTitle.stringValue = todos.isEmpty ? "倒计时 · 先记一条待办" : "倒计时 · 点一条待办，再点下面的分钟数"
+        }
+        for (k, r) in rows { r.setRemaining(FDTodoClock.shared.remaining(k)) }
+    }
+
+    // MARK: - 打开笔记
+
+    private func openClipNote() {
+        let f = FDClip.vaultInbox.appendingPathComponent("剪藏待办.md")
+        let rel = f.path.replacingOccurrences(of: MPIndex.vault.path + "/", with: "")
+        openRel(rel)
+    }
+
+    private func openRel(_ rel: String) {
+        guard !rel.isEmpty else { return }
+        var c = URLComponents()
+        c.scheme = "obsidian"
+        c.host = "open"
+        c.queryItems = [
+            URLQueryItem(name: "vault", value: FD.vault.lastPathComponent),
+            URLQueryItem(name: "file", value: rel.replacingOccurrences(of: ".md", with: ""))
+        ]
+        if let u = c.url { NSWorkspace.shared.open(u) }
+    }
+}

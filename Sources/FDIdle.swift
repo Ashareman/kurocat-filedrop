@@ -1,6 +1,11 @@
 //
 //  FDIdle.swift
-//  键盘空闲 N 分钟后，从知识库里挑几条没勾的待办递过来。
+//  待办：只认「剪藏待办」（你自己点「存成待办」收进来的）。知识库笔记里的待办不再展示。
+//
+//  豆包（办公模式）· 2026-12-11 改：
+//  · 只保留剪藏待办（知识库 / 生活清单 / 飞书任务都不再进列表，飞书多维表格也只同步剪藏的）
+//  · 扫待办改成同步只读「00_收件箱/剪藏待办.md」，修掉「明明有待办却提示空」（以前是后台重建、先返回空缓存）
+//  · 卡片跟着猫走（reposition 由渲染循环每帧调用）；每行可起 25 分钟倒计时
 //
 
 import AppKit
@@ -61,6 +66,7 @@ enum FDDone {
         cache = all().union([key(t)])
         loadedAt = Date()
         FDIdle.shared.invalidateCaches()
+        FDTodoClock.shared.cancel(key: key(t))
     }
 
     /// 顺手把源头也勾掉：知识库笔记 / 生活清单
@@ -99,8 +105,6 @@ final class FDIdle {
 
     /// 豆包（办公模式）· 2026-12-10：飞书接入用 —— 已转办给别人的待办不再进列表
     static var filterOut: ((FDTodo) -> Bool)?
-    /// 豆包（办公模式）· 2026-12-10：飞书多维表格里直接加的待办
-    static var extraTodos: (() -> [FDTodo])?
 
     private var lastKeyAt = Date()
     private var armed = true          // 本轮闲置是否还没提示过
@@ -150,15 +154,13 @@ final class FDIdle {
 
     /// 启动时先热一把，免得第一次弹卡片是空的
     func warmUp() {
-        let v = MPIndex.vault
-        let exists = FileManager.default.fileExists(atPath: v.path)
-        FD.log("待办源：\(v.path)（\(exists ? "存在" : "不存在")）")
+        let f = FDClip.vaultInbox.appendingPathComponent("剪藏待办.md")
+        let exists = FileManager.default.fileExists(atPath: f.path)
+        FD.log("待办源：\(f.path)（\(exists ? "存在" : "不存在")）")
         _ = scanTodos()
-        _ = scanFeishu()
-        _ = scanLife()
     }
 
-    /// 勾掉一条之后要让三个缓存都失效，否则卡片还显示旧的
+    /// 勾掉一条之后要让缓存失效，否则卡片还显示旧的
     func invalidateCaches() {
         lifeCache = []; lifeAt = .distantPast
         feishuCache = []; feishuAt = .distantPast
@@ -168,37 +170,82 @@ final class FDIdle {
     /// 手动要一次（菜单里点）
     func fireNow() { onIdle?(scanTodos()) }
 
-    // MARK: 扫待办
+    // MARK: 扫待办（只认剪藏）
 
-    private var todoBuilding = false
+    private static let todoRe = try! NSRegularExpression(pattern: #"^[ \t]*[-*][ \t]+\[[ ]\][ \t]+(\S.{2,})"#,
+                                                         options: [.anchorsMatchLines])
 
-    /// 不在主线程扫库：过期就后台重建，本次先返回旧结果
+    /// 同步扫：只读「00_收件箱」里文件名带「剪藏待办」的笔记，毫秒级，不会出现「先返回空缓存」
     func scanTodos() -> [FDTodo] {
-        if Date().timeIntervalSince(cachedAt) < 180, !cachedTodos.isEmpty { return cachedTodos }
-        guard !todoBuilding else { return cachedTodos }
-        todoBuilding = true
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            let out = FDIdle.scanVault()
-            DispatchQueue.main.async {
-                self?.cachedTodos = out
-                self?.cachedAt = Date()
-                self?.todoBuilding = false
-            }
-        }
-        return cachedTodos
+        if Date().timeIntervalSince(cachedAt) < 1.5, !cachedTodos.isEmpty { return cachedTodos }
+        let out = FDIdle.scanClips()
+        cachedTodos = out
+        cachedAt = Date()
+        return out
     }
 
-    /// 纯扫描，可在后台跑
+    /// 全部剪藏待办（思维宫殿的待办页用）
+    func allTodos() -> [FDTodo] { scanTodos() }
+
+    static func scanClips() -> [FDTodo] {
+        let fm = FileManager.default
+        let vault = MPIndex.vault
+        let inbox = FDClip.vaultInbox
+        guard let en = fm.enumerator(at: inbox,
+                                     includingPropertiesForKeys: [.contentModificationDateKey],
+                                     options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
+        var out: [FDTodo] = []
+        for case let u as URL in en {
+            guard u.pathExtension.lowercased() == "md", u.lastPathComponent.contains("剪藏待办") else { continue }
+            guard let text = try? String(contentsOf: u, encoding: .utf8) else { continue }
+            let mtime = (try? u.resourceValues(forKeys: [.contentModificationDateKey])
+                .contentModificationDate) ?? .distantPast
+            let rel = u.path.replacingOccurrences(of: vault.path + "/", with: "")
+            out += parse(text: text,
+                         rel: rel,
+                         title: u.deletingPathExtension().lastPathComponent,
+                         mtime: mtime,
+                         source: "剪藏")
+        }
+        return out
+    }
+
+    /// 把一篇笔记里的 `- [ ] xxx` 解析成待办；已完成 / 被过滤掉的不返回
+    static func parse(text: String, rel: String, title: String, mtime: Date, source: String, limit: Int = 400) -> [FDTodo] {
+        let ns = text as NSString
+        var out: [FDTodo] = []
+        todoRe.enumerateMatches(in: text, range: NSRange(location: 0, length: ns.length)) { m, _, stop in
+            guard let m else { return }
+            var s = ns.substring(with: m.range(at: 1))
+            s = s.replacingOccurrences(of: #"\[\[([^\]\|]+)(\|[^\]]+)?\]\]"#, with: "$1",
+                                       options: .regularExpression)
+            s = s.replacingOccurrences(of: "**", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            if s.count > 4 {
+                var cand = FDTodo(text: s, noteRel: rel, noteTitle: title, modified: mtime)
+                cand.source = source
+                if !FDDone.isDone(cand), FDIdle.filterOut?(cand) != true { out.append(cand) }
+            }
+            if out.count >= limit { stop.pointee = true }
+        }
+        return out
+    }
+
+    /// 只给剪藏待办，按笔记里的先后顺序
+    func pick(_ n: Int = 3) -> [FDTodo] {
+        Array(scanTodos().prefix(n))
+    }
+
+    // MARK: 旧来源（已不进待办列表，只留给自检与旧脚本）
+
+    /// 全库扫（慢）：只留给 `--lark-todos-keys` 之类的自检，列表与同步都不再用
     static func scanVault() -> [FDTodo] {
         let fm = FileManager.default
         let vault = MPIndex.vault
         guard let en = fm.enumerator(at: vault,
                                      includingPropertiesForKeys: [.contentModificationDateKey],
                                      options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
-        let re = try! NSRegularExpression(pattern: #"^[ \t]*[-*][ \t]+\[[ ]\][ \t]+(\S.{2,})"#,
-                                         options: [.anchorsMatchLines])
         var out: [FDTodo] = []
-
         for case let u as URL in en {
             guard u.pathExtension.lowercased() == "md" else { continue }
             let p = u.path
@@ -209,68 +256,15 @@ final class FDIdle {
             let mtime = (try? u.resourceValues(forKeys: [.contentModificationDateKey])
                 .contentModificationDate) ?? .distantPast
             let rel = p.replacingOccurrences(of: vault.path + "/", with: "")
-            let title = u.deletingPathExtension().lastPathComponent
-
-            let ns = text as NSString
-            re.enumerateMatches(in: text, range: NSRange(location: 0, length: ns.length)) { m, _, stop in
-                guard let m else { return }
-                var s = ns.substring(with: m.range(at: 1))
-                s = s.replacingOccurrences(of: #"\[\[([^\]\|]+)(\|[^\]]+)?\]\]"#, with: "$1",
-                                           options: .regularExpression)
-                s = s.replacingOccurrences(of: "**", with: "")
-                    .trimmingCharacters(in: .whitespaces)
-                if s.count > 4 {
-                    var cand = FDTodo(text: s, noteRel: rel, noteTitle: title, modified: mtime)
-                    if rel.contains("剪藏待办") { cand.source = "剪藏" }
-                    if !FDDone.isDone(cand), FDIdle.filterOut?(cand) != true { out.append(cand) }
-                }
-                if out.count >= 400 { stop.pointee = true }
-            }
+            out += parse(text: text,
+                         rel: rel,
+                         title: u.deletingPathExtension().lastPathComponent,
+                         mtime: mtime,
+                         source: rel.contains("剪藏待办") ? "剪藏" : "知识库")
+            if out.count >= 400 { break }
         }
         out.sort { $0.modified > $1.modified }
         return out
-    }
-
-    /// 混着来：飞书/任务最多两条，生活清单一条，知识库补齐
-    func pick(_ n: Int = 3) -> [FDTodo] {
-        let feishu = scanFeishu()
-        var out: [FDTodo] = []
-
-        // 1. 你自己点「存成待办」收进来的最优先（可以同一条笔记出多条）
-        let clips = scanTodos().filter { $0.source == "剪藏" }
-        out += clips.prefix(min(2, n))
-        if out.count >= n { return Array(out.prefix(n)) }
-
-        // 1.5 飞书多维表格里直接加的
-        if let extra = FDIdle.extraTodos?(), let first = extra.first, out.count < n { out.append(first) }
-        if out.count >= n { return Array(out.prefix(n)) }
-
-        // 2. 飞书任务
-        if out.count < n { out += feishu.filter { $0.source == "任务" }.prefix(1) }
-        // 3. 群里 @ 到的
-        if out.count < n { out += feishu.filter { $0.source == "飞书" }.prefix(1) }
-        if out.count >= n { return Array(out.prefix(n)) }
-
-        // 4. 生活类补一条
-        if let life = scanLife().first, out.count < n { out.append(life) }
-        if out.count >= n { return Array(out.prefix(n)) }
-
-        // 知识库补齐，优先非工作目录
-        let prefs = ["06_培训与分享", "05_竞品与选型", "00_收件箱"]
-        var pool = scanTodos()
-        pool.sort { a, b in
-            let pa = prefs.firstIndex { a.noteRel.hasPrefix($0) } ?? 99
-            let pb = prefs.firstIndex { b.noteRel.hasPrefix($0) } ?? 99
-            return pa < pb
-        }
-        var seen = Set<String>()
-        for t in pool {
-            if out.count >= n { break }
-            if seen.contains(t.noteRel) { continue }
-            seen.insert(t.noteRel)
-            out.append(t)
-        }
-        return Array(out.prefix(n))
     }
 
     /// 生活清单：~/.filedrop/life-todos.md，自己随手加，格式就是 "- [ ] 内容"
@@ -302,7 +296,7 @@ final class FDIdle {
         return out
     }
 
-    // MARK: 飞书
+    // MARK: 飞书（旧脚本生成的文件）
 
     private var feishuCache: [FDTodo] = []
     private var feishuAt = Date.distantPast
@@ -345,33 +339,43 @@ final class FDIdle {
 final class FDTodoPanel: NSObject {
     private var panel: NSPanel?
     private var rows: [FDTodo] = []
+    private var rowViews: [FDTodoRow] = []
     private var hideWork: DispatchWorkItem?
+    private var lastRowRefresh = Date.distantPast
 
     static let w: CGFloat = 400
 
     var onOpen: ((FDTodo) -> Void)?
+    /// 点 ⏱：起 / 取消 25 分钟倒计时
+    var onClock: ((FDTodo) -> Void)?
 
-    func show(_ todos: [FDTodo], near anchor: NSRect, keepTimer: Bool = false) {
+    /// keepTimer = true 时不自动收起（手动叫出来的）；title 传 nil 用默认标题
+    func show(_ todos: [FDTodo], near anchor: NSRect, keepTimer: Bool = false, title: String? = nil) {
         hideWork?.cancel()
         rows = todos
         lastAnchor = anchor
         if panel == nil { build() }
         guard let panel, let root = panel.contentView else { return }
         root.subviews.forEach { $0.removeFromSuperview() }
+        rowViews.removeAll()
 
         let headH: CGFloat = 42
         let rowH: CGFloat = 44
         let footH: CGFloat = 26
         let h = headH + CGFloat(max(todos.count, 1)) * rowH + footH
 
-        let head = NSTextField(labelWithString: todos.isEmpty ? "歇了一会儿" : "歇了 \(FDIdle.shared.minutes) 分钟，这几件还挂着")
+        let defaultHead = todos.isEmpty
+            ? "剪藏待办"
+            : (keepTimer ? "待办 · 剪藏" : "歇了 \(FDIdle.shared.minutes) 分钟，这几件还挂着")
+        let head = NSTextField(labelWithString: title ?? defaultHead)
         head.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
         head.textColor = NSColor(white: 1, alpha: 0.92)
-        head.frame = NSRect(x: 16, y: h - 30, width: FDTodoPanel.w - 32, height: 18)
+        head.lineBreakMode = .byTruncatingTail
+        head.frame = NSRect(x: 16, y: h - 30, width: FDTodoPanel.w - 50, height: 18)
         root.addSubview(head)
 
         if todos.isEmpty {
-            let e = NSTextField(labelWithString: "库里没找到没勾的待办。要么都干完了，要么该写点新东西了。")
+            let e = NSTextField(labelWithString: "剪藏待办里没有没勾的。复制内容后点「存成待办」，或按 ⌃⌥T 直接记一条。")
             e.font = NSFont.systemFont(ofSize: 11.5)
             e.textColor = NSColor(white: 1, alpha: 0.55)
             e.lineBreakMode = .byWordWrapping
@@ -387,7 +391,9 @@ final class FDTodoPanel: NSObject {
                     self?.hide()
                 }
                 btn.onComplete = { [weak self] in self?.complete(t) }
+                btn.onClock = { [weak self] in self?.onClock?(t) }
                 root.addSubview(btn)
+                rowViews.append(btn)
             }
         }
 
@@ -402,7 +408,7 @@ final class FDTodoPanel: NSObject {
         closeBtn.action = #selector(closeTapped)
         root.addSubview(closeBtn)
 
-        let foot = NSTextField(labelWithString: "点左边方框＝做完了 · 点文字＝跳过去 · 敲键盘收起")
+        let foot = NSTextField(labelWithString: "点方框＝做完了 · 点文字＝跳过去 · 点 ⏱＝25 分钟倒计时（再点取消）")
         foot.font = NSFont.systemFont(ofSize: 10)
         foot.textColor = NSColor(white: 1, alpha: 0.32)
         foot.frame = NSRect(x: 16, y: 8, width: FDTodoPanel.w - 32, height: 14)
@@ -412,20 +418,28 @@ final class FDTodoPanel: NSObject {
         place(anchor: anchor)
         panel.orderFrontRegardless()
 
-        // 跟着猫走：猫被拖动或自动游走时，卡片同步移动
+        // 兜底跟随（渲染循环暂停时也能跟上）
         followTimer?.invalidate()
-        followTimer = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in
-            guard let self, let p = self.panel, p.isVisible else { return }
-            guard let a = self.anchorProvider?(), a != .zero else { return }
-            self.lastAnchor = a
-            self.place(anchor: a)
-        }
+        followTimer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.reposition() }
         if let t = followTimer { RunLoop.main.add(t, forMode: .common) }
 
         if !keepTimer {
             let w = DispatchWorkItem { [weak self] in self?.hide() }
             hideWork = w
             DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: w)
+        }
+    }
+
+    /// 跟着猫走：AppDelegate 的渲染循环每帧调一次；有倒计时在跑时每秒刷新一次行
+    func reposition() {
+        guard let p = panel, p.isVisible else { return }
+        if let a = anchorProvider?(), a != .zero {
+            lastAnchor = a
+            place(anchor: a)
+        }
+        if FDTodoClock.shared.hasActive, Date().timeIntervalSince(lastRowRefresh) >= 1 {
+            lastRowRefresh = Date()
+            rowViews.forEach { $0.needsDisplay = true }
         }
     }
 
@@ -516,7 +530,9 @@ final class FDTodoRow: NSView {
     private var hover = false { didSet { needsDisplay = true } }
     var onTap: (() -> Void)?
     var onComplete: (() -> Void)?
+    var onClock: (() -> Void)?
     private var overBox = false { didSet { needsDisplay = true } }
+    private var overClock = false { didSet { needsDisplay = true } }
 
     init(frame: NSRect, todo: FDTodo, index: Int) {
         self.todo = todo
@@ -540,16 +556,26 @@ final class FDTodoRow: NSView {
         NSRect(x: 8, y: bounds.midY - 9, width: 18, height: 18)
     }
 
+    /// 右下角：倒计时（正在跑）或「⏱ 25′」起计时入口
+    private func clockRect() -> NSRect {
+        NSRect(x: bounds.maxX - 76, y: bounds.midY - 16, width: 68, height: 18)
+    }
+
     override func mouseEntered(with event: NSEvent) { hover = true }
-    override func mouseExited(with event: NSEvent) { hover = false; overBox = false }
+    override func mouseExited(with event: NSEvent) { hover = false; overBox = false; overClock = false }
 
     override func mouseMoved(with event: NSEvent) {
-        overBox = boxRect().contains(convert(event.locationInWindow, from: nil))
+        let p = convert(event.locationInWindow, from: nil)
+        overBox = boxRect().contains(p)
+        overClock = clockRect().contains(p)
     }
 
     override func mouseUp(with event: NSEvent) {
-        if boxRect().contains(convert(event.locationInWindow, from: nil)) {
+        let p = convert(event.locationInWindow, from: nil)
+        if boxRect().contains(p) {
             onComplete?()
+        } else if clockRect().contains(p) {
+            onClock?()
         } else {
             onTap?()
         }
@@ -613,7 +639,7 @@ final class FDTodoRow: NSView {
             .draw(at: NSPoint(x: 32, y: bounds.midY - 2))
 
         var n = todo.noteTitle
-        let noteRoom = hasBadge ? bounds.width - 96 : bounds.width - 44
+        let noteRoom = bounds.width - 118          // 右下角留给倒计时
         while n.count > 4 {
             let w = NSAttributedString(string: n, attributes: [.font: NSFont.systemFont(ofSize: 9.5)]).size().width
             if w <= noteRoom { break }
@@ -628,7 +654,7 @@ final class FDTodoRow: NSView {
             .draw(at: NSPoint(x: 32, y: bounds.midY - 16))
 
         // 右上角标来源
-        if todo.source != "知识库" {
+        if hasBadge {
             let label = todo.source
             let tag = NSRect(x: bounds.maxX - 38, y: bounds.midY + 3, width: 32, height: 14)
             let color: NSColor = label == "飞书" ? NSColor(srgbRed: 0.20, green: 0.42, blue: 0.95, alpha: 0.9)
@@ -644,6 +670,30 @@ final class FDTodoRow: NSView {
             let s = NSAttributedString(string: label, attributes: t)
             let bb = s.boundingRect(with: tag.size, options: .usesLineFragmentOrigin)
             s.draw(at: NSPoint(x: tag.midX - bb.width / 2, y: tag.midY - bb.height / 2))
+        }
+
+        // 右下角：倒计时
+        let cr = clockRect()
+        let key = FDDone.key(todo)
+        if let rem = FDTodoClock.shared.remaining(key) {
+            let pill = NSBezierPath(roundedRect: cr, xRadius: 6, yRadius: 6)
+            NSColor.systemOrange.withAlphaComponent(overClock ? 0.32 : 0.2).setFill()
+            pill.fill()
+            let s = NSAttributedString(string: "⏱ " + FDTodoClock.fmt(rem),
+                                       attributes: [
+                                        .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold),
+                                        .foregroundColor: NSColor.systemOrange
+                                       ])
+            let bb = s.boundingRect(with: cr.size, options: .usesLineFragmentOrigin)
+            s.draw(at: NSPoint(x: cr.midX - bb.width / 2, y: cr.midY - bb.height / 2))
+        } else if hover {
+            let s = NSAttributedString(string: "⏱ 25′",
+                                       attributes: [
+                                        .font: NSFont.systemFont(ofSize: 10),
+                                        .foregroundColor: NSColor(white: 1, alpha: overClock ? 0.8 : 0.4)
+                                       ])
+            let bb = s.boundingRect(with: cr.size, options: .usesLineFragmentOrigin)
+            s.draw(at: NSPoint(x: cr.midX - bb.width / 2, y: cr.midY - bb.height / 2))
         }
     }
 }

@@ -400,6 +400,13 @@ final class FDClipBubble {
         if !panel.frame.equalTo(target) { panel.setFrame(target, display: false) }
     }
 
+    /// 豆包（办公模式）· 2026-12-11：跟着猫走（渲染循环每帧调一次，拖猫时不掉队）
+    func reposition() {
+        guard let p = panel, p.isVisible else { return }
+        guard let a = anchorProvider?(), a != .zero else { return }
+        place(a)
+    }
+
     private func actionButton(_ title: String, x: CGFloat, y: CGFloat, w: CGFloat, accent: NSColor) -> NSButton {
         let b = NSButton(title: title, target: nil, action: nil)
         b.isBordered = false
