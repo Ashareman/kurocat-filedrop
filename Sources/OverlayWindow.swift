@@ -1227,12 +1227,77 @@ final class CatCanvasView: NSView {
 
     // MARK: - Toast API (hourly announcement pill)
 
+    // 豆包（办公模式）· 2026-12-11：提示条排版（长文案折行，宽度不超过猫画布）
+    private static let toastPadX: CGFloat = 20
+    private static let toastPadY: CGFloat = 13
+    private static let toastMaxLines: CGFloat = 4
+    private var toastCache: (text: String, attr: NSAttributedString, size: CGSize, wrapped: Bool)?
+    private var toastHoldNow: Double = 4.2
+
+    /// 一行放得下就单行（和原来一样 18pt）；放不下就折行（14pt，最多 4 行，再多截断加省略号）
+    private static func toastLayout(_ text: String) -> (attr: NSAttributedString, size: CGSize, wrapped: Bool) {
+        let single = NSFont.systemFont(ofSize: 18, weight: .semibold)
+        let multi = NSFont.systemFont(ofSize: 14, weight: .semibold)
+        let maxTextW = CatPhysics.canvasSize.width - 12 - toastPadX * 2
+        let wrapped = (text as NSString).size(withAttributes: [.font: single]).width > maxTextW
+        let font = wrapped ? multi : single
+        // 豆包（办公模式）· 2026-12-11：带「 · 」的长文案先在分隔处断行（标题一行、详情另起一行），不把词拆开
+        let body = wrapped ? text.replacingOccurrences(of: " · ", with: "\n") : text
+        let para = NSMutableParagraphStyle()
+        para.alignment = .center
+        para.lineBreakMode = .byWordWrapping
+        let attr = NSAttributedString(string: body, attributes: [
+            .font: font,
+            .foregroundColor: NSColor.white,
+            .paragraphStyle: para
+        ])
+        if !wrapped {
+            let s = attr.size()
+            return (attr, CGSize(width: ceil(s.width), height: ceil(s.height)), false)
+        }
+        let lineH = ceil(font.ascender - font.descender + font.leading)
+        let opts: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine]
+        var size = attr.boundingRect(with: CGSize(width: maxTextW, height: lineH * toastMaxLines),
+                                     options: opts, context: nil).size
+        size.width = ceil(min(size.width, maxTextW))
+        size.height = ceil(min(size.height, lineH * toastMaxLines))
+        return (attr, size, true)
+    }
+
+    private func toastLayoutCached(_ text: String) -> (attr: NSAttributedString, size: CGSize, wrapped: Bool) {
+        if let c = toastCache, c.text == text { return (c.attr, c.size, c.wrapped) }
+        let l = Self.toastLayout(text)
+        toastCache = (text, l.attr, l.size, l.wrapped)
+        return l
+    }
+
     func showToast(text: String) {
         toastText = text
         toastPhase = 0
         toastProgress = 0
+        toastCache = nil
+        // 豆包（办公模式）· 2026-12-11：字多就多停一会儿（原来固定 4.2 秒）
+        toastHoldNow = toastHold + min(4.0, Double(text.count) / 18.0)
         onUserInteraction?()
         needsDisplay = true
+    }
+
+    /// 豆包（办公模式）· 2026-12-11：把提示条（完全显示时）连猫一起截成 PNG，自检用
+    @discardableResult
+    func debugToastShot(_ text: String, to path: String) -> String {
+        showToast(text: text)
+        toastProgress = 1
+        needsDisplay = true
+        let l = toastLayoutCached(text)
+        let desc = String(format: "%@ · 文字 %.0f×%.0f · 画布宽 %.0f · 停留 %.1f 秒",
+                          l.wrapped ? "折行" : "单行", l.size.width, l.size.height,
+                          CatPhysics.canvasSize.width, toastHoldNow)
+        guard let rep = bitmapImageRepForCachingDisplay(in: bounds) else { return desc + " · 截不了图" }
+        cacheDisplay(in: bounds, to: rep)
+        if let d = rep.representation(using: .png, properties: [:]) {
+            try? d.write(to: URL(fileURLWithPath: path))
+        }
+        return desc
     }
 
     /// Called every frame from the render loop. Returns true while toast is alive.
@@ -1243,10 +1308,10 @@ final class CatCanvasView: NSView {
 
         if toastPhase < toastFadeIn {
             toastProgress = CGFloat(toastPhase / toastFadeIn)
-        } else if toastPhase < toastFadeIn + toastHold {
+        } else if toastPhase < toastFadeIn + toastHoldNow {
             toastProgress = 1.0
-        } else if toastPhase < toastFadeIn + toastHold + toastFadeOut {
-            let fadeOutElapsed = toastPhase - (toastFadeIn + toastHold)
+        } else if toastPhase < toastFadeIn + toastHoldNow + toastFadeOut {
+            let fadeOutElapsed = toastPhase - (toastFadeIn + toastHoldNow)
             toastProgress = CGFloat(1.0 - fadeOutElapsed / toastFadeOut)
         } else {
             toastText = nil
@@ -1260,17 +1325,12 @@ final class CatCanvasView: NSView {
     private func drawToastPill(in ctx: CGContext, text: String, alpha: CGFloat) {
         guard alpha > 0.01 else { return }
 
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 18, weight: .semibold),
-            .foregroundColor: NSColor.white
-        ]
-        let attrStr = NSAttributedString(string: text, attributes: attrs)
-        let sz = attrStr.size()
-
-        let padX: CGFloat = 20
-        let padY: CGFloat = 13
-        let pillW = sz.width + padX * 2
-        let pillH = sz.height + padY * 2
+        // 豆包（办公模式）· 2026-12-11：长文案折行，宽度不超过猫画布；顶上放不下就往猫头上靠，不再被窗口裁掉
+        let (attrStr, textSize, wrapped) = toastLayoutCached(text)
+        let padX = wrapped ? 16 : Self.toastPadX
+        let padY = wrapped ? 10 : Self.toastPadY
+        let pillW = textSize.width + padX * 2
+        let pillH = textSize.height + padY * 2
 
         // Follow the cat's actual head center so toast stays above the head
         // during scruff-drag, lie-down, sleep, and other pose transitions.
@@ -1279,13 +1339,14 @@ final class CatCanvasView: NSView {
         let headScale = skin.shape.headScale
         let headTopY = headCenter.y - 38.0 * headScale  // top of cat face ellipse
 
+        let topLimit = -CatCanvasView.contentTopInset + 6
         let rect = CGRect(
-            x: headCenter.x - pillW / 2,
-            y: headTopY - pillH - 60,
+            x: min(max(headCenter.x - pillW / 2, 6), CatPhysics.canvasSize.width - pillW - 6),
+            y: max(headTopY - pillH - 60, topLimit),
             width: pillW,
             height: pillH
         )
-        let cornerRadius = rect.height / 2
+        let cornerRadius = wrapped ? min(16, rect.height / 2) : rect.height / 2
 
         ctx.saveGState()
         ctx.setAlpha(max(0, min(1, alpha)))
@@ -1302,15 +1363,21 @@ final class CatCanvasView: NSView {
         ctx.setStrokeColor(NSColor(calibratedWhite: 0.45, alpha: 0.55).cgColor)
         ctx.setLineWidth(1.0)
         let inner = rect.insetBy(dx: 0.5, dy: 0.5)
-        let innerPath = CGPath(roundedRect: inner, cornerWidth: cornerRadius - 0.5,
-                               cornerHeight: cornerRadius - 0.5, transform: nil)
+        let innerPath = CGPath(roundedRect: inner, cornerWidth: max(0, cornerRadius - 0.5),
+                               cornerHeight: max(0, cornerRadius - 0.5), transform: nil)
         ctx.addPath(innerPath)
         ctx.strokePath()
 
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        let textY = rect.midY - sz.height / 2
-        attrStr.draw(at: CGPoint(x: rect.midX - sz.width / 2, y: textY))
+        if wrapped {
+            let opts: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine]
+            attrStr.draw(with: CGRect(x: rect.midX - textSize.width / 2, y: rect.midY - textSize.height / 2,
+                                       width: textSize.width, height: textSize.height),
+                         options: opts, context: nil)
+        } else {
+            attrStr.draw(at: CGPoint(x: rect.midX - textSize.width / 2, y: rect.midY - textSize.height / 2))
+        }
         NSGraphicsContext.restoreGraphicsState()
 
         ctx.restoreGState()

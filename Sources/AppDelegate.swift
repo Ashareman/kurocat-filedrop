@@ -197,11 +197,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 复制东西时猫头冒💡
         clipBubble.onSave = { text in
             let rel = FDClip.saveToVault(text)
+            // 豆包（办公模式）· 2026-12-11：提示条改成会折行，路径整条显示
             self.overlayWindow.catView.showToast(text: "已收进知识库 · \(rel)")
         }
         clipBubble.onTodo = { text in
             let one = FDClip.saveAsTodo(text)
-            self.overlayWindow.catView.showToast(text: "已存成待办 · \(one.prefix(18))")
+            // 豆包（办公模式）· 2026-12-11：待办内容整条显示（原来只露前 18 个字）
+            self.overlayWindow.catView.showToast(text: "已存成待办 · \(one)")
         }
         clipBubble.onAsk = { text in
             MindPalace.shared.openSearch(text)
@@ -241,7 +243,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         FDHotkeys.shared.install()
         FDQuickTodoPanel.shared.onSave = { [weak self] text, withTimer in
             let one = FDClip.saveAsTodo(text)
-            var msg = "已存成待办 · \(one.prefix(18))"
+            // 豆包（办公模式）· 2026-12-11：待办内容整条显示（原来只露前 18 个字）
+            var msg = "已存成待办 · \(one)"
             if withTimer, let t = FDIdle.shared.scanTodos().first(where: { $0.text == one }) {
                 FDTodoClock.shared.start(t, minutes: 25)
                 msg = "已存成待办，25 分钟后提醒"

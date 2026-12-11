@@ -33,6 +33,19 @@ if let idx = CommandLine.arguments.firstIndex(of: "--glass-shot"),
     exit(0)
 }
 
+// 豆包（办公模式）· 2026-12-11：提示条截图   KuroCat --toast-shot /tmp/t.png "已收进知识库 · 00_收件箱/剪藏-2026-12-11.md"
+if let idx = CommandLine.arguments.firstIndex(of: "--toast-shot"),
+   idx + 1 < CommandLine.arguments.count {
+    let path = CommandLine.arguments[idx + 1]
+    let text = (idx + 2 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 2] : "已收进知识库 · 00_收件箱/剪藏-2026-12-11.md"
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let v = CatCanvasView(frame: NSRect(x: 0, y: 0, width: CatPhysics.canvasSize.width,
+                                        height: CatPhysics.canvasSize.height + CatCanvasView.contentTopInset))
+    print(v.debugToastShot(text, to: path))
+    exit(0)
+}
+
 // Support headless multi-pose preview rendering for visual verification
 // 调试：KuroCat --clip-shot /tmp/c.png "要问的内容"
 if let idx = CommandLine.arguments.firstIndex(of: "--clip-shot"),
