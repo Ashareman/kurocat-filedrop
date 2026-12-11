@@ -192,14 +192,13 @@ final class MPFolderGraph: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor(srgbRed: 0.055, green: 0.063, blue: 0.086, alpha: 1).setFill()
-        bounds.fill()
+        // 豆包（办公模式）· 2026-12-11：液态玻璃皮肤 —— 画布不再铺深色底，直接透出玻璃
         guard !roots.isEmpty else { return }
 
         for (i, r) in roots.enumerated() {
             let p = viewPoint(r.pos)
             let col = palette[i % palette.count]
-            NSColor(white: 1, alpha: hovered === r ? 0.5 : 0.14).setStroke()
+            (hovered === r ? MPG.text2 : MPG.text3.withAlphaComponent(0.55)).setStroke()
             for c in r.children {
                 let q = viewPoint(c.pos)
                 let l = NSBezierPath(); l.move(to: p); l.line(to: q)
@@ -215,10 +214,16 @@ final class MPFolderGraph: NSView {
                 let q = viewPoint(c.pos)
                 let rr = radius(c) * zoom
                 let hot = hovered === c
-                (hot ? col.blended(withFraction: 0.4, of: .white) ?? col : col.withAlphaComponent(0.85)).setFill()
+                let sh = NSShadow()
+                sh.shadowColor = NSColor(white: 0, alpha: 0.20)
+                sh.shadowOffset = NSSize(width: 0, height: -2)
+                sh.shadowBlurRadius = 5
+                sh.set()
+                (hot ? col.blended(withFraction: 0.35, of: .white) ?? col : col.withAlphaComponent(0.92)).setFill()
                 NSBezierPath(ovalIn: NSRect(x: q.x - rr, y: q.y - rr, width: rr * 2, height: rr * 2)).fill()
+                NSShadow().set()
                 if hot {
-                    NSColor.white.setStroke()
+                    MPG.text.setStroke()
                     let ring = NSBezierPath(ovalIn: NSRect(x: q.x - rr - 3, y: q.y - rr - 3,
                                                            width: rr * 2 + 6, height: rr * 2 + 6))
                     ring.lineWidth = 1.5; ring.stroke()
@@ -231,15 +236,21 @@ final class MPFolderGraph: NSView {
             }
             let p = viewPoint(r.pos)
             let rr = radius(r) * zoom
-            (hovered === r ? col.blended(withFraction: 0.5, of: .white) ?? col : col).setFill()
+            let sh = NSShadow()
+            sh.shadowColor = NSColor(white: 0, alpha: 0.24)
+            sh.shadowOffset = NSSize(width: 0, height: -3)
+            sh.shadowBlurRadius = 8
+            sh.set()
+            (hovered === r ? col.blended(withFraction: 0.35, of: .white) ?? col : col).setFill()
             NSBezierPath(ovalIn: NSRect(x: p.x - rr, y: p.y - rr, width: rr * 2, height: rr * 2)).fill()
+            NSShadow().set()
             drawLabel(r.name, at: CGPoint(x: p.x, y: p.y + rr + 5), size: 12.5, alpha: 0.95)
         }
 
         // 提示条
         let tip = NSAttributedString(string: "把右边的文件拖到节点上 = 改归到这里", attributes: [
             .font: NSFont.systemFont(ofSize: 11),
-            .foregroundColor: NSColor(white: 1, alpha: 0.35)
+            .foregroundColor: MPG.text3
         ])
         tip.draw(at: NSPoint(x: 18, y: bounds.maxY - 26))
     }
@@ -249,7 +260,7 @@ final class MPFolderGraph: NSView {
         if t.count > 12 { t = String(t.prefix(11)) + "…" }
         let s = NSAttributedString(string: t, attributes: [
             .font: NSFont.systemFont(ofSize: size),
-            .foregroundColor: NSColor(white: 1, alpha: alpha)
+            .foregroundColor: MPG.text.withAlphaComponent(alpha)
         ])
         let bb = s.boundingRect(with: NSSize(width: 240, height: 40), options: .usesLineFragmentOrigin)
         s.draw(at: CGPoint(x: p.x - bb.width / 2, y: p.y))
@@ -337,7 +348,7 @@ final class MPFilingList: NSView {
         if records.isEmpty {
             let t = NSTextField(labelWithString: "还没有归位记录。\n拖文件到猫身上，这里就会出现流水；\n判错了，拖到左边正确的节点上即可改判。")
             t.font = NSFont.systemFont(ofSize: 12)
-            t.textColor = NSColor(white: 1, alpha: 0.35)
+            t.textColor = MPG.text3
             t.frame = NSRect(x: 18, y: 22, width: max(bounds.width - 36, 200), height: 76)
             addSubview(t)
         }
@@ -366,13 +377,15 @@ final class MPFilingList: NSView {
     private func dragImage(_ text: String) -> NSImage {
         let img = NSImage(size: NSSize(width: 220, height: 28))
         img.lockFocus()
-        NSColor(srgbRed: 0.16, green: 0.20, blue: 0.28, alpha: 0.96).setFill()
-        NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: 220, height: 28), xRadius: 6, yRadius: 6).fill()
+        MPG.pill.setFill()
+        NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: 220, height: 28), xRadius: 14, yRadius: 14).fill()
+        MPG.line2.setStroke()
+        NSBezierPath(roundedRect: NSRect(x: 0.5, y: 0.5, width: 219, height: 27), xRadius: 13.5, yRadius: 13.5).stroke()
         let t = text.count > 24 ? String(text.prefix(23)) + "…" : text
         NSAttributedString(string: t, attributes: [
-            .font: NSFont.systemFont(ofSize: 11.5),
-            .foregroundColor: NSColor.white
-        ]).draw(at: NSPoint(x: 10, y: 8))
+            .font: MPG.font(11.5, .medium),
+            .foregroundColor: MPG.text
+        ]).draw(at: NSPoint(x: 12, y: 7))
         img.unlockFocus()
         return img
     }
@@ -456,32 +469,41 @@ final class MPFilingRow: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        if hover {
-            NSColor(white: 1, alpha: 0.06).setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
-        }
+        // 玻璃卡片：白底 62%，悬停更白并带一点投影
+        let card = NSBezierPath(roundedRect: bounds, xRadius: 14, yRadius: 14)
+        let sh = NSShadow()
+        sh.shadowColor = NSColor(white: 0, alpha: hover ? 0.12 : 0.06)
+        sh.shadowOffset = NSSize(width: 0, height: -3)
+        sh.shadowBlurRadius = hover ? 12 : 7
+        sh.set()
+        (hover ? MPG.cardHi : MPG.card).setFill()
+        card.fill()
+        NSShadow().set()
+        MPG.hair.setStroke()
+        card.lineWidth = 1
+        card.stroke()
+
         var name = FDTags.plainName(record.file)      // 标签行已经单独画了，名字里那截不重复显示
         if name.count > 26 { name = String(name.prefix(25)) + "…" }
         NSAttributedString(string: name, attributes: [
-            .font: NSFont.systemFont(ofSize: 12.5),
-            .foregroundColor: NSColor(white: 1, alpha: 0.9)
-        ]).draw(at: NSPoint(x: 10, y: bounds.maxY - 22))
+            .font: MPG.font(12.5, .medium),
+            .foregroundColor: MPG.text
+        ]).draw(at: NSPoint(x: 12, y: bounds.maxY - 22))
 
         NSAttributedString(string: record.to, attributes: [
-            .font: NSFont.systemFont(ofSize: 10.5),
-            .foregroundColor: NSColor(white: 1, alpha: 0.42)
-        ]).draw(at: NSPoint(x: 10, y: bounds.maxY - 36))
+            .font: MPG.font(10.5),
+            .foregroundColor: MPG.text2
+        ]).draw(at: NSPoint(x: 12, y: bounds.maxY - 36))
 
         // 标签行：琥珀色是你打的，蓝色是系统起的；没有标签时提示点一下就能加
-        var x: CGFloat = 10
+        var x: CGFloat = 12
         let y = bounds.maxY - 51
         if let e = FDTags.cached(URL(fileURLWithPath: record.fullPath)), !e.tags.isEmpty {
             for t in e.tags.prefix(6) {
                 let isUser = e.user.contains(t)
                 let s = NSAttributedString(string: "#" + t, attributes: [
                     .font: NSFont.systemFont(ofSize: 10),
-                    .foregroundColor: isUser ? FDTheme.accent.withAlphaComponent(0.92)
-                                             : NSColor(srgbRed: 0.45, green: 0.78, blue: 0.95, alpha: 0.78)
+                    .foregroundColor: isUser ? MPG.accent : MPG.cyan
                 ])
                 let w = s.size().width
                 if x + w > bounds.maxX - 44 { break }
@@ -491,23 +513,23 @@ final class MPFilingRow: NSView {
         } else if hover {
             NSAttributedString(string: "＋ 标签", attributes: [
                 .font: NSFont.systemFont(ofSize: 10),
-                .foregroundColor: NSColor(white: 1, alpha: 0.3)
-            ]).draw(at: NSPoint(x: 10, y: y))
+                .foregroundColor: MPG.text3
+            ]).draw(at: NSPoint(x: 12, y: y))
         }
 
         // 来源角标
         let label = record.source.isEmpty ? "—" : record.source
-        let color: NSColor = label == "AI" ? .systemBlue
-                          : label == "手动" ? .systemPurple
-                          : label == "纠正" ? .systemOrange
-                          : NSColor(white: 1, alpha: 0.22)
+        let color: NSColor = label == "AI" ? MPG.accent
+                          : label == "手动" ? MPG.violet
+                          : label == "纠正" ? MPG.amber
+                          : MPG.text3
         let w: CGFloat = label.count > 2 ? 34 : 26
-        let tag = NSRect(x: bounds.maxX - w - 8, y: bounds.maxY - 26, width: w, height: 15)
-        color.setFill()
-        NSBezierPath(roundedRect: tag, xRadius: 4, yRadius: 4).fill()
+        let tag = NSRect(x: bounds.maxX - w - 10, y: bounds.maxY - 27, width: w, height: 16)
+        color.withAlphaComponent(0.14).setFill()
+        NSBezierPath(roundedRect: tag, xRadius: 8, yRadius: 8).fill()
         let s = NSAttributedString(string: label, attributes: [
-            .font: NSFont.systemFont(ofSize: 8.5, weight: .medium),
-            .foregroundColor: NSColor.white
+            .font: MPG.font(9, .semibold),
+            .foregroundColor: color
         ])
         let bb = s.boundingRect(with: tag.size, options: .usesLineFragmentOrigin)
         s.draw(at: NSPoint(x: tag.midX - bb.width / 2, y: tag.midY - bb.height / 2))
@@ -515,11 +537,11 @@ final class MPFilingRow: NSView {
         // 豆包（办公模式）· 2026-12-11：悬停按钮
         if hover {
             for (r, t) in [(openRect(), "打开"), (folderRect(), "文件夹")] {
-                NSColor(white: 1, alpha: 0.11).setFill()
-                NSBezierPath(roundedRect: r, xRadius: 5, yRadius: 5).fill()
+                NSColor(white: 0, alpha: 0.07).setFill()
+                NSBezierPath(roundedRect: r, xRadius: 9, yRadius: 9).fill()
                 let ts = NSAttributedString(string: t, attributes: [
-                    .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
-                    .foregroundColor: NSColor(white: 1, alpha: 0.88)
+                    .font: MPG.font(10.5, .medium),
+                    .foregroundColor: MPG.text
                 ])
                 let tb = ts.boundingRect(with: r.size, options: .usesLineFragmentOrigin)
                 ts.draw(at: NSPoint(x: r.midX - tb.width / 2, y: r.midY - tb.height / 2))

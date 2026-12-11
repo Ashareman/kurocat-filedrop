@@ -45,15 +45,8 @@ enum MPCustomerLine {
         return o
     }
 
-    static func color(_ line: String) -> NSColor {
-        switch line {
-        case "MCS": return NSColor(srgbRed: 0.353, green: 0.663, blue: 1.0, alpha: 1)   // #5AA9FF
-        case "MTC": return FDTheme.ok
-        case "MBB": return FDTheme.accent
-        case "AIC": return NSColor(srgbRed: 0.710, green: 0.549, blue: 1.0, alpha: 1)   // #B58CFF
-        default:    return NSColor(white: 0.62, alpha: 1)
-        }
-    }
+    /// 产品线颜色：与知识库页图例同一套（液态玻璃浅色版）
+    static func color(_ line: String) -> NSColor { EHT.lineColor(line) }
 
     static func sortIndex(_ line: String) -> Int {
         order.firstIndex(of: line) ?? (order.count + 1)
@@ -1020,7 +1013,7 @@ final class MPCustomerPanel: NSView {
             var h: CGFloat = 0
             switch it {
             case .head(_, let sub):
-                h = 26 + th(sub, FDTheme.font(11), w) + 8
+                h = 26 + th(sub, MPG.font(11), w) + 8
             case .actions:
                 h = 30
                 hits.append((k, NSRect(x: 6, y: y, width: bounds.width / 2 - 8, height: h),
@@ -1031,11 +1024,11 @@ final class MPCustomerPanel: NSView {
                 h = 28
                 cardStart = (y, color)
             case .alertRow(let text, let source, _, let note):
-                h = th(text, FDTheme.font(12.5, .medium), w - 12)
-                  + (source.isEmpty ? 0 : th(source, FDTheme.font(10.5), w - 12) + 2) + 8
+                h = th(text, MPG.font(12.5, .medium), w - 12)
+                  + (source.isEmpty ? 0 : th(source, MPG.font(10.5), w - 12) + 2) + 8
                 if let note { addHit(k, y, h) { [weak self] in self?.onPickNote?(note) } }
             case .alertEmpty(let s):
-                h = th(s, FDTheme.font(11.5), w - 12) + 8
+                h = th(s, MPG.font(11.5), w - 12) + 8
             case .alertEnd:
                 if let st = cardStart {
                     cards.append((NSRect(x: 6, y: st.0, width: bounds.width - 12, height: y + 8 - st.0), st.1))
@@ -1043,18 +1036,18 @@ final class MPCustomerPanel: NSView {
                 cardStart = nil
                 h = 8
             case .group(_, let hint):
-                h = 24 + (hint.map { th($0, FDTheme.font(10.5), w) + 2 } ?? 0)
+                h = 24 + (hint.map { th($0, MPG.font(10.5), w) + 2 } ?? 0)
             case .field(_, let v):
-                h = 15 + th(v, FDTheme.font(12), w) + 7
+                h = 15 + th(v, MPG.font(12), w) + 7
             case .missing(let s):
-                h = th(s, FDTheme.font(11), w) + 6
+                h = th(s, MPG.font(11), w) + 6
             case .req(let topic, let detail, let note):
-                h = th(topic, FDTheme.font(12, .medium), w) + th(detail, FDTheme.font(11.5), w) + 7
+                h = th(topic, MPG.font(12, .medium), w) + th(detail, MPG.font(11.5), w) + 7
                 if let note { addHit(k, y, h) { [weak self] in self?.onPickNote?(note) } }
             case .comm(_, _, let p):
-                h = 15 + th(p, FDTheme.font(11.5), w) + 7
+                h = 15 + th(p, MPG.font(11.5), w) + 7
             case .note(let i, let title, _, _):
-                h = max(18, th(title, FDTheme.font(12), w - 70)) + 7
+                h = max(18, th(title, MPG.font(12), w - 70)) + 7
                 addHit(k, y, h) { [weak self] in self?.onPickNote?(i) }
             case .lineGroup:
                 h = 26
@@ -1062,7 +1055,7 @@ final class MPCustomerPanel: NSView {
                 h = 20 + (stage.isEmpty ? 0 : 15) + 9
                 addHit(k, y, h) { [weak self] in self?.onPickCustomer?(hub) }
             case .hint(let s):
-                h = th(s, FDTheme.font(11), w) + 8
+                h = th(s, MPG.font(11), w) + 8
             case .gap(let g):
                 h = g
             }
@@ -1081,9 +1074,9 @@ final class MPCustomerPanel: NSView {
     override func draw(_ dirtyRect: NSRect) {
         for (r, c) in cards {
             c.withAlphaComponent(0.12).setFill()
-            NSBezierPath(roundedRect: r, xRadius: FDTheme.rCard, yRadius: FDTheme.rCard).fill()
+            NSBezierPath(roundedRect: r, xRadius: MPG.rCard, yRadius: MPG.rCard).fill()
             c.withAlphaComponent(0.5).setStroke()
-            let p = NSBezierPath(roundedRect: r, xRadius: FDTheme.rCard, yRadius: FDTheme.rCard)
+            let p = NSBezierPath(roundedRect: r, xRadius: MPG.rCard, yRadius: MPG.rCard)
             p.lineWidth = 1
             p.stroke()
         }
@@ -1095,102 +1088,102 @@ final class MPCustomerPanel: NSView {
             let (y, h) = frames[k]
             guard y < dirtyRect.maxY, y + h > dirtyRect.minY else { continue }
             if hoverItem == k, hits.contains(where: { $0.k == k }) {
-                NSColor(white: 1, alpha: 0.06).setFill()
+                MPG.cardHi.setFill()
                 NSBezierPath(roundedRect: NSRect(x: 6, y: y, width: bounds.width - 12, height: h),
-                             xRadius: 6, yRadius: 6).fill()
+                             xRadius: 10, yRadius: 10).fill()
             }
 
             switch it {
             case .head(let name, let sub):
-                drawText(name, FDTheme.font(17, .semibold), .white, x, y + 2, w)
-                drawText(sub, FDTheme.font(11), FDTheme.text2, x, y + 26, w)
+                drawText(name, MPG.font(17, .semibold), MPG.text, x, y + 2, w)
+                drawText(sub, MPG.font(11), MPG.text2, x, y + 26, w)
 
             case .actions:
-                drawText("‹ 全部客户", FDTheme.font(12, .medium), FDTheme.accent, x, y + 7, w)
+                drawText("‹ 全部客户", MPG.font(12, .medium), MPG.accent, x, y + 7, w)
                 let right = "在 Obsidian 打开 ↗"
-                let sz = NSAttributedString(string: right, attributes: [.font: FDTheme.font(12, .medium)]).size()
-                drawText(right, FDTheme.font(12, .medium), FDTheme.text2,
+                let sz = NSAttributedString(string: right, attributes: [.font: MPG.font(12, .medium)]).size()
+                drawText(right, MPG.font(12, .medium), MPG.text2,
                          bounds.width - x - sz.width, y + 7, sz.width + 4)
 
             case .alertHead(let title, let count, let color):
                 drawText(count > 0 ? "\(title)  \(count) 项" : title,
-                         FDTheme.font(12.5, .semibold), color, x + 6, y + 7, w - 12)
+                         MPG.font(12.5, .semibold), color, x + 6, y + 7, w - 12)
 
             case .alertRow(let text, let source, _, _):
-                let h1 = th(text, FDTheme.font(12.5, .medium), w - 12)
-                drawText(text, FDTheme.font(12.5, .medium), FDTheme.text, x + 6, y, w - 12)
+                let h1 = th(text, MPG.font(12.5, .medium), w - 12)
+                drawText(text, MPG.font(12.5, .medium), MPG.text, x + 6, y, w - 12)
                 if !source.isEmpty {
-                    drawText(source, FDTheme.font(10.5), FDTheme.text3, x + 6, y + h1 + 2, w - 12)
+                    drawText(source, MPG.font(10.5), MPG.text3, x + 6, y + h1 + 2, w - 12)
                 }
 
             case .alertEmpty(let s):
-                drawText(s, FDTheme.font(11.5), FDTheme.text2, x + 6, y, w - 12)
+                drawText(s, MPG.font(11.5), MPG.text2, x + 6, y, w - 12)
 
             case .alertEnd:
                 break
 
             case .group(let title, let hint):
                 if k > 0 {
-                    FDTheme.stroke.setStroke()
+                    MPG.stroke.setStroke()
                     let line = NSBezierPath()
                     line.move(to: NSPoint(x: x, y: y + 1))
                     line.line(to: NSPoint(x: x + w, y: y + 1))
                     line.lineWidth = 1
                     line.stroke()
                 }
-                drawText(title, FDTheme.font(12, .semibold), FDTheme.accent, x, y + 7, w)
-                if let hint { drawText(hint, FDTheme.font(10.5), FDTheme.text3, x, y + 25, w) }
+                drawText(title, MPG.font(12, .semibold), MPG.accent, x, y + 7, w)
+                if let hint { drawText(hint, MPG.font(10.5), MPG.text3, x, y + 25, w) }
 
             case .field(let label, let value):
-                drawText(label, FDTheme.font(10.5), FDTheme.text3, x, y, w)
-                drawText(value, FDTheme.font(12), FDTheme.text, x, y + 15, w)
+                drawText(label, MPG.font(10.5), MPG.text3, x, y, w)
+                drawText(value, MPG.font(12), MPG.text, x, y + 15, w)
 
             case .missing(let s):
-                drawText(s, FDTheme.font(11), FDTheme.text3, x, y, w)
+                drawText(s, MPG.font(11), MPG.text3, x, y, w)
 
             case .req(let topic, let detail, let note):
-                let h1 = th(topic, FDTheme.font(12, .medium), w)
-                drawText(topic, FDTheme.font(12, .medium), note != nil ? FDTheme.accent : FDTheme.text, x, y, w)
-                drawText(detail, FDTheme.font(11.5), FDTheme.text2, x, y + h1, w)
+                let h1 = th(topic, MPG.font(12, .medium), w)
+                drawText(topic, MPG.font(12, .medium), note != nil ? MPG.accent : MPG.text, x, y, w)
+                drawText(detail, MPG.font(11.5), MPG.text2, x, y + h1, w)
 
             case .comm(let date, let form, let point):
-                drawText(date + (form.isEmpty ? "" : " · " + form), FDTheme.font(10.5), FDTheme.accent, x, y, w)
-                drawText(point, FDTheme.font(11.5), FDTheme.text2, x, y + 15, w)
+                drawText(date + (form.isEmpty ? "" : " · " + form), MPG.font(10.5), MPG.accent, x, y, w)
+                drawText(point, MPG.font(11.5), MPG.text2, x, y + 15, w)
 
             case .note(_, let title, let folder, let strong):
-                drawText(title, FDTheme.font(12), strong ? FDTheme.text : FDTheme.text2, x, y + 2, w - 70)
+                drawText(title, MPG.font(12), strong ? MPG.text : MPG.text2, x, y + 2, w - 70)
                 let tag = strong ? folder : "提及 · " + folder
-                let sz = NSAttributedString(string: tag, attributes: [.font: FDTheme.font(10)]).size()
-                drawText(tag, FDTheme.font(10), FDTheme.text3, bounds.width - x - sz.width, y + 3, sz.width + 4)
+                let sz = NSAttributedString(string: tag, attributes: [.font: MPG.font(10)]).size()
+                drawText(tag, MPG.font(10), MPG.text3, bounds.width - x - sz.width, y + 3, sz.width + 4)
 
             case .lineGroup(let line, let count):
                 let col = MPCustomerLine.color(line)
                 col.setFill()
                 NSBezierPath(ovalIn: NSRect(x: x, y: y + 9, width: 9, height: 9)).fill()
-                drawText(line, FDTheme.font(13, .semibold), col, x + 15, y + 5, w - 15)
-                let sz = NSAttributedString(string: line, attributes: [.font: FDTheme.font(13, .semibold)]).size()
-                drawText("\(count) 个客户", FDTheme.font(11), FDTheme.text3, x + 15 + sz.width + 8, y + 7, w)
+                drawText(line, MPG.font(13, .semibold), col, x + 15, y + 5, w - 15)
+                let sz = NSAttributedString(string: line, attributes: [.font: MPG.font(13, .semibold)]).size()
+                drawText("\(count) 个客户", MPG.font(11), MPG.text3, x + 15 + sz.width + 8, y + 7, w)
 
             case .customer(_, let name, let stage, let noteCount, let todoCount):
-                drawText(name, FDTheme.font(13, .medium), FDTheme.text, x, y + 3, w - 120)
-                if !stage.isEmpty { drawText(stage, FDTheme.font(11), FDTheme.text2, x, y + 21, w - 120) }
+                drawText(name, MPG.font(13, .medium), MPG.text, x, y + 3, w - 120)
+                if !stage.isEmpty { drawText(stage, MPG.font(11), MPG.text2, x, y + 21, w - 120) }
                 let cnt = "\(noteCount) 篇"
-                let csz = NSAttributedString(string: cnt, attributes: [.font: FDTheme.font(11)]).size()
+                let csz = NSAttributedString(string: cnt, attributes: [.font: MPG.font(11)]).size()
                 let rightX = bounds.width - x - csz.width
-                drawText(cnt, FDTheme.font(11), FDTheme.text3, rightX, y + 4, csz.width + 4)
+                drawText(cnt, MPG.font(11), MPG.text3, rightX, y + 4, csz.width + 4)
                 if todoCount > 0 {
                     let b = "待办 \(todoCount)"
-                    let bsz = NSAttributedString(string: b, attributes: [.font: FDTheme.font(10.5, .semibold)]).size()
+                    let bsz = NSAttributedString(string: b, attributes: [.font: MPG.font(10.5, .semibold)]).size()
                     let bw = bsz.width + 14
                     let r = NSRect(x: rightX - bw - 8, y: y + 2, width: bw, height: 18)
-                    FDTheme.warn.setFill()
+                    MPG.warn.setFill()
                     NSBezierPath(roundedRect: r, xRadius: 9, yRadius: 9).fill()
-                    drawText(b, FDTheme.font(10.5, .semibold), NSColor(white: 0.08, alpha: 1),
+                    drawText(b, MPG.font(10.5, .semibold), NSColor.white,
                              r.minX + 7, r.minY + 2.5, bw)
                 }
 
             case .hint(let s):
-                drawText(s, FDTheme.font(11), FDTheme.text3, x, y, w)
+                drawText(s, MPG.font(11), MPG.text3, x, y, w)
 
             case .gap:
                 break

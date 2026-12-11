@@ -5,6 +5,16 @@
 
 最后更新：2026-12-11（当前最新线上版本：`v1.7.3`）
 
+## 2026-12-11 · 思维宫殿换 LiquidGlass-Vue 液态玻璃皮肤（五个页签全部玻璃化）
+
+- 豆包（办公模式）：用户澄清「要改的不是猫猫的皮肤，而是思维宫殿的」，指定参考开源项目 LiquidGlass-Vue（`https://github.com/TuDouPn/LiquidGlass-Vue`，Vue 3 液态玻璃组件库：WebGL2 实时折射 + 色散 + 弹簧动效）。按它的静态观感在 AppKit 里重画思维宫殿；猫的液态玻璃皮肤保持原样（仍是设置里的可选项，默认关）。
+- **只动宫殿自己的配色**：新增 `Sources/MPGlass.swift`——`MPG`（浅色玻璃 token，与 `FDTheme` 同名成员）、`MPGlass.card / pillButton / primaryButton`、`MPGlassBackdrop`（macOS 26+ 用 `NSGlassEffectView` 做真实折射，低版本退回 `NSVisualEffectView` + 半透明白底）、`MPGlassRimView`（虹彩描边）、`MPModeTabs`（胶囊槽 + 白色滑块，`CASpringAnimation` 弹簧滑动）、`MPGlassWell`（胶囊输入槽）。`EHT` 整体指向 `MPG`；猫与其他面板共用的 `FDTheme` 一行没改。
+- **观感取值**（从上游 `GlassCard.vue` / `GlassTabs.vue` / `GlassButton.vue` 提炼）：卡片 = 白底 62% + 1pt 白描边 + 柔和投影，圆角 16 / 24；页签 = 黑 5% 胶囊槽、白色滑块、选中项深色字；按钮 = 胶囊 + 白底 60% + 黑 10% 描边；主按钮 = 靛蓝胶囊 + 白字；窗口强制 `.aqua` 浅色外观，不随系统深色变黑。WebGL 折射 / 色散引擎（约 180KB）没有复刻。
+- **五个页签全部玻璃化**：知识库（左栏客户列表、中间图谱白玻璃节点、右侧抽屉、筛选药丸、底栏）、归位（星系图 + 流水行玻璃卡）、检索（提问卡、主按钮、答案卡、结果列表）、导师（状态条、胶囊按钮、引导页）、待办（时钟卡、倒计时卡、清单）；`MPCustomer.swift` 全文件换 `MPG` 并统一产品线配色，`MPCustomerEdit.swift` 改浅色。
+- **截图验收发现并修掉三处**：选中页签的字被白色滑块盖住（文字改到滑块上层的独立图层）；知识库页搜索框是方角（胶囊圆角改为跟随实际高度）；图谱图例和节点叠在一起看不清（加玻璃底板）。
+- 自检：`check-rig.sh`（582 cases match）/ `check-skins.sh`（PASS）/ `check-eye-closure.sh`（PASS）/ `parse_test` / `update_verify_test` / `./build.sh`（exit 0，0 error）全过；`--palace-tab 0..4` 五页离屏截图都看过。已替换并重启 `~/Applications/KuroCat-FileDrop.app`（二进制 sha256 `a2b95df4…`；上一版备份 `~/Library/Application Support/KuroCat/backup/KuroCat-FileDrop-20261211-palace-glass-before.app`）。
+- 未做 / 待定：`NSGlassEffectView` / `NSVisualEffectView` 的真实折射与毛玻璃底板在离屏截图里看不到，只验证了布局与配色，没有在真实屏幕上看过；皮肤固定浅色，没做深色自适应；Windows / Linux 端未移植（那边可以直接用 LiquidGlass-Vue 本身）；未推送远端。
+
 ## 2026-12-11 · 修 4 个 bug + 7 项优化：热键 / 倒计时 / 归宿询问 / 只留剪藏待办 / 待办页 / 液态玻璃皮肤 / 性能
 
 - 豆包（办公模式）：用户反馈 4 个 bug 与 7 项优化，要求「不用问意见，把功能全部完成」「做好 git 管理」。
@@ -436,4 +446,5 @@
 
 ## 变更记录
 
+- 2026-12-11｜豆包（办公模式）｜新增条目：思维宫殿换 LiquidGlass-Vue 液态玻璃皮肤（五个页签全部玻璃化）
 - 2026-12-11｜豆包（办公模式）｜新增本轮条目（4 个 bug + 7 项优化），更新「最后更新」日期

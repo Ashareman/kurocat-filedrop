@@ -9,19 +9,60 @@
 
 import AppKit
 
-/// 点了就跑的小按钮（闭包版 target-action）
+/// 点了就跑的小按钮（闭包版 target-action）· 液态玻璃胶囊（GlassButton：rounded-full + bg-white/60 + border-black/10）
 final class MPTapButton: NSButton {
     var onTap: (() -> Void)?
+    private var hover = false
 
     convenience init(title: String) {
         self.init(frame: .zero)
         self.title = title
-        self.bezelStyle = .rounded
-        self.controlSize = .small
-        self.font = .systemFont(ofSize: 12)
+        self.isBordered = false
+        self.refusesFirstResponder = true
+        self.wantsLayer = true
+        self.layer?.borderWidth = 1
+        self.layer?.borderColor = NSColor(white: 0, alpha: 0.10).cgColor
+        self.layer?.shadowColor = NSColor.black.cgColor
+        self.layer?.shadowOpacity = 0.08
+        self.layer?.shadowOffset = NSSize(width: 0, height: -2)
+        self.layer?.shadowRadius = 6
         self.target = self
         self.action = #selector(fire)
+        applyTitle()
+        applyFill()
     }
+
+    /// 改标题（同时更新深色字）
+    func setTitle(_ s: String) {
+        title = s
+        applyTitle()
+    }
+
+    private func applyTitle() {
+        attributedTitle = NSAttributedString(string: title, attributes: [
+            .font: MPG.font(12.5, .medium), .foregroundColor: MPG.text
+        ])
+    }
+
+    private func applyFill() {
+        layer?.backgroundColor = NSColor(white: 1, alpha: hover ? 0.90 : 0.60).cgColor
+    }
+
+    override func layout() {
+        super.layout()
+        layer?.cornerRadius = bounds.height / 2
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for t in trackingAreas { removeTrackingArea(t) }
+        addTrackingArea(NSTrackingArea(rect: bounds,
+                                       options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hover = true; applyFill() }
+    override func mouseExited(with event: NSEvent) { hover = false; applyFill() }
 
     @objc private func fire() { onTap?() }
 }
@@ -52,7 +93,13 @@ final class MPTodoRow: NSView {
         titleBtn = NSButton(title: todo.text, target: nil, action: nil)
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 8
+        layer?.cornerRadius = 12
+        layer?.borderWidth = 1
+        layer?.borderColor = MPG.hair.cgColor
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = 0.07
+        layer?.shadowOffset = NSSize(width: 0, height: -3)
+        layer?.shadowRadius = 8
 
         box.target = self
         box.action = #selector(tapDone)
@@ -62,14 +109,14 @@ final class MPTodoRow: NSView {
         titleBtn.isBordered = false
         titleBtn.alignment = .left
         titleBtn.lineBreakMode = .byTruncatingTail
-        titleBtn.font = .systemFont(ofSize: 13)
-        titleBtn.contentTintColor = NSColor(white: 1, alpha: 0.92)
+        titleBtn.font = MPG.font(13, .medium)
+        titleBtn.contentTintColor = MPG.text
         titleBtn.target = self
         titleBtn.action = #selector(tapOpen)
         addSubview(titleBtn)
 
         remain.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        remain.textColor = .systemOrange
+        remain.textColor = MPG.amber
         remain.alignment = .right
         addSubview(remain)
 
@@ -94,18 +141,19 @@ final class MPTodoRow: NSView {
     @objc private func tapOpen() { onSelect?(); onOpen?() }
 
     func setSelected(_ on: Bool) {
-        layer?.backgroundColor = (on ? NSColor(white: 1, alpha: 0.09) : NSColor.clear).cgColor
+        layer?.backgroundColor = (on ? MPG.pill : MPG.card).cgColor
+        layer?.borderColor = (on ? MPG.accent.withAlphaComponent(0.55) : MPG.hair).cgColor
     }
 
     func setRemaining(_ s: TimeInterval?) {
         if let s {
             remain.stringValue = FDTodoClock.fmt(s)
             remain.isHidden = false
-            clockBtn.title = "取消"
+            clockBtn.setTitle("取消")
         } else {
             remain.stringValue = ""
             remain.isHidden = true
-            clockBtn.title = "⏱ 25′"
+            clockBtn.setTitle("⏱ 25′")
         }
     }
 }
@@ -131,7 +179,7 @@ final class MPTodoPage: NSView {
     private var todos: [FDTodo] = []
     private var selectedKey: String?
     private var rows: [String: MPTodoRow] = [:]
-    private let green = NSColor(srgbRed: 0.42, green: 0.86, blue: 0.62, alpha: 1)
+    private let green = MPG.green
     private var laidOutWidth: CGFloat = 0
 
     override var isFlipped: Bool { true }
@@ -164,23 +212,19 @@ final class MPTodoPage: NSView {
     private func build() {
         wantsLayer = true
         for c in [clockCard, cdCard] {
-            c.wantsLayer = true
-            c.layer?.backgroundColor = NSColor(white: 1, alpha: 0.045).cgColor
-            c.layer?.cornerRadius = 14
-            c.layer?.borderWidth = 1
-            c.layer?.borderColor = NSColor(white: 1, alpha: 0.08).cgColor
+            MPGlass.card(c, radius: 24)
             addSubview(c)
         }
 
         clockLabel.font = .monospacedDigitSystemFont(ofSize: 58, weight: .light)
-        clockLabel.textColor = NSColor(white: 1, alpha: 0.96)
-        dateLabel.font = .systemFont(ofSize: 14)
-        dateLabel.textColor = NSColor(white: 1, alpha: 0.5)
+        clockLabel.textColor = MPG.text
+        dateLabel.font = MPG.font(14)
+        dateLabel.textColor = MPG.text2
         clockCard.addSubview(clockLabel)
         clockCard.addSubview(dateLabel)
 
         cdTitle.font = .systemFont(ofSize: 12.5)
-        cdTitle.textColor = NSColor(white: 1, alpha: 0.5)
+        cdTitle.textColor = MPG.text2
         cdTitle.lineBreakMode = .byTruncatingTail
         cdLabel.font = .monospacedDigitSystemFont(ofSize: 46, weight: .medium)
         cdCard.addSubview(cdTitle)
@@ -194,14 +238,14 @@ final class MPTodoPage: NSView {
         cancelBtn.onTap = { [weak self] in self?.cancelCountdown() }
         cdCard.addSubview(cancelBtn)
         cdHint.font = .systemFont(ofSize: 11.5)
-        cdHint.textColor = NSColor(white: 1, alpha: 0.38)
+        cdHint.textColor = MPG.text3
         cdHint.maximumNumberOfLines = 2
         cdHint.lineBreakMode = .byWordWrapping
         cdHint.stringValue = "先点右边一条待办，再点上面的分钟数；到点猫会响铃并把这条待办叫出来。"
         cdCard.addSubview(cdHint)
 
-        headerLabel.font = .systemFont(ofSize: 15, weight: .semibold)
-        headerLabel.textColor = NSColor(white: 1, alpha: 0.92)
+        headerLabel.font = MPG.font(15, .semibold)
+        headerLabel.textColor = MPG.text
         addSubview(headerLabel)
         refreshBtn.onTap = { [weak self] in self?.reload() }
         addSubview(refreshBtn)
@@ -213,8 +257,8 @@ final class MPTodoPage: NSView {
         scroll.documentView = doc
         addSubview(scroll)
 
-        emptyLabel.font = .systemFont(ofSize: 13)
-        emptyLabel.textColor = NSColor(white: 1, alpha: 0.4)
+        emptyLabel.font = MPG.font(13)
+        emptyLabel.textColor = MPG.text3
         emptyLabel.alignment = .center
         emptyLabel.maximumNumberOfLines = 3
         emptyLabel.stringValue = "还没有剪藏的待办。\n复制一段文字 → 拖到猫身上（或按 ⌃⌥T）→ 选「存成待办」，这里就会出现。"
@@ -342,11 +386,11 @@ final class MPTodoPage: NSView {
         else { shown = FDTodoClock.shared.active.first }
         if let e = shown, let rem = FDTodoClock.shared.remaining(e.key) {
             cdLabel.stringValue = FDTodoClock.fmt(rem)
-            cdLabel.textColor = rem < 60 ? .systemOrange : green
+            cdLabel.textColor = rem < 60 ? MPG.amber : green
             cdTitle.stringValue = "倒计时 · " + e.text
         } else {
             cdLabel.stringValue = "--:--"
-            cdLabel.textColor = NSColor(white: 1, alpha: 0.3)
+            cdLabel.textColor = MPG.text3
             cdTitle.stringValue = todos.isEmpty ? "倒计时 · 先记一条待办" : "倒计时 · 点一条待办，再点下面的分钟数"
         }
         for (k, r) in rows { r.setRemaining(FDTodoClock.shared.remaining(k)) }

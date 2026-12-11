@@ -48,7 +48,7 @@ final class MPIndex {
 
     func colorFor(folder: String) -> NSColor {
         let i = folders.firstIndex(of: folder) ?? 0
-        return FDTheme.folderColor(i)
+        return MPG.folderColor(folder)
     }
 
     func buildIfNeeded() {
@@ -602,7 +602,7 @@ final class MPGraphView: NSView {
 
     private func color(for folder: String) -> NSColor {
         let i = MPIndex.shared.folders.firstIndex(of: folder) ?? 0
-        return FDTheme.folderColor(i)
+        return MPG.folderColor(folder)
     }
 
     private func nodeRadius(_ i: Int) -> CGFloat {
@@ -633,14 +633,12 @@ final class MPGraphView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        FDTheme.bg.setFill()
-        bounds.fill()
-
+        // 液态玻璃：画布透明，直接透出玻璃底板
         let notes = MPIndex.shared.notes
         guard !notes.isEmpty else { return }
 
         // 网格底
-        NSColor(white: 1, alpha: 0.035).setStroke()
+        MPG.text3.withAlphaComponent(0.16).setStroke()
         let step: CGFloat = 60 * zoom
         if step > 8 {
             let grid = NSBezierPath()
@@ -683,7 +681,7 @@ final class MPGraphView: NSView {
                     i < MPIndex.shared.notes.count ? MPIndex.shared.notes[i].folder : nil
                 })
                 if hitFolders.contains(c.folder) {
-                    FDTheme.accent.withAlphaComponent(0.9).setStroke()
+                    MPG.accent.withAlphaComponent(0.9).setStroke()
                     let hi = NSBezierPath(ovalIn: NSRect(x: p.x - r - 3, y: p.y - r - 3,
                                                          width: r * 2 + 6, height: r * 2 + 6))
                     hi.lineWidth = 1.6
@@ -691,16 +689,16 @@ final class MPGraphView: NSView {
                 }
 
                 let cnt = NSAttributedString(string: "\(c.count)", attributes: [
-                    .font: FDTheme.mono(13, .medium),
-                    .foregroundColor: NSColor(white: 1, alpha: 0.92)
+                    .font: MPG.font(13, .medium),
+                    .foregroundColor: MPG.text
                 ])
                 let cb = cnt.size()
                 cnt.draw(at: NSPoint(x: p.x - cb.width / 2, y: p.y - cb.height / 2 + 1))
 
                 let name = c.folder.replacingOccurrences(of: "_", with: " ")
                 let nm = NSAttributedString(string: name, attributes: [
-                    .font: FDTheme.font(11.5, .medium),
-                    .foregroundColor: NSColor(white: 1, alpha: 0.82)
+                    .font: MPG.font(11.5, .medium),
+                    .foregroundColor: MPG.text2
                 ])
                 let nb = nm.size()
                 nm.draw(at: NSPoint(x: p.x - nb.width / 2, y: p.y + r + 6))
@@ -708,8 +706,8 @@ final class MPGraphView: NSView {
 
             // 标题：告诉用户现在是目录视图
             let tip = NSAttributedString(string: "目录视图 · \(cl.count) 个目录 / \(MPIndex.shared.notes.count) 篇 —— 滚轮放大看具体笔记", attributes: [
-                .font: FDTheme.font(11),
-                .foregroundColor: NSColor(white: 1, alpha: 0.35)
+                .font: MPG.font(11),
+                .foregroundColor: MPG.text3
             ])
             tip.draw(at: NSPoint(x: 20, y: bounds.maxY - 28))
             return
@@ -727,7 +725,7 @@ final class MPGraphView: NSView {
                 edges.move(to: a); edges.line(to: b)
             }
         }
-        NSColor(white: 1, alpha: 0.10).setStroke()
+        MPG.text3.withAlphaComponent(0.30).setStroke()
         edges.lineWidth = 0.7
         edges.stroke()
 
@@ -807,7 +805,7 @@ final class MPGraphView: NSView {
             }
 
             if i == selected {
-                NSColor.white.setStroke()
+                MPG.text.setStroke()
                 let ring = NSBezierPath(ovalIn: NSRect(x: p.x - r - 3.5, y: p.y - r - 3.5,
                                                        width: r * 2 + 7, height: r * 2 + 7))
                 ring.lineWidth = 1.5; ring.stroke()
@@ -834,7 +832,7 @@ final class MPGraphView: NSView {
             let hit = !hits.isEmpty ? hits.contains(i) : (query.isEmpty ? true : n.title.lowercased().contains(query))
             var text = n.title
             var font = NSFont.systemFont(ofSize: max(9, min(12.5, 11 * zoom)))
-            var fg = NSColor(white: 1, alpha: hit ? (i == selected ? 1.0 : 0.82) : 0.22)
+            var fg = MPG.text.withAlphaComponent(hit ? (i == selected ? 1.0 : 0.85) : 0.30)
             if isHub(i) {
                 text = n.title.replacingOccurrences(of: "客户-", with: "") + " · " + hubLine(i)
                 font = NSFont.systemFont(ofSize: max(10, min(13.5, 12 * zoom)), weight: .semibold)
@@ -857,8 +855,8 @@ final class MPGraphView: NSView {
             }
             // 底板：让字从连线里脱出来
             let plate = box.insetBy(dx: -3, dy: -2)
-            FDTheme.bg.withAlphaComponent(hit ? 0.72 : 0.35).setFill()
-            NSBezierPath(roundedRect: plate, xRadius: 4, yRadius: 4).fill()
+            (hit ? MPG.pill : MPG.card).setFill()
+            NSBezierPath(roundedRect: plate, xRadius: 7, yRadius: 7).fill()
             placed.append(box)
             str.draw(at: CGPoint(x: box.minX + 2, y: box.minY + 1))
         }
@@ -877,15 +875,15 @@ final class MPGraphView: NSView {
             ring.lineWidth = 1.6
             ring.stroke()
             let s = NSAttributedString(string: name, attributes: [
-                .font: FDTheme.font(10.5),
-                .foregroundColor: FDTheme.text3
+                .font: MPG.font(10.5),
+                .foregroundColor: MPG.text3
             ])
             s.draw(at: NSPoint(x: x + 13, y: y))
             x += 13 + s.size().width + 14
         }
         let tip = NSAttributedString(string: "带圈 = 客户枢纽 · 虚线 = 同一客户项目", attributes: [
-            .font: FDTheme.font(10.5),
-            .foregroundColor: FDTheme.text3
+            .font: MPG.font(10.5),
+            .foregroundColor: MPG.text3
         ])
         tip.draw(at: NSPoint(x: x, y: y))
     }
@@ -1055,14 +1053,14 @@ enum MDRender {
                 let t = String(rest.dropFirst()[..<end])
                 out.append(NSAttributedString(string: t, attributes: [
                     .font: NSFont.monospacedSystemFont(ofSize: size - 0.5, weight: .regular),
-                    .foregroundColor: NSColor.systemTeal,
-                    .backgroundColor: NSColor(white: 1, alpha: 0.07)]))
+                    .foregroundColor: MPG.cyan,
+                    .backgroundColor: NSColor(white: 0, alpha: 0.06)]))
                 i = s.index(after: end)
             } else if rest.hasPrefix("[["), let end = rest.range(of: "]]") {
                 var t = String(rest.dropFirst(2)[..<end.lowerBound])
                 if let bar = t.firstIndex(of: "|") { t = String(t[t.index(after: bar)...]) }
                 out.append(NSAttributedString(string: t, attributes: [
-                    .font: base, .foregroundColor: NSColor.systemBlue,
+                    .font: base, .foregroundColor: MPG.accent,
                     .underlineStyle: NSUnderlineStyle.single.rawValue]))
                 i = end.upperBound
             } else {
@@ -1076,9 +1074,9 @@ enum MDRender {
 
     static func render(_ text: String, width: CGFloat) -> NSAttributedString {
         let out = NSMutableAttributedString()
-        let body = NSColor(srgbRed: 0.86, green: 0.87, blue: 0.90, alpha: 1)
-        let dim = NSColor(white: 1, alpha: 0.45)
-        let faint = NSColor(white: 1, alpha: 0.28)
+        let body = MPG.text
+        let dim = MPG.text2
+        let faint = MPG.text3
 
         var lines = text.components(separatedBy: "\n")
 
@@ -1117,8 +1115,8 @@ enum MDRender {
                 for c in code {
                     out.append(NSAttributedString(string: c + "\n", attributes: [
                         .font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular),
-                        .foregroundColor: NSColor.systemTeal,
-                        .backgroundColor: NSColor(white: 1, alpha: 0.05)]))
+                        .foregroundColor: MPG.cyan,
+                        .backgroundColor: NSColor(white: 0, alpha: 0.05)]))
                 }
                 out.append(NSAttributedString(string: "\n", attributes: [.font: NSFont.systemFont(ofSize: 6)]))
                 continue
@@ -1168,7 +1166,7 @@ enum MDRender {
                 let level = line.prefix(while: { $0 == "#" }).count
                 let t = String(line[m.upperBound...])
                 let size: CGFloat = [21, 17.5, 15, 13.8, 13, 12.5][min(level, 6) - 1]
-                out.append(inline(t, size: size, color: .white))
+                out.append(inline(t, size: size, color: MPG.text))
                 out.append(NSAttributedString(string: "\n", attributes: [.font: NSFont.systemFont(ofSize: 6)]))
                 continue
             }
@@ -1188,7 +1186,7 @@ enum MDRender {
             }
             if line.range(of: #"^---+$"#, options: .regularExpression) != nil {
                 out.append(NSAttributedString(string: "─" .padding(toLength: 40, withPad: "─", startingAt: 0) + "\n", attributes: [
-                    .font: NSFont.systemFont(ofSize: 9), .foregroundColor: NSColor(white: 1, alpha: 0.14)]))
+                    .font: NSFont.systemFont(ofSize: 9), .foregroundColor: MPG.line2]))
                 continue
             }
             out.append(inline(line, size: 13, color: body))
@@ -1272,9 +1270,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         }
     }
 
-    private var modeControl: NSSegmentedControl?
-    private var tabButtons: [NSButton] = []
-    private var tabUnderlines: [NSView] = []
+    private var modeControl: MPModeTabs?
+    private var searchWell: MPGlassWell?
     private var relayoutButton: NSButton?
     private var customerButton: NSButton?
     private var notesBox: NSView?
@@ -1297,15 +1294,16 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         p.titlebarAppearsTransparent = true
         p.titleVisibility = .hidden
         p.isMovableByWindowBackground = true
-        p.backgroundColor = EHT.bg
+        // 豆包（办公模式）· 2026-12-11：液态玻璃皮肤 —— 窗口本身透明，圆角与玻璃底板交给 MPGlassBackdrop
+        p.backgroundColor = .clear
+        p.isOpaque = false
         p.onEsc = { [weak self] in self?.close() }
         p.minSize = NSSize(width: 980, height: 620)
-        // 面板底色是深色，系统控件必须按深色外观画，否则按钮全是灰糊糊的
-        p.appearance = NSAppearance(named: .darkAqua)
+        // 皮肤是固定的浅色玻璃，系统控件按浅色外观画
+        p.appearance = NSAppearance(named: .aqua)
 
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: w, height: h))
-        root.wantsLayer = true
-        root.layer?.backgroundColor = EHT.bg.cgColor
+        let root = MPGlassBackdrop(frame: NSRect(x: 0, y: 0, width: w, height: h))
+        root.autoresizingMask = [.width, .height]
 
         // 顶栏
         let top = NSView(frame: NSRect(x: 0, y: h - 52, width: w, height: 52))
@@ -1317,46 +1315,28 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         title.frame = NSRect(x: 86, y: 16, width: 100, height: 20)
         top.addSubview(title)
 
-        let seg = NSSegmentedControl(labels: ["知识库", "归位", "检索", "导师", "待办"], trackingMode: .selectOne,
-                                     target: self, action: #selector(modeChanged(_:)))
-        seg.selectedSegment = 0
-        seg.frame = NSRect(x: 186, y: 12, width: 196, height: 26)
-        seg.isHidden = true          // 只当状态机用，界面用下面的高对比按钮
-        top.addSubview(seg)
-        modeControl = seg
+        // 豆包（办公模式）· 2026-12-11：页签换成 LiquidGlass-Vue 的胶囊槽 + 白色滑块（弹簧滑动）
+        let tabs = MPModeTabs(labels: ["知识库", "归位", "检索", "导师", "待办"])
+        tabs.frame = NSRect(x: 186, y: 10, width: tabs.frame.width, height: 32)
+        tabs.onChange = { [weak self] i in self?.applyMode(i) }
+        top.addSubview(tabs)
+        modeControl = tabs
 
-        // 豆包（办公模式）· 2026-12-09：四个模式页签改成 Event Horizon 的下划线文字页签
-        var tx: CGFloat = 186
-        for (i, t) in ["知识库", "归位", "检索", "导师", "待办"].enumerated() {
-            let b = NSButton(title: t, target: self, action: #selector(tabTapped(_:)))
-            b.tag = i
-            b.isBordered = false
-            b.refusesFirstResponder = true
-            let tw = EHDraw.size(t, EHT.mono(13, .bold)).width + 6
-            b.frame = NSRect(x: tx, y: 14, width: tw, height: 24)
-            top.addSubview(b)
-            tabButtons.append(b)
-            let ul = NSView(frame: NSRect(x: tx, y: 12, width: tw, height: 2))
-            ul.wantsLayer = true
-            ul.layer?.backgroundColor = EHT.green.cgColor
-            ul.isHidden = i != 0
-            top.addSubview(ul)
-            tabUnderlines.append(ul)
-            tx += tw + 26
-        }
-        styleTabs(0)
-
-        let sf = NSSearchField(frame: NSRect(x: 520, y: 12, width: 206, height: 28))
+        let sBox = MPGlassWell(frame: NSRect(x: 520, y: 10, width: 206, height: 32))
+        let sf = NSSearchField(frame: .zero)
+        sBox.embed(sf)
+        sf.font = MPG.font(12.5)
         sf.placeholderString = "搜笔记名"
         sf.target = self
         sf.action = #selector(searchChanged)
         sf.sendsSearchStringImmediately = true
-        top.addSubview(sf)
+        top.addSubview(sBox)
         search = sf
+        searchWell = sBox
 
         let count = NSTextField(labelWithString: "")
         count.font = NSFont.systemFont(ofSize: 11)
-        count.textColor = NSColor(white: 1, alpha: 0.4)
+        count.textColor = MPG.text3
         count.frame = NSRect(x: 736, y: 17, width: 232, height: 18)
         count.autoresizingMask = [.width]
         top.addSubview(count)
@@ -1367,6 +1347,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         relayout.controlSize = .small
         relayout.frame = NSRect(x: w - 110, y: 14, width: 90, height: 24)
         relayout.autoresizingMask = [.minXMargin]
+        MPGlass.pillButton(relayout, height: 24)
         top.addSubview(relayout)
         relayoutButton = relayout
 
@@ -1401,7 +1382,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         fs.autoresizingMask = [.minXMargin, .height]
         fs.hasVerticalScroller = true
         fs.drawsBackground = false
-        fs.backgroundColor = FDTheme.panel
+        fs.backgroundColor = MPG.card
         let list = MPFilingList(frame: NSRect(x: 0, y: 0, width: w - gw, height: bodyH))
         fs.documentView = list
         fb.addSubview(fs)
@@ -1443,24 +1424,20 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let pg = NSView(frame: NSRect(x: 0, y: bodyH - 104, width: gw, height: 104))
         pg.autoresizingMask = [.width, .minYMargin]
         pg.wantsLayer = true
-        pg.layer?.backgroundColor = FDTheme.bg.withAlphaComponent(0.96).cgColor
+        pg.layer?.backgroundColor = MPG.card.cgColor
 
         let asr = NSScrollView(frame: NSRect(x: 16, y: 14, width: gw - 132, height: 76))
         asr.hasVerticalScroller = true
-        asr.drawsBackground = true
-        asr.backgroundColor = FDTheme.panel
-        asr.wantsLayer = true
-        asr.layer?.cornerRadius = FDTheme.rCard
-        asr.layer?.borderWidth = 1
-        asr.layer?.borderColor = FDTheme.stroke.cgColor
+        asr.drawsBackground = false
+        MPGlass.card(asr, radius: 18, fill: NSColor(white: 1, alpha: 0.80), clip: true)
 
         let ati = NSTextView(frame: NSRect(x: 0, y: 0, width: gw - 132, height: 76))
         ati.isEditable = true
         ati.isRichText = true                 // 保留粘贴进来的格式
         ati.drawsBackground = false
-        ati.font = FDTheme.font(14)
-        ati.textColor = FDTheme.text
-        ati.insertionPointColor = FDTheme.accent
+        ati.font = MPG.font(14)
+        ati.textColor = MPG.text
+        ati.insertionPointColor = MPG.accent
         ati.textContainerInset = NSSize(width: 8, height: 8)
         ati.isVerticallyResizable = true
         ati.isHorizontallyResizable = false
@@ -1475,8 +1452,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         askScroll = asr
 
         let ph = NSTextField(labelWithString: "问一个问题，或直接粘贴一段文字 —— 会基于你的笔记回答")
-        ph.font = FDTheme.font(13)
-        ph.textColor = FDTheme.text3
+        ph.font = MPG.font(13)
+        ph.textColor = MPG.text3
         ph.frame = NSRect(x: 26, y: 60, width: gw - 150, height: 18)
         pg.addSubview(ph)
         askPlaceholder = ph
@@ -1487,11 +1464,12 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         askBtn.keyEquivalent = "\r"           // ⌘↩ 也能提交
         askBtn.keyEquivalentModifierMask = [.command]
         askBtn.frame = NSRect(x: gw - 108, y: 44, width: 92, height: 34)
+        MPGlass.primaryButton(askBtn, height: 34)
         pg.addSubview(askBtn)
 
         let tip = NSTextField(labelWithString: "⌘↩ 提问 · 支持粘贴富文本与整段文档")
-        tip.font = FDTheme.font(10)
-        tip.textColor = FDTheme.text3
+        tip.font = MPG.font(10)
+        tip.textColor = MPG.text3
         tip.frame = NSRect(x: gw - 190, y: 20, width: 174, height: 14)
         tip.alignment = .right
         pg.addSubview(tip)
@@ -1519,12 +1497,11 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let ansBox = NSView(frame: NSRect(x: gw, y: bodyH - 208, width: w - gw, height: 208))
         ansBox.autoresizingMask = [.minXMargin, .minYMargin]
         ansBox.wantsLayer = true
-        ansBox.layer?.backgroundColor = FDTheme.panel.cgColor
-        ansBox.layer?.cornerRadius = 10
+        MPGlass.card(ansBox, radius: 20, fill: NSColor(white: 1, alpha: 0.55))
 
         let ansHead = NSTextField(labelWithString: "答案")
-        ansHead.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
-        ansHead.textColor = NSColor(white: 1, alpha: 0.45)
+        ansHead.font = MPG.font(11, .semibold)
+        ansHead.textColor = MPG.text2
         ansHead.frame = NSRect(x: 16, y: 178, width: 60, height: 16)
         ansBox.addSubview(ansHead)
 
@@ -1535,7 +1512,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let atv = NSTextView(frame: NSRect(x: 0, y: 0, width: w - gw - 20, height: 164))
         atv.isEditable = true
         atv.isRichText = true
-        atv.insertionPointColor = FDTheme.accent
+        atv.insertionPointColor = MPG.accent
         atv.drawsBackground = false
         atv.textContainerInset = NSSize(width: 6, height: 4)
         atv.isVerticallyResizable = true
@@ -1564,11 +1541,11 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let bar = NSView(frame: NSRect(x: 0, y: bodyH - 46, width: w, height: 46))
         bar.autoresizingMask = [.width, .minYMargin]
         bar.wantsLayer = true
-        bar.layer?.backgroundColor = FDTheme.panel.cgColor
+        bar.layer?.backgroundColor = MPG.card.cgColor
 
         let st = NSTextField(labelWithString: "导师 · DeepTutor")
-        st.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        st.textColor = NSColor(white: 1, alpha: 0.9)
+        st.font = MPG.font(13, .semibold)
+        st.textColor = MPG.text
         st.frame = NSRect(x: 18, y: 14, width: 200, height: 18)
         bar.addSubview(st)
         tutorStatus = st
@@ -1578,6 +1555,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         openB.controlSize = .small
         openB.frame = NSRect(x: w - 306, y: 11, width: 104, height: 24)
         openB.autoresizingMask = [.minXMargin]
+        MPGlass.pillButton(openB, height: 24)
         bar.addSubview(openB)
 
         let stopB = NSButton(title: "停止", target: self, action: #selector(tutorStop))
@@ -1585,6 +1563,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         stopB.controlSize = .small
         stopB.frame = NSRect(x: w - 196, y: 11, width: 64, height: 24)
         stopB.autoresizingMask = [.minXMargin]
+        MPGlass.pillButton(stopB, height: 24)
         bar.addSubview(stopB)
 
         let startB = NSButton(title: "启动", target: self, action: #selector(tutorStart))
@@ -1592,6 +1571,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         startB.controlSize = .small
         startB.frame = NSRect(x: w - 128, y: 11, width: 70, height: 24)
         startB.autoresizingMask = [.minXMargin]
+        MPGlass.pillButton(startB, height: 24)
         bar.addSubview(startB)
 
         tb.addSubview(bar)
@@ -1609,16 +1589,16 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let gate = NSView(frame: NSRect(x: 0, y: 0, width: w, height: bodyH - 46))
         gate.autoresizingMask = [.width, .height]
         gate.wantsLayer = true
-        gate.layer?.backgroundColor = FDTheme.bg.cgColor
+        gate.layer?.backgroundColor = NSColor(white: 1, alpha: 0.35).cgColor
         let gt = NSTextField(labelWithString: "导师还没启动")
-        gt.font = NSFont.systemFont(ofSize: 20, weight: .semibold)
-        gt.textColor = NSColor(white: 1, alpha: 0.82)
+        gt.font = MPG.font(20, .semibold)
+        gt.textColor = MPG.text
         gt.frame = NSRect(x: 0, y: bodyH / 2 + 24, width: w, height: 30)
         gt.alignment = .center
         gate.addSubview(gt)
         let gs = NSTextField(labelWithString: "Started DeepTutor 会在本机拉起一个容器，端口 3782，第一次启动要等 30–90 秒。")
-        gs.font = NSFont.systemFont(ofSize: 12)
-        gs.textColor = NSColor(white: 1, alpha: 0.4)
+        gs.font = MPG.font(12)
+        gs.textColor = MPG.text2
         gs.frame = NSRect(x: 0, y: bodyH / 2 - 6, width: w, height: 18)
         gs.alignment = .center
         gate.addSubview(gs)
@@ -1626,6 +1606,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         gb.bezelStyle = .rounded
         gb.controlSize = .large
         gb.frame = NSRect(x: w / 2 - 80, y: bodyH / 2 - 72, width: 160, height: 34)
+        MPGlass.primaryButton(gb, height: 34)
         gate.addSubview(gb)
         tb.addSubview(gate)
         tutorGate = gate
@@ -1634,38 +1615,32 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         tutorBox = tb
 
         panel = p
+        root.addRim()
         p.contentView = root
         relayoutCount()
     }
 
     private func styleTabs(_ selected: Int) {
-        for (i, b) in tabButtons.enumerated() {
-            let on = i == selected
-            b.attributedTitle = NSAttributedString(string: b.title, attributes: [
-                .font: EHT.mono(13, on ? .bold : .regular),
-                .foregroundColor: on ? EHT.bright : EHT.text2
-            ])
-            if i < tabUnderlines.count { tabUnderlines[i].isHidden = !on }
-        }
+        modeControl?.setSelected(selected)
     }
 
     // MARK: 导师（DeepTutor）
 
     private func enterTutor() {
-        setTutorStatus("导师 · 检查中…", color: NSColor(white: 1, alpha: 0.55))
+        setTutorStatus("导师 · 检查中…", color: MPG.text2)
         FDTutor.shared.probe { ok in
             if ok {
                 self.loadTutor()
             } else {
                 self.tutorGate?.isHidden = false
-                self.setTutorStatus("导师 · 未启动", color: FDTheme.warn)
+                self.setTutorStatus("导师 · 未启动", color: MPG.warn)
             }
         }
     }
 
     private func loadTutor() {
         tutorGate?.isHidden = true
-        setTutorStatus("导师 · 运行中", color: FDTheme.ok)
+        setTutorStatus("导师 · 运行中", color: MPG.ok)
         let req = URLRequest(url: FDTutor.baseURL)
         tutorWeb?.load(req)
         FD.log("导师：加载 \(FDTutor.baseURL.absoluteString)")
@@ -1689,13 +1664,13 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     }
 
     @objc private func tutorStart() {
-        setTutorStatus("导师 · 启动中（首次要 30–90 秒）", color: FDTheme.warn)
+        setTutorStatus("导师 · 启动中（首次要 30–90 秒）", color: MPG.warn)
         FDTutor.shared.start { ok, err in
             if ok {
                 self.loadTutor()
             } else {
                 self.tutorGate?.isHidden = false
-                self.setTutorStatus("导师 · 启动失败", color: FDTheme.danger)
+                self.setTutorStatus("导师 · 启动失败", color: MPG.danger)
                 let a = NSAlert()
                 a.messageText = "DeepTutor 没起来"
                 a.informativeText = err ?? "未知原因"
@@ -1709,22 +1684,17 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     @objc private func tutorStop() {
         FDTutor.shared.stop()
         tutorGate?.isHidden = false
-        setTutorStatus("导师 · 已停止", color: NSColor(white: 1, alpha: 0.45))
+        setTutorStatus("导师 · 已停止", color: MPG.text3)
     }
 
     @objc private func tutorOpenBrowser() {
         NSWorkspace.shared.open(FDTutor.baseURL)
     }
 
-    @objc private func tabTapped(_ sender: NSButton) {
-        modeControl?.selectedSegment = sender.tag
-        styleTabs(sender.tag)
-        applyMode(sender.tag)
-    }
-
-    @objc private func modeChanged(_ sender: NSSegmentedControl) {
-        styleTabs(sender.selectedSegment)
-        applyMode(sender.selectedSegment)
+    /// 切页签（和鼠标点击走同一条路径：滑块滑动 + 切页）
+    private func selectTab(_ i: Int, animated: Bool = true) {
+        modeControl?.setSelected(i, animated: animated)
+        applyMode(i)
     }
 
     private func applyMode(_ seg: Int) {
@@ -1741,6 +1711,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         todoBox?.isHidden = !todoing
         (todoBox as? MPTodoPage)?.stop()
         search?.isHidden = !searching          // 知识库页的搜索框在图谱栏里
+        searchWell?.isHidden = !searching
         relayoutButton?.isHidden = knowing
         meta?.stringValue = ""
         if todoing {
@@ -1865,7 +1836,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         ps.lineSpacing = big ? 7 : 4
         let base: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: big ? 14.5 : 12, weight: big ? .medium : .regular),
-            .foregroundColor: NSColor(white: 1, alpha: big ? 0.5 : 0.86),
+            .foregroundColor: big ? MPG.text3 : MPG.text,
             .paragraphStyle: ps
         ]
         if big {
@@ -1888,7 +1859,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
             }
             let shown = NSAttributedString(string: name, attributes: [
                 .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-                .foregroundColor: FDTheme.accent,
+                .foregroundColor: MPG.accent,
                 .underlineStyle: NSUnderlineStyle.single.rawValue,
                 .link: "mpnote://\(i)",
                 .paragraphStyle: ps
@@ -2002,9 +1973,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     /// 调试：改缩放并截图
     func debugZoom(_ z: CGFloat, to path: String) {
         open()
-        modeControl?.selectedSegment = 2
-        applyMode(2)
-        styleTabs(2)
+        selectTab(2)
         searchGraph?.setZoomForDebug(z)
         runSearch()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
@@ -2015,30 +1984,23 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     /// 调试：打开导师页并截图
     func debugTutor(_ query: String, to path: String) {
         open()
-        guard let seg = modeControl else { return }
-        seg.selectedSegment = 3
-        seg.sendAction(seg.action, to: seg.target)
-        styleTabs(3)
+        selectTab(3)
         DispatchQueue.main.asyncAfter(deadline: .now() + 7.0) { [weak self] in
             self?.snapshot(to: path)
         }
     }
 
-    /// 调试：模拟真实点击页签（走 modeChanged 这条真实路径）
+    /// 调试：模拟真实点击页签（走 selectTab 这条真实路径）
     /// 调试：打开宫殿并停在知识库页（配合 --kb-watch 验证「库里有更新就自动重读」）
     func debugWatchKnowledge() {
         open()
-        guard let seg = modeControl else { return }
-        seg.selectedSegment = 0
-        seg.sendAction(seg.action, to: seg.target)
+        selectTab(0)
     }
 
     func debugTab(_ i: Int, query: String, to path: String) {
         open()
-        guard let seg = modeControl else { return }
-        seg.selectedSegment = i
-        seg.sendAction(seg.action, to: seg.target)   // 和鼠标点击走同一个 handler
-        FD.log("DEBUG 点击页签 \(i) → 实际 seg=\(seg.selectedSegment) searchBoxHidden=\(searchBox?.isHidden ?? true) notesBoxHidden=\(notesBox?.isHidden ?? true)")
+        selectTab(i)
+        FD.log("DEBUG 点击页签 \(i) → 实际 seg=\(modeControl?.selectedSegment ?? -1) searchBoxHidden=\(searchBox?.isHidden ?? true) notesBoxHidden=\(notesBox?.isHidden ?? true)")
         if i == 2 {
             search?.stringValue = query
             askInput?.string = query
@@ -2053,11 +2015,12 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     /// 调试：打开→切到检索→执行查询→截图
     func debugShotSearch(_ q: String, to path: String) {
         open()
-        modeControl?.selectedSegment = 2
+        modeControl?.setSelected(2)
         notesBox?.isHidden = true
         filingBox?.isHidden = true
         searchBox?.isHidden = false
         search?.isHidden = false
+        searchWell?.isHidden = false
         search?.stringValue = q
         loadNotesIndexIfNeeded()
         runSearch()
@@ -2070,9 +2033,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     /// 直接打开到检索页，并把焦点放进搜索框
     func openSearch(_ q: String = "") {
         open()
-        guard let seg = modeControl else { return }
-        seg.selectedSegment = 2
-        seg.sendAction(seg.action, to: seg.target)
+        selectTab(2)
         if !q.isEmpty {
             search?.stringValue = q
             askInput?.string = q
@@ -2087,25 +2048,19 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
 
     func selectFiling() {
         // 豆包（办公模式）· 2026-12-11：以前只切了页面、没动页签高亮，导致「显示的是归位、选中的却是知识库」
-        modeControl?.selectedSegment = 1
-        styleTabs(1)
-        applyMode(1)
+        selectTab(1)
     }
 
     /// 自检用：切到待办页
     func selectTodos() {
-        modeControl?.selectedSegment = 4
-        styleTabs(4)
-        applyMode(4)
+        selectTab(4)
     }
 
     func debugMove(_ file: String, to nodePath: String) { moveTo(file, nodePath) }
 
     /// 自检用：切到知识库页（走真实的切页路径）
     func selectNotes() {
-        modeControl?.selectedSegment = 0
-        styleTabs(0)
-        applyMode(0)
+        selectTab(0)
     }
 
     private func reloadFiling() {
@@ -2240,28 +2195,39 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         b.tag = tag
         b.isBordered = false
         b.refusesFirstResponder = true
+        b.wantsLayer = true
         ehStyle(b, on: false)
         return b
     }
 
     private func ehStyle(_ b: NSButton?, on: Bool) {
         guard let b else { return }
+        // 液态玻璃：选中的页签 = 白色胶囊 + 深色字；没选中的只有灰字
+        b.wantsLayer = true
+        b.layer?.backgroundColor = (on ? MPG.pill : NSColor.clear).cgColor
+        b.layer?.cornerRadius = 11
+        b.layer?.borderWidth = on ? 1 : 0
+        b.layer?.borderColor = MPG.hair.cgColor
+        b.layer?.shadowColor = NSColor.black.cgColor
+        b.layer?.shadowOpacity = on ? 0.10 : 0
+        b.layer?.shadowOffset = NSSize(width: 0, height: -2)
+        b.layer?.shadowRadius = 6
         b.attributedTitle = NSAttributedString(string: b.title, attributes: [
-            .font: EHT.mono(12, on ? .bold : .regular),
-            .foregroundColor: on ? EHT.bright : EHT.text2
+            .font: MPG.font(12, on ? .semibold : .regular),
+            .foregroundColor: on ? MPG.text : MPG.text2
         ])
     }
 
     private func pillStyle(_ b: NSButton, on: Bool, color: NSColor) {
         b.wantsLayer = true
         b.attributedTitle = NSAttributedString(string: b.title, attributes: [
-            .font: EHT.mono(10.5, on ? .bold : .regular),
-            .foregroundColor: on ? EHT.bright : EHT.text3
+            .font: MPG.font(10.5, on ? .semibold : .regular),
+            .foregroundColor: on ? MPG.text : MPG.text2
         ])
-        b.layer?.backgroundColor = (on ? color.withAlphaComponent(0.16) : NSColor.clear).cgColor
-        b.layer?.cornerRadius = 3
+        b.layer?.backgroundColor = (on ? MPG.pill : MPG.well).cgColor
+        b.layer?.cornerRadius = 11
         b.layer?.borderWidth = on ? 1 : 0
-        b.layer?.borderColor = color.withAlphaComponent(0.8).cgColor
+        b.layer?.borderColor = color.withAlphaComponent(0.9).cgColor
     }
 
     private func buildKnowledgePage(_ nb: NSView, w: CGFloat, h: CGFloat, bodyH: CGFloat) {
@@ -2342,7 +2308,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         ls.isHidden = true
         let list = MPListView(frame: NSRect(x: 0, y: 0, width: cw, height: midH))
         list.autoresizingMask = [.width]
-        list.backgroundColor = EHT.bg
+        list.backgroundColor = EHT.side
         list.padX = 20
         ls.documentView = list
         nb.addSubview(ls)
@@ -2366,6 +2332,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let drawer = MPListView(frame: NSRect(x: 0, y: 0, width: drawerW, height: midH))
         drawer.autoresizingMask = [.width]
         drawer.padX = 16
+        drawer.backgroundColor = NSColor(white: 1, alpha: 0.40)
         ds.documentView = drawer
         let drawerLine = lineView(NSRect(x: 0, y: 0, width: 1, height: midH), EHT.line)
         drawerLine.autoresizingMask = [.height, .maxXMargin]
@@ -2378,7 +2345,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let status = NSView(frame: NSRect(x: 0, y: 0, width: w, height: statusH))
         status.autoresizingMask = [.width, .maxYMargin]
         status.wantsLayer = true
-        status.layer?.backgroundColor = EHT.bg2.cgColor
+        status.layer?.backgroundColor = MPG.card.cgColor
         let st = NSTextField(labelWithString: "")
         st.font = EHT.mono(10.5)
         st.textColor = EHT.text3
@@ -3293,8 +3260,6 @@ final class MPTabBar: NSView {
     var right: [NSButton] = []
     var leftOn = 0 { didSet { needsLayout = true } }
     var centerOn = -1 { didSet { needsLayout = true } }
-    private let leftLine = NSView()
-    private let centerLine = NSView()
     private let bottomLine = NSView()
 
     override var isFlipped: Bool { true }
@@ -3302,20 +3267,16 @@ final class MPTabBar: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.backgroundColor = EHT.bg2.cgColor
-        for v in [leftLine, centerLine] {
-            v.wantsLayer = true
-            v.layer?.backgroundColor = EHT.green.cgColor
-            addSubview(v)
-        }
+        // 液态玻璃：页签栏是一条磨砂白带；选中态由白色胶囊表达，不再画下划线
+        layer?.backgroundColor = NSColor(white: 1, alpha: 0.40).cgColor
         bottomLine.wantsLayer = true
-        bottomLine.layer?.backgroundColor = EHT.line.cgColor
+        bottomLine.layer?.backgroundColor = MPG.line.cgColor
         addSubview(bottomLine)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    private func width(_ b: NSButton) -> CGFloat { EHDraw.size(b.title, EHT.mono(12, .bold)).width + 6 }
+    private func width(_ b: NSButton) -> CGFloat { EHDraw.size(b.title, MPG.font(12, .semibold)).width + 22 }
 
     override func layout() {
         super.layout()
@@ -3342,20 +3303,6 @@ final class MPTabBar: NSView {
             b.frame = NSRect(x: cx, y: 8, width: widths[i], height: 22)
             cx += widths[i] + 24
         }
-        if left.indices.contains(leftOn) {
-            let f = left[leftOn].frame
-            leftLine.frame = NSRect(x: f.minX, y: 31, width: f.width, height: 2)
-            leftLine.isHidden = false
-        } else {
-            leftLine.isHidden = true
-        }
-        if center.indices.contains(centerOn) {
-            let f = center[centerOn].frame
-            centerLine.frame = NSRect(x: f.minX, y: 31, width: f.width, height: 2)
-            centerLine.isHidden = false
-        } else {
-            centerLine.isHidden = true
-        }
     }
 }
 
@@ -3363,6 +3310,7 @@ final class MPTabBar: NSView {
 final class MPGraphArea: NSView {
     let stats = NSTextField(labelWithString: "")
     let search = NSSearchField()
+    private let searchWell = MPGlassWell(frame: .zero)
     private(set) var pills: [NSButton] = []
     let canvas: NSView
 
@@ -3371,13 +3319,15 @@ final class MPGraphArea: NSView {
     init(canvas: NSView) {
         self.canvas = canvas
         super.init(frame: .zero)
-        stats.font = EHT.mono(10.5)
-        stats.textColor = EHT.text3
+        stats.font = MPG.font(10.5)
+        stats.textColor = MPG.text3
         stats.lineBreakMode = .byTruncatingTail
         addSubview(stats)
-        search.font = EHT.mono(11.5)
+        search.font = MPG.font(11.5)
         search.placeholderString = "搜笔记标题或路径…"
-        addSubview(search)
+        // 液态玻璃：搜索框装进胶囊
+        searchWell.embed(search)
+        addSubview(searchWell)
         addSubview(canvas)
     }
 
@@ -3398,11 +3348,11 @@ final class MPGraphArea: NSView {
         var y: CGFloat = 10
         stats.frame = NSRect(x: 14, y: y, width: max(W - 28, 40), height: 15)
         y += 15 + 8
-        search.frame = NSRect(x: 14, y: y, width: min(360, max(W - 28, 80)), height: 26)
-        y += 26 + 8
+        searchWell.frame = NSRect(x: 14, y: y, width: min(360, max(W - 28, 80)), height: 30)
+        y += 30 + 8
         var x: CGFloat = 14
         for b in pills {
-            let w = EHDraw.size(b.title, EHT.mono(10.5)).width + 20
+            let w = EHDraw.size(b.title, MPG.font(10.5)).width + 20
             b.frame = NSRect(x: x, y: y, width: w, height: 22)
             x += w + 6
         }
@@ -3440,18 +3390,17 @@ final class MPHitList: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let ctx = NSGraphicsContext.current?.cgContext
-        ctx?.setFillColor(FDTheme.panel.cgColor)
-        ctx?.fill(bounds)
+        NSColor(white: 1, alpha: 0.40).setFill()
+        bounds.fill()
 
         if rows.isEmpty {
             let big = NSAttributedString(string: emptyTitle, attributes: [
                 .font: NSFont.systemFont(ofSize: 17, weight: .medium),
-                .foregroundColor: NSColor(white: 1, alpha: 0.55)
+                .foregroundColor: MPG.text2
             ])
             let sub = NSAttributedString(string: emptySub, attributes: [
                 .font: NSFont.systemFont(ofSize: 12),
-                .foregroundColor: NSColor(white: 1, alpha: 0.30)
+                .foregroundColor: MPG.text3
             ])
             let bw = bounds.width - 48
             let b1 = big.boundingRect(with: NSSize(width: bw, height: 60), options: .usesLineFragmentOrigin)
@@ -3464,10 +3413,8 @@ final class MPHitList: NSView {
         for (i, r) in rows.enumerated() {
             let y = topInset + 34 + CGFloat(i) * Self.rowH
             let box = NSRect(x: 12, y: y, width: bounds.width - 24, height: Self.rowH - 8)
-            if i == hovered {
-                NSColor(white: 1, alpha: 0.06).setFill()
-                NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8).fill()
-            }
+            (i == hovered ? MPG.cardHi : MPG.card).setFill()
+            NSBezierPath(roundedRect: box, xRadius: 12, yRadius: 12).fill()
 
             // 来源色点
             let dot = NSRect(x: box.minX + 8, y: box.minY + 12, width: 7, height: 7)
@@ -3476,13 +3423,13 @@ final class MPHitList: NSView {
 
             let title = NSAttributedString(string: r.title, attributes: [
                 .font: NSFont.systemFont(ofSize: 12.5, weight: .medium),
-                .foregroundColor: NSColor(white: 1, alpha: 0.92)
+                .foregroundColor: MPG.text
             ])
             title.draw(in: NSRect(x: box.minX + 22, y: box.minY + 8, width: box.width - 34, height: 18))
 
             let s = NSAttributedString(string: r.snippet, attributes: [
                 .font: NSFont.systemFont(ofSize: 10.5),
-                .foregroundColor: NSColor(white: 1, alpha: 0.45)
+                .foregroundColor: MPG.text2
             ])
             s.draw(in: NSRect(x: box.minX + 22, y: box.minY + 27, width: box.width - 34, height: 16))
         }

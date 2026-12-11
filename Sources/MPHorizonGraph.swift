@@ -262,16 +262,17 @@ final class MPHorizonGraphView: NSView {
 
     private func colors(_ i: Int, _ st: NodeState) -> (stroke: NSColor, fill: NSColor, glow: NSColor?, lw: CGFloat) {
         let lc = customer(i).map { EHT.lineColor($0.line) }
-        let base = lc ?? EHT.hex(0x2f, 0x7a, 0x5c)
-        let gold = EHT.hex(0xf6, 0xd3, 0x65)
-        let card = EHT.hex(0x07, 0x10, 0x0c)
+        // 豆包（办公模式）· 2026-12-11：液态玻璃 —— 节点从深色卡片改成白色玻璃片 + 彩色描边
+        let base = lc ?? MPG.text3
+        let gold = MPG.amber
+        let card = MPG.pill
         switch st {
-        case .sel: return (EHT.bright, (lc ?? EHT.green).withAlphaComponent(0.22), lc ?? EHT.green, 2)
-        case .h1: return (EHT.cyan, EHT.cyan.withAlphaComponent(0.13), EHT.cyan, 1.6)
-        case .h2: return (gold.withAlphaComponent(0.95), gold.withAlphaComponent(0.10), gold, 1.3)
-        case .hit: return (gold, gold.withAlphaComponent(0.14), gold, 1.8)
-        case .dim: return (base.withAlphaComponent(0.16), card.withAlphaComponent(0.16), nil, 1)
-        case .norm: return (base, lc != nil ? lc!.withAlphaComponent(0.12) : card, lc, lc != nil ? 1.6 : 1)
+        case .sel: return (MPG.text, (lc ?? EHT.green).withAlphaComponent(0.20), lc ?? EHT.green, 2)
+        case .h1: return (EHT.cyan, EHT.cyan.withAlphaComponent(0.14), EHT.cyan, 1.6)
+        case .h2: return (gold.withAlphaComponent(0.95), gold.withAlphaComponent(0.12), gold, 1.3)
+        case .hit: return (gold, gold.withAlphaComponent(0.16), gold, 1.8)
+        case .dim: return (base.withAlphaComponent(0.28), NSColor(white: 1, alpha: 0.45), nil, 1)
+        case .norm: return (base, lc != nil ? lc!.withAlphaComponent(0.14) : card, lc, lc != nil ? 1.6 : 1)
         }
     }
 
@@ -311,7 +312,7 @@ final class MPHorizonGraphView: NSView {
         while x < bounds.maxX { path.move(to: CGPoint(x: x, y: bounds.minY)); path.line(to: CGPoint(x: x, y: bounds.maxY)); x += px }
         var y = sy0 + ceil((bounds.minY - sy0) / px) * px
         while y < bounds.maxY { path.move(to: CGPoint(x: bounds.minX, y: y)); path.line(to: CGPoint(x: bounds.maxX, y: y)); y += px }
-        EHT.green.withAlphaComponent(0.055).setStroke()
+        MPG.text3.withAlphaComponent(0.16).setStroke()
         path.lineWidth = 1
         path.stroke()
     }
@@ -357,9 +358,9 @@ final class MPHorizonGraphView: NSView {
             path.move(to: h[0])
             for p in h.dropFirst() { path.line(to: p) }
             path.close()
-            g.color.withAlphaComponent(0.05).setFill()
+            g.color.withAlphaComponent(0.07).setFill()
             path.fill()
-            g.color.withAlphaComponent(0.38).setStroke()
+            g.color.withAlphaComponent(0.55).setStroke()
             path.setLineDash([6, 5], count: 2, phase: 0)
             path.lineWidth = 1
             path.stroke()
@@ -374,20 +375,20 @@ final class MPHorizonGraphView: NSView {
         for i in 0..<ns.count {
             let a = viewPoint(ns[i].pos)
             for j in outIdx[i] where j < ns.count {
-                var col = EHT.green.withAlphaComponent(0.17), lw: CGFloat = 1
+                var col = MPG.text3.withAlphaComponent(0.42), lw: CGFloat = 1
                 var glow: NSColor?
                 if sel != nil {
                     let di = hops[i] ?? 9, dj = hops[j] ?? 9
                     if (di == 0 && dj == 1) || (dj == 0 && di == 1) {
                         col = EHT.cyan.withAlphaComponent(0.95); lw = 1.6; glow = EHT.cyan
                     } else if (di == 1 && dj == 2) || (di == 2 && dj == 1) {
-                        col = EHT.hex(0xf6, 0xd3, 0x65).withAlphaComponent(0.5); lw = 1.2
+                        col = MPG.amber.withAlphaComponent(0.75); lw = 1.2
                     } else {
-                        col = EHT.green.withAlphaComponent(0.05)
+                        col = MPG.text3.withAlphaComponent(0.12)
                     }
                 } else if !folderFilter.isEmpty {
                     col = (ns[i].folder == folderFilter && ns[j].folder == folderFilter)
-                        ? EHT.green.withAlphaComponent(0.5) : EHT.green.withAlphaComponent(0.05)
+                        ? EHT.green.withAlphaComponent(0.6) : MPG.text3.withAlphaComponent(0.12)
                 }
                 seg(a, viewPoint(ns[j].pos), col, lw, glow: glow)
             }
@@ -502,11 +503,11 @@ final class MPHorizonGraphView: NSView {
                     let ta = min(max((k - 0.55) / 0.35, 0), 1)
                     let tf = EHT.mono(10 * s, .medium)
                     let tt = EHDraw.fit(c != nil ? "客户枢纽 · \(c!.line)" : ns[i].folder, tf, r.width - 16)
-                    let tc = (c != nil ? EHT.lineColor(c!.line) : EHT.hex(0x5f, 0xae, 0x86)).withAlphaComponent(ta)
+                    let tc = (c != nil ? EHT.lineColor(c!.line) : MPG.text2).withAlphaComponent(ta)
                     EHDraw.line(tt, tf, tc, x: r.midX - EHDraw.size(tt, tf).width / 2, y: r.minY + 7 * s)
                     let nf = EHT.mono(12 * s, .bold)
                     let nt = EHDraw.fit(ns[i].title, nf, r.width - 16)
-                    EHDraw.line(nt, nf, EHT.bright.withAlphaComponent(ta), x: r.midX - EHDraw.size(nt, nf).width / 2, y: r.minY + 25 * s)
+                    EHDraw.line(nt, nf, MPG.text.withAlphaComponent(ta), x: r.midX - EHDraw.size(nt, nf).width / 2, y: r.minY + 25 * s)
                     if let c, !c.todos.isEmpty, st != .dim {
                         let bs = "待办 \(c.todos.count)", bf = EHT.mono(9.5 * s, .bold)
                         let bw = EHDraw.size(bs, bf).width + 10 * s
@@ -515,7 +516,7 @@ final class MPHorizonGraphView: NSView {
                 } else if st == .sel || st == .h1 || st == .hit || (hub && st != .dim) {
                     let f = EHT.mono(11, hub ? .bold : .regular)
                     let t = EHDraw.fit(ns[i].title, f, 170)
-                    let col2: NSColor = st == .sel ? EHT.bright : (hub ? EHT.lineColor(c!.line) : EHT.hex(0xa8, 0xef, 0xe2))
+                    let col2: NSColor = st == .sel ? MPG.text : (hub ? EHT.lineColor(c!.line) : MPG.text2)
                     placeLabel(t, f, col2, node: r, gap: hub ? 5 : 2, force: st == .sel)
                 }
             }
@@ -547,7 +548,13 @@ final class MPHorizonGraphView: NSView {
     private func drawMini() {
         guard miniOn else { return }
         let r = miniRect()
-        EHDraw.rrect(r, radius: 3, fill: EHT.bg.withAlphaComponent(0.88), stroke: EHT.line2)
+        let sh = NSShadow()
+        sh.shadowColor = NSColor(white: 0, alpha: 0.10)
+        sh.shadowOffset = NSSize(width: 0, height: -4)
+        sh.shadowBlurRadius = 12
+        sh.set()
+        EHDraw.rrect(r, radius: 12, fill: MPG.card, stroke: MPG.hair)
+        NSShadow().set()
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(rect: r.insetBy(dx: 1, dy: 1)).addClip()
         for (i, n) in notes.enumerated() {
@@ -556,14 +563,14 @@ final class MPHorizonGraphView: NSView {
                 EHT.lineColor(c.line).setFill()
                 NSBezierPath(rect: NSRect(x: p.x - 2, y: p.y - 2, width: 4, height: 4)).fill()
             } else {
-                EHT.green.withAlphaComponent(0.55).setFill()
+                MPG.text3.setFill()
                 NSBezierPath(rect: NSRect(x: p.x - 1, y: p.y - 1, width: 2, height: 2)).fill()
             }
         }
         let a = worldPoint(CGPoint(x: bounds.minX, y: bounds.minY))
         let b = worldPoint(CGPoint(x: bounds.maxX, y: bounds.maxY))
         let pa = miniPoint(a.x, a.y), pb = miniPoint(b.x, b.y)
-        EHT.green.setStroke()
+        MPG.accent.setStroke()
         let v = NSBezierPath(rect: NSRect(x: pa.x, y: pa.y, width: pb.x - pa.x, height: pb.y - pa.y))
         v.lineWidth = 1
         v.stroke()
@@ -574,20 +581,24 @@ final class MPHorizonGraphView: NSView {
         var x: CGFloat = 14
         let y = bounds.maxY - 24
         let f = EHT.mono(10.5)
+        let names = ["客户枢纽", "同一客户项目", "双链", "选中后 1 跳", "2 跳"]
+        let total = names.reduce(0) { $0 + 13 + EHDraw.size($1, f).width + 14 }
+        // 玻璃底板：图例不再和节点方块叠在一起看不清
+        EHDraw.rrect(NSRect(x: x - 8, y: y - 6, width: total + 6, height: 22),
+                     radius: 11, fill: MPG.pill, stroke: MPG.hair, lineWidth: 1)
         func text(_ s: String) {
-            EHDraw.line(s, f, EHT.text3, x: x + 13, y: y)
+            EHDraw.line(s, f, EHT.text2, x: x + 13, y: y)
             x += 13 + EHDraw.size(s, f).width + 14
         }
         EHDraw.ring(NSPoint(x: x + 5, y: y + 7), 4.5, EHT.cyan, 1.5); text("客户枢纽")
         seg(CGPoint(x: x, y: y + 7), CGPoint(x: x + 12, y: y + 7), EHT.green, 1.5, dash: [4, 3]); text("同一客户项目")
         seg(CGPoint(x: x, y: y + 7), CGPoint(x: x + 12, y: y + 7), EHT.green.withAlphaComponent(0.6), 1); text("双链")
         EHDraw.rrect(NSRect(x: x, y: y + 2, width: 9, height: 9), radius: 2, stroke: EHT.cyan, lineWidth: 1.5); text("选中后 1 跳")
-        EHDraw.rrect(NSRect(x: x, y: y + 2, width: 9, height: 9), radius: 2, stroke: EHT.hex(0xf6, 0xd3, 0x65), lineWidth: 1.5); text("2 跳")
+        EHDraw.rrect(NSRect(x: x, y: y + 2, width: 9, height: 9), radius: 2, stroke: MPG.amber, lineWidth: 1.5); text("2 跳")
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        EHT.bg.setFill()
-        bounds.fill()
+        // 液态玻璃：画布透明，直接透出玻璃底板
         guard !notes.isEmpty, outIdx.count == notes.count else { return }
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(rect: bounds).addClip()   // 画布外一律不画：卡片和连线不得压到左栏 / 顶栏 / 右侧抽屉

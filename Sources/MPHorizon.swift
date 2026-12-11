@@ -9,40 +9,43 @@ import AppKit
 
 // MARK: - 主题 token
 
+/// 思维宫殿主题 token。
+/// 豆包（办公模式）· 2026-12-11：Event Horizon 的深色 token 整套换成液态玻璃浅色 token（见 MPGlass.swift）。
+/// 成员名不变，宫殿里几百处 EHT.xxx 自动跟着换肤。
 enum EHT {
-    static let bg     = hex(0x05, 0x09, 0x08)
-    static let bg2    = hex(0x07, 0x0e, 0x0b)
-    static let side   = hex(0x06, 0x0c, 0x0a)
-    static let line   = hex(0x14, 0x35, 0x27)
-    static let line2  = hex(0x1f, 0x5a, 0x41)
-    static let green  = hex(0x3d, 0xdc, 0x84)
-    static let cyan   = hex(0x5f, 0xe3, 0xd0)
-    static let amber  = hex(0xf5, 0xc4, 0x51)
-    static let red    = hex(0xf0, 0x65, 0x5a)
-    static let violet = hex(0xa7, 0x8b, 0xfa)
-    static let bright = hex(0xea, 0xff, 0xf4)
-    static let text   = hex(0xe6, 0xf5, 0xec)
-    static let text2  = hex(0x8f, 0xb3, 0xa1)
-    static let text3  = hex(0x5d, 0x7f, 0x6e)
-    static let dim    = hex(0x3f, 0x5b, 0x4d)
-    static let ink    = hex(0x1a, 0x13, 0x03)   // 琥珀徽标上的深色字
+    static let bg     = MPG.pill        // 浮层 / 节点 / 提示框的底：乳白
+    static let bg2    = MPG.card        // 次级底：半透明玻璃卡
+    static let side   = NSColor.clear   // 侧栏 / 列表底：透明，露出玻璃
+    static let line   = MPG.line
+    static let line2  = MPG.line2
+    static let green  = MPG.green
+    static let cyan   = MPG.cyan
+    static let amber  = MPG.amber
+    static let red    = MPG.red
+    static let violet = MPG.violet
+    static let bright = MPG.text
+    static let text   = MPG.text
+    static let text2  = MPG.text2
+    static let text3  = MPG.text3
+    static let dim    = MPG.dim
+    static let ink    = MPG.ink         // 徽标上的字：白
 
     static func hex(_ r: Int, _ g: Int, _ b: Int, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: a)
     }
 
-    /// 等宽字体（中文自动回落到苹方）
+    /// 正文字体（液态玻璃皮肤用系统比例字体；时钟 / 数字另用等宽数字）
     static func mono(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont {
-        NSFont.monospacedSystemFont(ofSize: size, weight: weight)
+        NSFont.systemFont(ofSize: size, weight: weight)
     }
 
     /// 产品线配色：MCS 青、MTC 绿、MBB 琥珀、AIC 蓝（豆包（办公模式）· 2026-12-09：用户确认 AIC 是单独一条产品线）、其它紫
     static func lineColor(_ line: String) -> NSColor {
         switch line {
-        case "MCS": return hex(0x4f, 0xd6, 0xc8)
+        case "MCS": return cyan
         case "MTC": return green
         case "MBB": return amber
-        case "AIC": return hex(0x5a, 0xa9, 0xff)
+        case "AIC": return MPG.accent
         default:    return violet
         }
     }
@@ -702,10 +705,14 @@ final class MPToast {
 
     init(host: NSView) {
         box.wantsLayer = true
-        box.layer?.backgroundColor = EHT.bg.withAlphaComponent(0.96).cgColor
+        box.layer?.backgroundColor = MPG.pill.cgColor
         box.layer?.borderWidth = 1
-        box.layer?.borderColor = EHT.green.cgColor
-        box.layer?.cornerRadius = 3
+        box.layer?.borderColor = MPG.hair.cgColor
+        box.layer?.cornerRadius = 15
+        box.layer?.shadowColor = NSColor.black.cgColor
+        box.layer?.shadowOpacity = 0.14
+        box.layer?.shadowOffset = NSSize(width: 0, height: -4)
+        box.layer?.shadowRadius = 14
         box.isHidden = true
         label.font = EHT.mono(11.5)
         label.textColor = EHT.bright
@@ -772,10 +779,13 @@ final class MPUniverseView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        EHT.hex(0x04, 0x07, 0x0a).setFill()
-        bounds.fill()
+        // 液态玻璃：星空是玻璃上嵌的一块深色卡（LiquidGlass 的深色材质 #20232b），外面一圈留玻璃
+        let uText = NSColor(white: 1, alpha: 0.92), uText2 = NSColor(white: 1, alpha: 0.62), uText3 = NSColor(white: 1, alpha: 0.42)
+        let card = NSBezierPath(roundedRect: bounds.insetBy(dx: 14, dy: 14), xRadius: 24, yRadius: 24)
+        EHT.hex(0x20, 0x23, 0x2b).withAlphaComponent(0.94).setFill()
+        card.fill()
         NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(rect: bounds).addClip()   // 画布外一律不画
+        card.addClip()   // 卡片外一律不画
         if stars.isEmpty {
             stars = (0..<520).map { _ in
                 (x: CGFloat.random(in: 0...1), y: CGFloat.random(in: 0...1),
@@ -860,14 +870,14 @@ final class MPUniverseView: NSView {
             if selectedHub == p.hub {
                 let sel = NSBezierPath(ovalIn: NSRect(x: p.x - p.r - 7, y: p.y - p.r - 7, width: p.r * 2 + 14, height: p.r * 2 + 14))
                 sel.setLineDash([3, 3], count: 2, phase: 0)
-                EHT.bright.setStroke()
+                uText.setStroke()
                 sel.lineWidth = 1.5
                 sel.stroke()
             }
             let kf = EHT.mono(12, .bold)
-            EHDraw.line(p.key, kf, EHT.bright, x: p.x - EHDraw.size(p.key, kf).width / 2, y: p.y + p.r + 14)
+            EHDraw.line(p.key, kf, uText, x: p.x - EHDraw.size(p.key, kf).width / 2, y: p.y + p.r + 14)
             let sf = EHT.mono(10)
-            EHDraw.line(p.sub, sf, EHT.text2, x: p.x - EHDraw.size(p.sub, sf).width / 2, y: p.y + p.r + 30)
+            EHDraw.line(p.sub, sf, uText2, x: p.x - EHDraw.size(p.sub, sf).width / 2, y: p.y + p.r + 30)
         }
 
         // 图例
@@ -875,11 +885,11 @@ final class MPUniverseView: NSView {
         let ly = bounds.maxY - 24
         for (text, col, dashed) in [("黑洞 = 知识库", NSColor(red: 1, green: 0.71, blue: 0.37, alpha: 1), false),
                                     ("行星 = 客户项目", EHT.cyan, false),
-                                    ("小行星带 = 该客户的笔记", EHT.text2, true),
+                                    ("小行星带 = 该客户的笔记", uText2, true),
                                     ("琥珀脉冲 = 有待办", EHT.amber, false)] {
             EHDraw.ring(NSPoint(x: lx + 5, y: ly + 7), 4, col, 1.4)
             _ = dashed
-            EHDraw.line(text, EHT.mono(10.5), EHT.text3, x: lx + 14, y: ly)
+            EHDraw.line(text, EHT.mono(10.5), uText3, x: lx + 14, y: ly)
             lx += 14 + EHDraw.size(text, EHT.mono(10.5)).width + 16
         }
         NSGraphicsContext.restoreGraphicsState()

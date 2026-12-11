@@ -90,6 +90,7 @@ PYEOF
 fi
 
 SWIFT_SOURCES=(
+  Sources/MPGlass.swift
     "$ROOT/Sources/KeyMap.swift"
     "$ROOT/Sources/InputEngine.swift"
     "$ROOT/Sources/CatPhysics.swift"

@@ -967,7 +967,7 @@ final class MPCustomerEditCard: NSObject, NSWindowDelegate {
         super.init()
         win.title = "完善客户信息 · \(customer.key)"
         win.isReleasedWhenClosed = false
-        win.appearance = NSAppearance(named: .darkAqua)
+        win.appearance = NSAppearance(named: .aqua)      // 液态玻璃：固定浅色
         win.delegate = self
         win.minSize = NSSize(width: 600, height: 360)
         build()
@@ -1016,7 +1016,7 @@ final class MPCustomerEditCard: NSObject, NSWindowDelegate {
         let W: CGFloat = 720, H: CGFloat = 600
         let content = NSView(frame: NSRect(x: 0, y: 0, width: W, height: H))
         content.wantsLayer = true
-        content.layer?.backgroundColor = EHT.bg.cgColor
+        content.layer?.backgroundColor = NSColor(white: 0.965, alpha: 1).cgColor
         win.contentView = content
 
         let title = NSTextField(labelWithString: "完善客户信息 · \(customer.key)")
