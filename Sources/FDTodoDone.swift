@@ -365,11 +365,13 @@ private final class FDPillButton: NSButton {
         layer?.cornerRadius = 8
         switch kind {
         case .primary:
-            layer?.backgroundColor = FDTheme.accent.cgColor
-            contentTintColor = NSColor(white: 0.07, alpha: 1)
+            layer?.backgroundColor = MPSkin.active.accent.cgColor
+            contentTintColor = MPSkin.active.onAccent
         case .plain:
-            layer?.backgroundColor = NSColor(white: 1, alpha: 0.10).cgColor
-            contentTintColor = NSColor(white: 1, alpha: 0.86)
+            layer?.backgroundColor = MPSkin.active.buttonFill.cgColor
+            layer?.borderWidth = 1
+            layer?.borderColor = MPSkin.active.buttonStroke.cgColor
+            contentTintColor = MPSkin.active.text
         }
     }
 
@@ -383,7 +385,7 @@ private final class FDCountdownBar: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let w = bounds.width * max(0, min(1, fraction))
-        FDTheme.accent.withAlphaComponent(0.85).setFill()
+        MPSkin.active.accent.withAlphaComponent(0.85).setFill()
         NSBezierPath(rect: NSRect(x: 0, y: 0, width: w, height: bounds.height)).fill()
     }
 }
@@ -485,23 +487,30 @@ final class FDConclusionPanel: NSObject, NSTextViewDelegate {
         textView = nil; placeholder = nil; countLabel = nil; bar = nil
 
         let w = FDConclusionPanel.w
-        let h: CGFloat = writing ? 226 : 132
+        // 豆包（办公模式）· 2026-12-11：待办正文整段折行显示（最多 6 行），弹窗跟着变高，不再只露一行
+        let baseH: CGFloat = writing ? 226 : 132
+        let labelBase: CGFloat = writing ? 16 : 34
+        let fullH = ceil(NSAttributedString(string: t.text, attributes: [.font: NSFont.systemFont(ofSize: 12)])
+            .boundingRect(with: NSSize(width: w - 32, height: .greatestFiniteMagnitude),
+                          options: [.usesLineFragmentOrigin, .usesFontLeading]).height)
+        let labelH = min(max(fullH, labelBase), 6 * 17)
+        let h = baseH + max(0, labelH - labelBase)
         panelH = h
 
         let title = NSTextField(labelWithString: writing ? "写处理结论" : "做完了")
         title.font = .systemFont(ofSize: 13, weight: .semibold)
-        title.textColor = FDTheme.text
+        title.textColor = MPSkin.active.text
         title.frame = NSRect(x: 16, y: h - 34, width: 160, height: 18)
         root.addSubview(title)
 
         let todoLabel = NSTextField(labelWithString: t.text)
         todoLabel.font = .systemFont(ofSize: 12)
-        todoLabel.textColor = FDTheme.text2
-        todoLabel.lineBreakMode = writing ? .byTruncatingTail : .byWordWrapping
-        todoLabel.maximumNumberOfLines = writing ? 1 : 2
+        todoLabel.textColor = MPSkin.active.text2
+        todoLabel.lineBreakMode = .byWordWrapping
+        todoLabel.maximumNumberOfLines = 6
         todoLabel.frame = writing
-            ? NSRect(x: 16, y: h - 58, width: w - 32, height: 16)
-            : NSRect(x: 16, y: h - 72, width: w - 32, height: 34)
+            ? NSRect(x: 16, y: h - 42 - labelH, width: w - 32, height: labelH)
+            : NSRect(x: 16, y: h - 38 - labelH, width: w - 32, height: labelH)
         root.addSubview(todoLabel)
 
         let closeBtn = NSButton(frame: NSRect(x: w - 32, y: h - 34, width: 22, height: 22))
@@ -509,7 +518,7 @@ final class FDConclusionPanel: NSObject, NSTextViewDelegate {
         closeBtn.isBordered = false
         closeBtn.bezelStyle = .inline
         closeBtn.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "关闭")
-        closeBtn.contentTintColor = NSColor(white: 1, alpha: 0.45)
+        closeBtn.contentTintColor = MPSkin.active.text3
         closeBtn.target = self
         closeBtn.action = #selector(onSkip)
         root.addSubview(closeBtn)
@@ -517,17 +526,17 @@ final class FDConclusionPanel: NSObject, NSTextViewDelegate {
         if writing {
             let hint = NSTextField(labelWithString: "⌘↵ 保存 · Esc 取消")
             hint.font = .systemFont(ofSize: 10.5)
-            hint.textColor = FDTheme.text3
+            hint.textColor = MPSkin.active.text3
             hint.alignment = .right
             hint.frame = NSRect(x: w - 200, y: h - 33, width: 160, height: 14)
             root.addSubview(hint)
 
             let well = NSView(frame: NSRect(x: 16, y: 54, width: w - 32, height: 100))
             well.wantsLayer = true
-            well.layer?.backgroundColor = NSColor(white: 1, alpha: 0.06).cgColor
+            well.layer?.backgroundColor = MPSkin.active.well.cgColor
             well.layer?.cornerRadius = 8
             well.layer?.borderWidth = 1
-            well.layer?.borderColor = NSColor(white: 1, alpha: 0.10).cgColor
+            well.layer?.borderColor = MPSkin.active.line2.cgColor
             root.addSubview(well)
 
             let sv = NSScrollView(frame: NSRect(x: 4, y: 4, width: well.frame.width - 8, height: well.frame.height - 8))
@@ -539,8 +548,8 @@ final class FDConclusionPanel: NSObject, NSTextViewDelegate {
             let tv = FDNoteTextView(frame: NSRect(x: 0, y: 0, width: sv.frame.width, height: sv.frame.height))
             tv.isRichText = false
             tv.font = .systemFont(ofSize: 13)
-            tv.textColor = FDTheme.text
-            tv.insertionPointColor = FDTheme.accent
+            tv.textColor = MPSkin.active.text
+            tv.insertionPointColor = MPSkin.active.accent
             tv.drawsBackground = false
             tv.isVerticallyResizable = true
             tv.isHorizontallyResizable = false
@@ -555,7 +564,7 @@ final class FDConclusionPanel: NSObject, NSTextViewDelegate {
 
             let ph = NSTextField(labelWithString: "怎么处理的？一句话也行")
             ph.font = .systemFont(ofSize: 13)
-            ph.textColor = NSColor(white: 1, alpha: 0.28)
+            ph.textColor = MPSkin.active.text3.withAlphaComponent(0.75)
             ph.frame = NSRect(x: 8, y: well.frame.height - 26, width: well.frame.width - 16, height: 18)
             well.addSubview(ph)
             placeholder = ph
@@ -574,13 +583,13 @@ final class FDConclusionPanel: NSObject, NSTextViewDelegate {
         } else {
             let ask = NSTextField(labelWithString: "要不要写处理结论？")
             ask.font = .systemFont(ofSize: 12.5, weight: .medium)
-            ask.textColor = FDTheme.text
+            ask.textColor = MPSkin.active.text
             ask.frame = NSRect(x: 16, y: 22, width: 190, height: 18)
             root.addSubview(ask)
 
             let count = NSTextField(labelWithString: "")
             count.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
-            count.textColor = FDTheme.text3
+            count.textColor = MPSkin.active.text3
             count.alignment = .left
             count.frame = NSRect(x: 16, y: 44, width: 190, height: 14)
             root.addSubview(count)
@@ -626,13 +635,36 @@ final class FDConclusionPanel: NSObject, NSTextViewDelegate {
 
         let host = NSView(frame: NSRect(x: 0, y: 0, width: FDConclusionPanel.w, height: 132))
         host.wantsLayer = true
-        host.layer?.backgroundColor = FDTheme.panel.withAlphaComponent(0.98).cgColor
-        host.layer?.cornerRadius = 13
         host.layer?.borderWidth = 1
-        host.layer?.borderColor = NSColor(white: 1, alpha: 0.10).cgColor
         host.layer?.masksToBounds = true
         p.contentView = host
         panel = p
+        applySkin()
+        // 豆包（办公模式）· 2026-12-11：皮肤模板换了 → 弹窗跟着重画
+        NotificationCenter.default.addObserver(forName: .mpSkinChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.skinChanged()
+        }
+    }
+
+    /// 底板跟着思维宫殿的皮肤模板走
+    private func applySkin() {
+        guard let p = panel, let host = p.contentView else { return }
+        let t = MPSkin.active
+        p.appearance = NSAppearance(named: t.isDark ? .darkAqua : .aqua)
+        host.layer?.backgroundColor = t.panelFill.cgColor
+        host.layer?.cornerRadius = t.panelRadius
+        host.layer?.borderColor = t.panelStroke.cgColor
+    }
+
+    private func skinChanged() {
+        applySkin()
+        guard visible, todo != nil else { return }
+        let draft = textView?.string ?? ""
+        rebuild()
+        if !draft.isEmpty, let tv = textView {
+            tv.string = draft
+            placeholder?.isHidden = false
+        }
     }
 
     /// 靠在猫的右边（放不下就左边），不压住猫身上的待办卡片
@@ -772,6 +804,83 @@ enum FDTodoSelfTest {
         check(!FDTodoCleaner.shared.hasPending, "宽限期内做完 → 不再清理")
         FDIdle.shared.invalidateCaches()
         check(FDIdle.scanClips().isEmpty, "三条都收尾了")
+
+        // 6. 长待办整段显示（豆包（办公模式）· 2026-12-11：修「待办的事情显示不全」）
+        let longText = "关注下这个邮件，客户想问我们有没有相关问题的经验，但是给不出明确答复，需要先和研发确认射频指标，再回复客户，另外把这次的结论补进 FAQ，链接 https://example.com/a/very/long/path/that/should/not/be/cut-off-1234567890"
+        let many = (0..<12).map { "- [ ] 第\($0 + 1)条 · " + longText }.joined(separator: "\n")
+        try? ("# 剪藏待办\n\n" + many + "\n").write(to: note, atomically: true, encoding: .utf8)
+        FDIdle.shared.invalidateCaches()
+        let longs = FDIdle.scanClips()
+        check(longs.count == 12, "长待办扫到 12 条")
+        let rowW = FDTodoPanel.w - 20
+        let short = FDTodo(text: "短待办", noteRel: "", noteTitle: "剪藏待办", modified: Date())
+        let oneH = FDTodoRow.height(for: longs[0], width: rowW)
+        let shortH = FDTodoRow.height(for: short, width: rowW)
+        check(oneH > shortH + 30, "长待办占多行（行高 \(Int(shortH)) → \(Int(oneH))）")
+        check(shortH < 46, "短待办仍是一行高")
+        let card2 = FDTodoPanel()
+        card2.show(Array(longs.prefix(3)), near: near, keepTimer: true)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        check(card2.height > 3 * 44 + 68, "三行长待办的卡片跟着变高（\(Int(card2.height))）")
+        check(!card2.scrolling, "三行还不至于出滚动条")
+        card2.snapshot(to: prefix + "-long.png")
+        card2.show(longs, near: near, keepTimer: true)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        check(card2.scrolling, "十二条太长：卡片出滚动条")
+        check(card2.height <= FDTodoPanel.maxHeight(near: near) + 0.5, "卡片高度封顶，不超过屏幕")
+        card2.snapshot(to: prefix + "-scroll.png")
+        card2.hide()
+
+        // 思维宫殿待办页：长待办整段折行
+        FDTodoClock.shared.start(longs[0], minutes: 25)
+        let page = MPTodoPage(frame: NSRect(x: 0, y: 0, width: 1100, height: 620))
+        page.start()
+        page.layoutSubtreeIfNeeded()
+        if let rep = page.bitmapImageRepForCachingDisplay(in: page.bounds) {
+            page.cacheDisplay(in: page.bounds, to: rep)
+            if let d = rep.representation(using: .png, properties: [:]) {
+                try? d.write(to: URL(fileURLWithPath: prefix + "-page.png"))
+            }
+        }
+        page.stop()
+        FDTodoClock.shared.cancel(key: FDDone.key(longs[0]))
+        check(FileManager.default.fileExists(atPath: prefix + "-page.png"), "宫殿待办页能离屏截图")
+
+        // 结论弹窗：长待办不再只露一行
+        FDConclusionPanel.shared.ask(longs[0], near: near)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        FDConclusionPanel.shared.snapshot(to: prefix + "-ask-long.png")
+        check(FDConclusionPanel.shared.visible, "长待办也能弹出「要不要写处理结论」")
+        FDConclusionPanel.shared.hide()
+
+        // 7. 待办窗口跟着思维宫殿的皮肤模板走（豆包（办公模式）· 2026-12-11）
+        //    只在本进程里临时换模板，不写用户的真实设置
+        let dark = MPSkin.all.first { $0.isDark } ?? MPSkin.all[0]
+        MPSkin.override = dark.id
+        NotificationCenter.default.post(name: .mpSkinChanged, object: nil)
+        check(MPSkin.active.id == dark.id, "皮肤模板切到「\(dark.name)」")
+        let card3 = FDTodoPanel()
+        card3.show(Array(longs.prefix(3)), near: near, keepTimer: true)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        card3.snapshot(to: prefix + "-dark-card.png")
+        check(card3.visible, "深色模板下待办卡片能打开")
+        FDConclusionPanel.shared.ask(longs[0], near: near)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        FDConclusionPanel.shared.snapshot(to: prefix + "-dark-ask.png")
+        check(FDConclusionPanel.shared.visible, "深色模板下结论弹窗能打开")
+        FDConclusionPanel.shared.hide()
+        card3.hide()
+        // 开着的时候换模板：卡片不消失，跟着重画
+        let card4 = FDTodoPanel()
+        card4.show([short], near: near, keepTimer: true)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        MPSkin.override = MPSkin.all[0].id
+        NotificationCenter.default.post(name: .mpSkinChanged, object: nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        check(card4.visible, "开着的时候换模板：卡片还在、跟着重画")
+        card4.snapshot(to: prefix + "-light-card.png")
+        card4.hide()
+
         print(ok ? "TODO-TEST OK" : "TODO-TEST FAILED")
         return ok
     }

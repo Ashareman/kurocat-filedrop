@@ -18,39 +18,55 @@ import AppKit
 // MARK: - token
 
 enum MPG {
+    // 豆包（办公模式）· 2026-12-11：token 改成跟着皮肤模板走（MPSkin.active）。成员名不变，
+    // 宫殿（MPG / EHT）与待办窗口都读这里，后台换模板时一起变。
+    static var t: MPSTemplate { MPSkin.active }
+
     // 文案：neutral-900 / 600 / 400
-    static let text   = hex(0x11, 0x18, 0x27)
-    static let text2  = hex(0x4b, 0x55, 0x63)
-    static let text3  = hex(0x8b, 0x94, 0xa3)
-    static let bright = text
-    static let dim    = hex(0xb6, 0xbd, 0xc8)
-    static let ink    = NSColor.white
+    static var text: NSColor { t.text }
+    static var text2: NSColor { t.text2 }
+    static var text3: NSColor { t.text3 }
+    static var bright: NSColor { t.text }
+    static var dim: NSColor { t.dim }
+    static let ink = NSColor.white          // 徽标上的字：白
 
     // 面
-    static let card   = NSColor(white: 1, alpha: 0.62)   // GlassCard: rgba(255,255,255,0.62)
-    static let cardHi = NSColor(white: 1, alpha: 0.86)   // 悬停 / 选中
-    static let pill   = NSColor(white: 1, alpha: 0.94)   // 选中胶囊：bg-white
-    static let well   = NSColor(white: 0, alpha: 0.05)   // 页签槽：bg-black/5
-    static let hair   = NSColor(white: 1, alpha: 0.85)   // 卡片描边
-    static let line   = NSColor(white: 0, alpha: 0.08)
-    static let line2  = NSColor(white: 0, alpha: 0.15)
+    static var card: NSColor { t.card }      // GlassCard: rgba(255,255,255,0.62)
+    static var cardHi: NSColor { t.cardHi }  // 悬停 / 选中
+    static var pill: NSColor { t.pill }      // 选中胶囊：bg-white
+    static var well: NSColor { t.well }      // 页签槽：bg-black/5
+    static var hair: NSColor { t.hair }      // 卡片描边
+    static var line: NSColor { t.line }
+    static var line2: NSColor { t.line2 }
 
     // 强调色（浅底可读）
-    static let accent     = hex(0x4f, 0x6b, 0xf5)
-    static let accentSoft = hex(0x4f, 0x6b, 0xf5, 0.12)
-    static let green  = hex(0x0f, 0x9d, 0x6e)
-    static let cyan   = hex(0x0e, 0x93, 0xc4)
-    static let amber  = hex(0xd9, 0x86, 0x1b)
-    static let red    = hex(0xdc, 0x4c, 0x3e)
-    static let violet = hex(0x7c, 0x5c, 0xf0)
+    static var accent: NSColor { t.accent }
+    static var accentSoft: NSColor { t.accentSoft }
+    static var green: NSColor { t.green }
+    static var cyan: NSColor { t.cyan }
+    static var amber: NSColor { t.amber }
+    static var red: NSColor { t.red }
+    static var violet: NSColor { t.violet }
 
     /// 虹彩三色：青 → 紫 → 橙（边缘光 / 装饰）
-    static let iri: [NSColor] = [hex(0x7f, 0xe3, 0xff), hex(0xa9, 0xa0, 0xff), hex(0xff, 0xc5, 0x8a)]
+    static var iri: [NSColor] { t.iri }
 
     // 圆角
-    static let rSmall: CGFloat = 9
-    static let rCard: CGFloat = 16
-    static let rBig: CGFloat = 24
+    static var rSmall: CGFloat { t.rSmall }
+    static var rCard: CGFloat { t.rCard }
+    static var rBig: CGFloat { t.rBig }
+
+    // 组件（原来写死的白底 / 黑描边也走 token，换模板时一起变）
+    static var buttonFill: NSColor { t.buttonFill }
+    static var buttonFillHi: NSColor { t.buttonFillHi }
+    static var buttonStroke: NSColor { t.buttonStroke }
+    static var inputFill: NSColor { t.inputFill }
+    static var bar: NSColor { t.bar }
+    static var field: NSColor { t.field }
+    static var rimInner: NSColor { t.rimInner }
+    static var rowHover: NSColor { t.rowHover }
+    static var shadow: Float { t.shadow }
+    static var onAccent: NSColor { t.onAccent }
 
     static func hex(_ r: Int, _ g: Int, _ b: Int, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: a)
@@ -68,13 +84,13 @@ enum MPG {
     static func ink(_ a: CGFloat) -> NSColor { text.withAlphaComponent(a) }
 
     // ── 与 FDTheme 同名的成员（宫殿内一律用这套，不碰别的面板）──
-    static let bg       = card
-    static let panel    = card
-    static let raised   = cardHi
-    static let stroke   = line2
-    static let ok       = green
-    static let warn     = amber
-    static let danger   = red
+    static var bg: NSColor { card }
+    static var panel: NSColor { card }
+    static var raised: NSColor { cardHi }
+    static var stroke: NSColor { line2 }
+    static var ok: NSColor { green }
+    static var warn: NSColor { amber }
+    static var danger: NSColor { red }
     static let folders: [String] = ["00_收件箱", "10_客户项目", "20_产品与技术", "30_会议与沟通",
                                     "40_经验与方法", "50_行业与市场", "90_归档", "95_管理", "99_附件"]
     static func folderColor(_ f: String) -> NSColor {
@@ -104,7 +120,7 @@ enum MPGlass {
         l.masksToBounds = clip
         if shadow {
             l.shadowColor = NSColor.black.cgColor
-            l.shadowOpacity = 0.10
+            l.shadowOpacity = MPG.shadow
             l.shadowOffset = NSSize(width: 0, height: -8)
             l.shadowRadius = 18
         } else {
@@ -118,9 +134,9 @@ enum MPGlass {
         b.isBordered = false
         b.refusesFirstResponder = true
         b.wantsLayer = true
-        b.layer?.backgroundColor = NSColor(white: 1, alpha: 0.60).cgColor
+        b.layer?.backgroundColor = MPG.buttonFill.cgColor
         b.layer?.borderWidth = 1
-        b.layer?.borderColor = NSColor(white: 0, alpha: 0.10).cgColor
+        b.layer?.borderColor = MPG.buttonStroke.cgColor
         b.layer?.cornerRadius = h / 2
         b.layer?.shadowColor = NSColor.black.cgColor
         b.layer?.shadowOpacity = 0.08
@@ -143,7 +159,7 @@ enum MPGlass {
         b.layer?.shadowOffset = NSSize(width: 0, height: -3)
         b.layer?.shadowRadius = 8
         b.attributedTitle = NSAttributedString(string: b.title, attributes: [
-            .font: MPG.font(13, .semibold), .foregroundColor: NSColor.white
+            .font: MPG.font(13, .semibold), .foregroundColor: MPG.onAccent
         ])
     }
 }
@@ -161,16 +177,17 @@ final class MPGlassBackdrop: NSView {
         layer?.cornerRadius = Self.radius
         layer?.masksToBounds = true
 
+        let tp = MPSkin.active
         let glass: NSView
         if #available(macOS 26.0, *) {
             let g = NSGlassEffectView(frame: bounds)
             g.style = .regular
             g.cornerRadius = Self.radius
-            g.tintColor = NSColor.white.withAlphaComponent(0.22)
+            g.tintColor = tp.glassTint
             glass = g
         } else {
             let v = NSVisualEffectView(frame: bounds)
-            v.material = .sidebar
+            v.material = tp.backdropMaterial
             v.blendingMode = .behindWindow
             v.state = .active
             glass = v
@@ -181,7 +198,7 @@ final class MPGlassBackdrop: NSView {
         // 乳白：玻璃本身偏透，叠一层白才有 LiquidGlass-Vue 那种「白底 62%」的观感
         let milk = NSView(frame: bounds)
         milk.wantsLayer = true
-        milk.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.46).cgColor
+        milk.layer?.backgroundColor = tp.backdropTint.cgColor
         milk.autoresizingMask = [.width, .height]
         super.addSubview(milk)
 
@@ -222,7 +239,7 @@ final class MPGlassRimView: NSView {
 
         // 内侧白线 + 极淡的外圈投影，把玻璃「抬」起来
         let white = NSBezierPath(roundedRect: bounds.insetBy(dx: 2.25, dy: 2.25), xRadius: R - 2.25, yRadius: R - 2.25)
-        NSColor(white: 1, alpha: 0.75).setStroke()
+        MPG.rimInner.setStroke()
         white.lineWidth = 1
         white.stroke()
     }
@@ -272,7 +289,7 @@ final class MPModeTabs: NSView {
         layer?.backgroundColor = MPG.well.cgColor
         layer?.cornerRadius = height / 2
         layer?.borderWidth = 1
-        layer?.borderColor = NSColor(white: 1, alpha: 0.55).cgColor
+        layer?.borderColor = MPG.hair.cgColor
 
         lens.wantsLayer = true
         lens.layer?.backgroundColor = MPG.pill.cgColor
@@ -370,14 +387,14 @@ final class MPModeTabs: NSView {
 final class MPGlassWell: NSView {
     private let fixedRadius: CGFloat?
 
-    init(frame: NSRect, radius: CGFloat? = nil, fill: NSColor = NSColor(white: 1, alpha: 0.60)) {
+    init(frame: NSRect, radius: CGFloat? = nil, fill: NSColor = MPG.inputFill) {
         fixedRadius = radius
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = fill.cgColor
         layer?.cornerRadius = radius ?? frame.height / 2
         layer?.borderWidth = 1
-        layer?.borderColor = NSColor(white: 0, alpha: 0.10).cgColor
+        layer?.borderColor = MPG.buttonStroke.cgColor
     }
 
     required init?(coder: NSCoder) { fatalError("MPGlassWell 不支持 xib") }

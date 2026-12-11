@@ -91,6 +91,7 @@ fi
 
 SWIFT_SOURCES=(
   Sources/MPGlass.swift
+  Sources/MPSkin.swift      # 豆包（办公模式）· 2026-12-11：思维宫殿皮肤模板（宫殿与待办窗口共用）
     "$ROOT/Sources/KeyMap.swift"
     "$ROOT/Sources/InputEngine.swift"
     "$ROOT/Sources/CatPhysics.swift"

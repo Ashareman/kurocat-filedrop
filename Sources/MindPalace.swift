@@ -511,6 +511,8 @@ final class MPGraphView: NSView {
     private var beamPhase: CGFloat = 0
     private var beamTimer: Timer?
 
+    deinit { beamTimer?.invalidate() }
+
     func setHits(_ h: [Int], anchors a: [CGPoint]) {
         hits = h
         anchors = a
@@ -1219,6 +1221,35 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     static let shared = MindPalace()
 
     private var panel: MPPanel?
+    private var tagsObserver: NSObjectProtocol?
+    private var skinObserver: NSObjectProtocol?
+
+    override init() {
+        super.init()
+        // 豆包（办公模式）· 2026-12-11：皮肤模板换了 → 宫殿整个重搭一遍（token 都是搭建时读的）
+        skinObserver = NotificationCenter.default.addObserver(forName: .mpSkinChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.applySkinChange()
+        }
+    }
+
+    /// 换皮肤模板：拆掉旧窗口重搭，停在原来那一页、原来的位置
+    func applySkinChange() {
+        let wasOpen = isOpen
+        let tab = modeControl?.selectedSegment ?? 1
+        let frame = panel?.frame
+        let q = search?.stringValue ?? ""
+        close()
+        if let o = tagsObserver { NotificationCenter.default.removeObserver(o); tagsObserver = nil }
+        searchGraph?.setHits([], anchors: [])
+        panel?.contentView = nil
+        panel = nil
+        guard wasOpen else { return }
+        build()
+        if let frame { panel?.setFrame(frame, display: true) }
+        if !q.isEmpty { search?.stringValue = q }
+        selectTab(tab, animated: false)
+        panel?.makeKeyAndOrderFront(nil)
+    }
     private var search: NSSearchField?
     private var searchBox: NSView?
     private var searchGraph: MPGraphView?
@@ -1299,8 +1330,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         p.isOpaque = false
         p.onEsc = { [weak self] in self?.close() }
         p.minSize = NSSize(width: 980, height: 620)
-        // 皮肤是固定的浅色玻璃，系统控件按浅色外观画
-        p.appearance = NSAppearance(named: .aqua)
+        // 豆包（办公模式）· 2026-12-11：外观跟着皮肤模板走（浅色玻璃 / 深色玻璃），系统控件按对应外观画
+        p.appearance = NSAppearance(named: MPSkin.active.isDark ? .darkAqua : .aqua)
 
         let root = MPGlassBackdrop(frame: NSRect(x: 0, y: 0, width: w, height: h))
         root.autoresizingMask = [.width, .height]
@@ -1392,7 +1423,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         list.onClick = { rec in
             FDTagPanel.shared.show(for: URL(fileURLWithPath: rec.fullPath), note: rec.to)
         }
-        NotificationCenter.default.addObserver(forName: .fdTagsChanged, object: nil, queue: .main) { [weak self] note in
+        if let old = tagsObserver { NotificationCenter.default.removeObserver(old) }
+        tagsObserver = NotificationCenter.default.addObserver(forName: .fdTagsChanged, object: nil, queue: .main) { [weak self] note in
             guard let self else { return }
             self.reloadFiling()                       // 改名后流水与内存记录要跟上
             if self.kbView == "tags" { self.kbTagsChanged(note.object as? FDTags.Change) }
@@ -1429,7 +1461,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let asr = NSScrollView(frame: NSRect(x: 16, y: 14, width: gw - 132, height: 76))
         asr.hasVerticalScroller = true
         asr.drawsBackground = false
-        MPGlass.card(asr, radius: 18, fill: NSColor(white: 1, alpha: 0.80), clip: true)
+        MPGlass.card(asr, radius: 18, fill: MPG.field, clip: true)
 
         let ati = NSTextView(frame: NSRect(x: 0, y: 0, width: gw - 132, height: 76))
         ati.isEditable = true
@@ -1497,7 +1529,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let ansBox = NSView(frame: NSRect(x: gw, y: bodyH - 208, width: w - gw, height: 208))
         ansBox.autoresizingMask = [.minXMargin, .minYMargin]
         ansBox.wantsLayer = true
-        MPGlass.card(ansBox, radius: 20, fill: NSColor(white: 1, alpha: 0.55))
+        MPGlass.card(ansBox, radius: 20, fill: MPG.card)
 
         let ansHead = NSTextField(labelWithString: "答案")
         ansHead.font = MPG.font(11, .semibold)
@@ -1589,7 +1621,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let gate = NSView(frame: NSRect(x: 0, y: 0, width: w, height: bodyH - 46))
         gate.autoresizingMask = [.width, .height]
         gate.wantsLayer = true
-        gate.layer?.backgroundColor = NSColor(white: 1, alpha: 0.35).cgColor
+        gate.layer?.backgroundColor = MPG.card.cgColor
         let gt = NSTextField(labelWithString: "导师还没启动")
         gt.font = MPG.font(20, .semibold)
         gt.textColor = MPG.text
@@ -2337,7 +2369,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let drawer = MPListView(frame: NSRect(x: 0, y: 0, width: drawerW, height: midH))
         drawer.autoresizingMask = [.width]
         drawer.padX = 16
-        drawer.backgroundColor = NSColor(white: 1, alpha: 0.40)
+        drawer.backgroundColor = MPG.bar
         ds.documentView = drawer
         let drawerLine = lineView(NSRect(x: 0, y: 0, width: 1, height: midH), EHT.line)
         drawerLine.autoresizingMask = [.height, .maxXMargin]
@@ -3273,7 +3305,7 @@ final class MPTabBar: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         // 液态玻璃：页签栏是一条磨砂白带；选中态由白色胶囊表达，不再画下划线
-        layer?.backgroundColor = NSColor(white: 1, alpha: 0.40).cgColor
+        layer?.backgroundColor = MPG.bar.cgColor
         bottomLine.wantsLayer = true
         bottomLine.layer?.backgroundColor = MPG.line.cgColor
         addSubview(bottomLine)
@@ -3395,7 +3427,7 @@ final class MPHitList: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor(white: 1, alpha: 0.40).setFill()
+        MPG.bar.setFill()
         bounds.fill()
 
         if rows.isEmpty {

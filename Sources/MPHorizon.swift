@@ -13,22 +13,23 @@ import AppKit
 /// 豆包（办公模式）· 2026-12-11：Event Horizon 的深色 token 整套换成液态玻璃浅色 token（见 MPGlass.swift）。
 /// 成员名不变，宫殿里几百处 EHT.xxx 自动跟着换肤。
 enum EHT {
-    static let bg     = MPG.pill        // 浮层 / 节点 / 提示框的底：乳白
-    static let bg2    = MPG.card        // 次级底：半透明玻璃卡
-    static let side   = NSColor.clear   // 侧栏 / 列表底：透明，露出玻璃
-    static let line   = MPG.line
-    static let line2  = MPG.line2
-    static let green  = MPG.green
-    static let cyan   = MPG.cyan
-    static let amber  = MPG.amber
-    static let red    = MPG.red
-    static let violet = MPG.violet
-    static let bright = MPG.text
-    static let text   = MPG.text
-    static let text2  = MPG.text2
-    static let text3  = MPG.text3
-    static let dim    = MPG.dim
-    static let ink    = MPG.ink         // 徽标上的字：白
+    // 豆包（办公模式）· 2026-12-11：改成计算属性，跟着皮肤模板走（原来是 static let，第一次读到就定死了）
+    static var bg: NSColor { MPG.pill }        // 浮层 / 节点 / 提示框的底：乳白
+    static var bg2: NSColor { MPG.card }       // 次级底：半透明玻璃卡
+    static let side = NSColor.clear            // 侧栏 / 列表底：透明，露出玻璃
+    static var line: NSColor { MPG.line }
+    static var line2: NSColor { MPG.line2 }
+    static var green: NSColor { MPG.green }
+    static var cyan: NSColor { MPG.cyan }
+    static var amber: NSColor { MPG.amber }
+    static var red: NSColor { MPG.red }
+    static var violet: NSColor { MPG.violet }
+    static var bright: NSColor { MPG.text }
+    static var text: NSColor { MPG.text }
+    static var text2: NSColor { MPG.text2 }
+    static var text3: NSColor { MPG.text3 }
+    static var dim: NSColor { MPG.dim }
+    static let ink = NSColor.white              // 徽标上的字：白
 
     static func hex(_ r: Int, _ g: Int, _ b: Int, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: a)

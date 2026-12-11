@@ -195,6 +195,7 @@ final class FDQuickTodoPanel: NSObject, NSTextFieldDelegate {
     private var panel: FDKeyPanel?
     private var field: NSTextField?
     private var hint: NSTextField?
+    private var titleLabel: NSTextField?
 
     /// 存进去：text、要不要顺手起 25 分钟倒计时
     var onSave: ((String, Bool) -> Void)?
@@ -240,21 +241,18 @@ final class FDQuickTodoPanel: NSObject, NSTextFieldDelegate {
         p.hidesOnDeactivate = false
 
         let host = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: FDQuickTodoPanel.w, height: FDQuickTodoPanel.h))
-        host.material = .hudWindow
         host.blendingMode = .behindWindow
         host.state = .active
         host.wantsLayer = true
-        host.layer?.cornerRadius = 14
         host.layer?.masksToBounds = true
         host.layer?.borderWidth = 1
-        host.layer?.borderColor = NSColor(white: 1, alpha: 0.12).cgColor
         p.contentView = host
 
         let title = NSTextField(labelWithString: "🐾 快速存入待办")
         title.font = .systemFont(ofSize: 12.5, weight: .semibold)
-        title.textColor = NSColor(white: 1, alpha: 0.9)
         title.frame = NSRect(x: 18, y: FDQuickTodoPanel.h - 30, width: 220, height: 18)
         host.addSubview(title)
+        titleLabel = title
 
         let f = NSTextField(frame: NSRect(x: 16, y: 38, width: FDQuickTodoPanel.w - 32, height: 30))
         f.bezelStyle = .roundedBezel
@@ -268,12 +266,28 @@ final class FDQuickTodoPanel: NSObject, NSTextFieldDelegate {
 
         let h = NSTextField(labelWithString: "回车存入 · ⌘回车 存入并倒计时 25 分钟 · Esc 取消")
         h.font = .systemFont(ofSize: 10.5)
-        h.textColor = NSColor(white: 1, alpha: 0.45)
         h.frame = NSRect(x: 18, y: 12, width: FDQuickTodoPanel.w - 36, height: 14)
         host.addSubview(h)
         hint = h
 
         panel = p
+        applySkin()
+        // 豆包（办公模式）· 2026-12-11：皮肤模板换了 → 面板跟着变
+        NotificationCenter.default.addObserver(forName: .mpSkinChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.applySkin()
+        }
+    }
+
+    /// 底板跟着思维宫殿的皮肤模板走
+    private func applySkin() {
+        guard let p = panel, let host = p.contentView as? NSVisualEffectView else { return }
+        let t = MPSkin.active
+        p.appearance = NSAppearance(named: t.isDark ? .darkAqua : .aqua)
+        host.material = t.backdropMaterial
+        host.layer?.cornerRadius = t.panelRadius
+        host.layer?.borderColor = t.panelStroke.cgColor
+        titleLabel?.textColor = t.text
+        hint?.textColor = t.text3
     }
 
     @objc private func onEnter() {

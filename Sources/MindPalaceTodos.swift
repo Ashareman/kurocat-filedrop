@@ -21,7 +21,7 @@ final class MPTapButton: NSButton {
         self.refusesFirstResponder = true
         self.wantsLayer = true
         self.layer?.borderWidth = 1
-        self.layer?.borderColor = NSColor(white: 0, alpha: 0.10).cgColor
+        self.layer?.borderColor = MPG.buttonStroke.cgColor
         self.layer?.shadowColor = NSColor.black.cgColor
         self.layer?.shadowOpacity = 0.08
         self.layer?.shadowOffset = NSSize(width: 0, height: -2)
@@ -45,7 +45,7 @@ final class MPTapButton: NSButton {
     }
 
     private func applyFill() {
-        layer?.backgroundColor = NSColor(white: 1, alpha: hover ? 0.90 : 0.60).cgColor
+        layer?.backgroundColor = (hover ? MPG.buttonFillHi : MPG.buttonFill).cgColor
     }
 
     override func layout() {
@@ -82,15 +82,33 @@ final class MPTodoRow: NSView {
     var onSelect: (() -> Void)?
 
     private let box: NSButton
+    /// 标题的点击区（透明的按钮），文字由本行自己画：整段折行，不截断
     private let titleBtn: NSButton
+    private var textRect: NSRect = .zero
     private let remain = NSTextField(labelWithString: "")
     private let clockBtn = MPTapButton(title: "⏱ 25′")
+
+    /// 正文可用宽度：左边让开勾选框，右边让开剩余时间与倒计时按钮
+    static func textWidth(rowWidth: CGFloat) -> CGFloat { max(80, rowWidth - 202) }
+
+    /// 正文整段折行后占多高
+    static func textHeight(for text: String, width: CGFloat) -> CGFloat {
+        let bb = NSAttributedString(string: text, attributes: [.font: MPG.font(13, .medium)])
+            .boundingRect(with: NSSize(width: textWidth(rowWidth: width), height: .greatestFiniteMagnitude),
+                          options: [.usesLineFragmentOrigin, .usesFontLeading])
+        return max(16, ceil(bb.height))
+    }
+
+    /// 这一行要占多高（豆包（办公模式）· 2026-12-11：按正文实际行数算，不再固定一行）
+    static func height(for todo: FDTodo, width: CGFloat) -> CGFloat {
+        max(40, 18 + textHeight(for: todo.text, width: width))
+    }
 
     init(todo: FDTodo) {
         self.todo = todo
         self.key = FDDone.key(todo)
         box = NSButton(checkboxWithTitle: "", target: nil, action: nil)
-        titleBtn = NSButton(title: todo.text, target: nil, action: nil)
+        titleBtn = NSButton(title: "", target: nil, action: nil)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 12
@@ -108,9 +126,6 @@ final class MPTodoRow: NSView {
 
         titleBtn.isBordered = false
         titleBtn.alignment = .left
-        titleBtn.lineBreakMode = .byTruncatingTail
-        titleBtn.font = MPG.font(13, .medium)
-        titleBtn.contentTintColor = MPG.text
         titleBtn.target = self
         titleBtn.action = #selector(tapOpen)
         addSubview(titleBtn)
@@ -129,10 +144,22 @@ final class MPTodoRow: NSView {
     override func layout() {
         super.layout()
         let w = bounds.width
-        box.frame = NSRect(x: 10, y: 10, width: 18, height: 20)
-        clockBtn.frame = NSRect(x: w - 10 - 66, y: 7, width: 66, height: 26)
-        remain.frame = NSRect(x: w - 10 - 66 - 8 - 74, y: 11, width: 74, height: 18)
-        titleBtn.frame = NSRect(x: 36, y: 8, width: max(80, remain.frame.minX - 8 - 36), height: 24)
+        let th = MPTodoRow.textHeight(for: todo.text, width: w)
+        let top = bounds.height - 8
+        textRect = NSRect(x: 36, y: top - th, width: MPTodoRow.textWidth(rowWidth: w), height: th + 1)
+        titleBtn.frame = textRect
+        box.frame = NSRect(x: 10, y: top - 18, width: 18, height: 20)
+        clockBtn.frame = NSRect(x: w - 10 - 66, y: (bounds.height - 26) / 2, width: 66, height: 26)
+        remain.frame = NSRect(x: w - 10 - 66 - 8 - 74, y: (bounds.height - 18) / 2, width: 74, height: 18)
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard textRect.width > 0 else { return }
+        NSAttributedString(string: todo.text, attributes: [
+            .font: MPG.font(13, .medium), .foregroundColor: MPG.text
+        ]).draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
     }
 
     override func mouseDown(with event: NSEvent) { onSelect?() }
@@ -232,9 +259,11 @@ final class MPTodoPage: NSView {
         clockCard.addSubview(clockLabel)
         clockCard.addSubview(dateLabel)
 
+        // 豆包（办公模式）· 2026-12-11：倒计时标题折成两行，不再只显示一行
         cdTitle.font = .systemFont(ofSize: 12.5)
         cdTitle.textColor = MPG.text2
-        cdTitle.lineBreakMode = .byTruncatingTail
+        cdTitle.maximumNumberOfLines = 2
+        cdTitle.lineBreakMode = .byWordWrapping
         cdLabel.font = .monospacedDigitSystemFont(ofSize: 46, weight: .medium)
         cdCard.addSubview(cdTitle)
         cdCard.addSubview(cdLabel)
@@ -282,8 +311,8 @@ final class MPTodoPage: NSView {
         dateLabel.frame = NSRect(x: 24, y: 100, width: 356, height: 22)
 
         cdCard.frame = NSRect(x: 28, y: 196, width: 400, height: 262)
-        cdTitle.frame = NSRect(x: 22, y: 20, width: 356, height: 20)
-        cdLabel.frame = NSRect(x: 22, y: 46, width: 356, height: 58)
+        cdTitle.frame = NSRect(x: 22, y: 16, width: 356, height: 34)
+        cdLabel.frame = NSRect(x: 22, y: 50, width: 356, height: 58)
         for (i, b) in cdButtons.enumerated() {
             b.frame = NSRect(x: 22 + CGFloat(i) * 88, y: 118, width: 80, height: 28)
         }
@@ -341,10 +370,15 @@ final class MPTodoPage: NSView {
 
     private func layoutRows(width: CGFloat) {
         laidOutWidth = width
-        doc.frame = NSRect(x: 0, y: 0, width: width, height: max(CGFloat(rows.count) * 44 + 6, 10))
-        for (i, t) in todos.enumerated() {
-            rows[FDDone.key(t)]?.frame = NSRect(x: 0, y: CGFloat(i) * 44, width: width, height: 40)
+        // 豆包（办公模式）· 2026-12-11：每行按正文行数算高度，从上往下排
+        var y: CGFloat = 2
+        for t in todos {
+            guard let r = rows[FDDone.key(t)] else { continue }
+            let h = MPTodoRow.height(for: t, width: width)
+            r.frame = NSRect(x: 0, y: y, width: width, height: h)
+            y += h + 4
         }
+        doc.frame = NSRect(x: 0, y: 0, width: width, height: max(y + 2, 10))
         applySelection()
     }
 

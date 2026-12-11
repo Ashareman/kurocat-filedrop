@@ -1,6 +1,12 @@
 import Foundation
 import AppKit
 
+// 豆包（办公模式）· 2026-12-11：自检 / 截图临时指定皮肤模板（只在本进程里生效，不写设置）
+//   KuroCat --skin glass-dark --palace-tab 4 /tmp/p.png
+if let idx = CommandLine.arguments.firstIndex(of: "--skin"), idx + 1 < CommandLine.arguments.count {
+    MPSkin.override = CommandLine.arguments[idx + 1]
+}
+
 // 豆包（办公模式）· 2026-12-11：性能自检   KuroCat --perf-drag [帧数]
 if let idx = CommandLine.arguments.firstIndex(of: "--perf-drag") {
     let frames = (idx + 1 < CommandLine.arguments.count) ? (Int(CommandLine.arguments[idx + 1]) ?? 240) : 240

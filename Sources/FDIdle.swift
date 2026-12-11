@@ -351,16 +351,22 @@ final class FDTodoPanel: NSObject {
         rowViews.removeAll()
 
         let headH: CGFloat = 42
-        let rowH: CGFloat = 44
         let footH: CGFloat = 26
-        let h = headH + CGFloat(max(todos.count, 1)) * rowH + footH
+        let rowW = FDTodoPanel.w - 20
+        let gap: CGFloat = 4
+        // 豆包（办公模式）· 2026-12-11：每行按正文实际行数算高度，正文整段折行、不再截断；太高就出滚动条
+        let heights = todos.map { FDTodoRow.height(for: $0, width: rowW) }
+        let rowsH = heights.reduce(0, +) + gap * CGFloat(todos.count) + 2
+        let full = headH + rowsH + footH
+        let h = todos.isEmpty ? headH + 44 + footH : min(full, FDTodoPanel.maxHeight(near: anchor))
+        scrolling = !todos.isEmpty && full > h + 0.5
 
         let defaultHead = todos.isEmpty
             ? "剪藏待办"
             : (keepTimer ? "待办 · 剪藏" : "歇了 \(FDIdle.shared.minutes) 分钟，这几件还挂着")
         let head = NSTextField(labelWithString: title ?? defaultHead)
         head.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
-        head.textColor = NSColor(white: 1, alpha: 0.92)
+        head.textColor = MPSkin.active.text
         head.lineBreakMode = .byTruncatingTail
         head.frame = NSRect(x: 16, y: h - 30, width: FDTodoPanel.w - 50, height: 18)
         root.addSubview(head)
@@ -368,23 +374,46 @@ final class FDTodoPanel: NSObject {
         if todos.isEmpty {
             let e = NSTextField(labelWithString: "剪藏待办里没有没勾的。复制内容后点「存成待办」，或按 ⌃⌥T 直接记一条。")
             e.font = NSFont.systemFont(ofSize: 11.5)
-            e.textColor = NSColor(white: 1, alpha: 0.55)
+            e.textColor = MPSkin.active.text2
             e.lineBreakMode = .byWordWrapping
             e.frame = NSRect(x: 16, y: h - 30 - 34, width: FDTodoPanel.w - 32, height: 30)
             root.addSubview(e)
         } else {
-            for (i, t) in todos.enumerated() {
-                let y = h - headH - CGFloat(i + 1) * rowH + 6
-                let btn = FDTodoRow(frame: NSRect(x: 10, y: y, width: FDTodoPanel.w - 20, height: rowH - 4),
-                                    todo: t, index: i)
+            func makeRow(_ i: Int, _ t: FDTodo, _ frame: NSRect) -> FDTodoRow {
+                let btn = FDTodoRow(frame: frame, todo: t, index: i)
                 btn.onTap = { [weak self] in
                     self?.onOpen?(t)
                     self?.hide()
                 }
                 btn.onComplete = { [weak self] in self?.complete(t) }
                 btn.onClock = { [weak self] in self?.onClock?(t) }
-                root.addSubview(btn)
                 rowViews.append(btn)
+                return btn
+            }
+            if scrolling {
+                // 行太多：卡片高度封顶，行放进滚动视图里（原点在左上）
+                let sv = NSScrollView(frame: NSRect(x: 0, y: footH, width: FDTodoPanel.w, height: h - headH - footH))
+                sv.drawsBackground = false
+                sv.borderType = .noBorder
+                sv.hasVerticalScroller = true
+                sv.autohidesScrollers = true
+                sv.scrollerStyle = .overlay
+                let doc = FDTodoDocView(frame: NSRect(x: 0, y: 0, width: FDTodoPanel.w, height: rowsH))
+                doc.wantsLayer = true
+                sv.documentView = doc
+                root.addSubview(sv)
+                var y: CGFloat = 0
+                for (i, t) in todos.enumerated() {
+                    doc.addSubview(makeRow(i, t, NSRect(x: 10, y: y, width: rowW, height: heights[i])))
+                    y += heights[i] + gap
+                }
+            } else {
+                var top = h - headH - 2
+                for (i, t) in todos.enumerated() {
+                    let hh = heights[i]
+                    root.addSubview(makeRow(i, t, NSRect(x: 10, y: top - hh, width: rowW, height: hh)))
+                    top -= hh + gap
+                }
             }
         }
 
@@ -394,7 +423,7 @@ final class FDTodoPanel: NSObject {
         closeBtn.isBordered = false
         closeBtn.bezelStyle = .inline
         closeBtn.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "关闭")
-        closeBtn.contentTintColor = NSColor(white: 1, alpha: 0.45)
+        closeBtn.contentTintColor = MPSkin.active.text3
         closeBtn.target = self
         closeBtn.action = #selector(closeTapped)
         root.addSubview(closeBtn)
@@ -404,7 +433,7 @@ final class FDTodoPanel: NSObject {
             ? "🔴 到点没处理，倒计时走完就自动清理 · 点方框＝做完了"
             : "点方框＝做完了 · 点文字＝跳过去 · 点 ⏱＝25 分钟倒计时（再点取消）")
         foot.font = NSFont.systemFont(ofSize: 10)
-        foot.textColor = NSColor(white: 1, alpha: 0.32)
+        foot.textColor = MPSkin.active.text3
         foot.frame = NSRect(x: 16, y: 8, width: FDTodoPanel.w - 32, height: 14)
         root.addSubview(foot)
 
@@ -460,6 +489,17 @@ final class FDTodoPanel: NSObject {
     var anchorProvider: (() -> NSRect)?
     private var followTimer: Timer?
     private var panelH: CGFloat = 0
+    /// 行太多时为 true：行在滚动视图里
+    private(set) var scrolling = false
+    /// 当前卡片高度（自检用）
+    var height: CGFloat { panelH }
+
+    /// 卡片最高能占多少：不超过所在屏幕的可见高度（留 24pt），也不超过 720
+    static func maxHeight(near anchor: NSRect) -> CGFloat {
+        let sc = NSScreen.screens.first(where: { $0.frame.intersects(anchor) }) ?? NSScreen.main
+        let vh = sc?.visibleFrame.height ?? 900
+        return max(220, min(vh - 24, 720))
+    }
 
     /// 勾掉：记进已完成 + 把源头也勾上 + 从卡里去掉，再问一句「要不要写处理结论」
     func complete(_ t: FDTodo) {
@@ -513,12 +553,31 @@ final class FDTodoPanel: NSObject {
 
         let host = NSView(frame: NSRect(x: 0, y: 0, width: FDTodoPanel.w, height: 200))
         host.wantsLayer = true
-        host.layer?.backgroundColor = FDTheme.panel.withAlphaComponent(0.97).cgColor
-        host.layer?.cornerRadius = 13
-        host.layer?.borderWidth = 1
-        host.layer?.borderColor = NSColor(white: 1, alpha: 0.09).cgColor
         p.contentView = host
         panel = p
+        applySkin()
+        // 豆包（办公模式）· 2026-12-11：皮肤模板换了 → 卡片跟着重画
+        NotificationCenter.default.addObserver(forName: .mpSkinChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.skinChanged()
+        }
+    }
+
+    /// 底板跟着思维宫殿的皮肤模板走（液态玻璃 · 浅色 / 深色）
+    private func applySkin() {
+        guard let panel, let host = panel.contentView else { return }
+        let t = MPSkin.active
+        panel.appearance = NSAppearance(named: t.isDark ? .darkAqua : .aqua)
+        host.layer?.backgroundColor = t.panelFill.cgColor
+        host.layer?.cornerRadius = t.panelRadius
+        host.layer?.borderWidth = 1
+        host.layer?.borderColor = t.panelStroke.cgColor
+    }
+
+    private func skinChanged() {
+        applySkin()
+        guard visible else { return }
+        let auto = hideWork != nil
+        show(rows, near: lastAnchor, keepTimer: !auto, title: shownTitle)
     }
 
     func snapshot(to path: String) {
@@ -534,6 +593,11 @@ final class FDTodoPanel: NSObject {
 
 // MARK: - 一行
 
+/// 行太多时卡片里的滚动文档视图：原点在左上，行从上往下排
+private final class FDTodoDocView: NSView {
+    override var isFlipped: Bool { true }
+}
+
 final class FDTodoRow: NSView {
     private let todo: FDTodo
     private let index: Int
@@ -543,6 +607,24 @@ final class FDTodoRow: NSView {
     var onClock: (() -> Void)?
     private var overBox = false { didSet { needsDisplay = true } }
     private var overClock = false { didSet { needsDisplay = true } }
+
+    static let bodyFont = NSFont.systemFont(ofSize: 12)
+
+    /// 正文可用宽度：左边让开勾选框，右边让开来源角标
+    static func textWidth(rowWidth: CGFloat) -> CGFloat { max(120, rowWidth - 32 - 46) }
+
+    /// 正文整段折行后占多高
+    static func textHeight(for todo: FDTodo, width: CGFloat) -> CGFloat {
+        let bb = NSAttributedString(string: todo.text, attributes: [.font: bodyFont])
+            .boundingRect(with: NSSize(width: textWidth(rowWidth: width), height: .greatestFiniteMagnitude),
+                          options: [.usesLineFragmentOrigin, .usesFontLeading])
+        return max(15, ceil(bb.height))
+    }
+
+    /// 这一行要占多高：上面留 6，下面留给笔记名一行（22）
+    static func height(for todo: FDTodo, width: CGFloat) -> CGFloat {
+        28 + textHeight(for: todo, width: width)
+    }
 
     init(frame: NSRect, todo: FDTodo, index: Int) {
         self.todo = todo
@@ -562,13 +644,14 @@ final class FDTodoRow: NSView {
                                        owner: self, userInfo: nil))
     }
 
+    /// 勾选框：跟正文第一行对齐（左上），不跟整行居中
     private func boxRect() -> NSRect {
-        NSRect(x: 8, y: bounds.midY - 9, width: 18, height: 18)
+        NSRect(x: 8, y: bounds.maxY - 23, width: 18, height: 18)
     }
 
     /// 右下角：倒计时（正在跑）或「⏱ 25′」起计时入口
     private func clockRect() -> NSRect {
-        NSRect(x: bounds.maxX - 76, y: bounds.midY - 16, width: 68, height: 18)
+        NSRect(x: bounds.maxX - 76, y: 4, width: 68, height: 18)
     }
 
     override func mouseEntered(with event: NSEvent) { hover = true }
@@ -595,18 +678,19 @@ final class FDTodoRow: NSView {
         let key = FDDone.key(todo)
         let cleanLeft = FDTodoCleaner.shared.remaining(key)
         if cleanLeft != nil {
-            NSColor.systemRed.withAlphaComponent(0.09).setFill()
+            MPSkin.active.red.withAlphaComponent(0.10).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
         }
         if hover {
-            NSColor(white: 1, alpha: 0.07).setFill()
+            MPSkin.active.rowHover.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
         }
         // 勾选框
-        let box = NSRect(x: 10, y: bounds.midY - 6, width: 12, height: 12)
+        let br = boxRect()
+        let box = NSRect(x: br.midX - 6, y: br.midY - 6, width: 12, height: 12)
         let bp = NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3)
         if overBox {
-            NSColor.systemGreen.withAlphaComponent(0.9).setFill()
+            MPSkin.active.green.setFill()
             bp.fill()
             let tick = NSBezierPath()
             tick.move(to: NSPoint(x: box.minX + 3, y: box.midY))
@@ -618,7 +702,7 @@ final class FDTodoRow: NSView {
             NSColor.black.withAlphaComponent(0.8).setStroke()
             tick.stroke()
         } else {
-            NSColor(white: 1, alpha: 0.28).setStroke()
+            MPSkin.active.text3.setStroke()
             bp.lineWidth = 1.2
             bp.stroke()
         }
@@ -626,33 +710,27 @@ final class FDTodoRow: NSView {
         let accent: NSColor = {
             if todo.source == "飞书" {
                 switch todo.urgency {
-                case "high": return .systemOrange
-                case "low": return NSColor(white: 1, alpha: 0.45)
-                default: return .systemTeal
+                case "high": return MPSkin.active.amber
+                case "low": return MPSkin.active.text3
+                default: return MPSkin.active.cyan
                 }
             }
-            let palette: [NSColor] = [.systemTeal, .systemBlue, .systemPurple]
+            let palette: [NSColor] = [MPSkin.active.cyan, MPSkin.active.accent, MPSkin.active.violet]
             return palette[index % palette.count]
         }()
         accent.setFill()
-        NSBezierPath(ovalIn: NSRect(x: 13.5, y: bounds.midY - 2.5, width: 5, height: 5)).fill()
+        NSBezierPath(ovalIn: NSRect(x: box.midX - 2.5, y: box.midY - 2.5, width: 5, height: 5)).fill()
 
-        let hasBadge = todo.source != "知识库"
-        let room = hasBadge ? bounds.width - 88 : bounds.width - 40
-        var text = todo.text
-        while text.count > 6 {
-            let w = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12)])
-                .size().width
-            if w <= room { break }
-            text = String(text.dropLast())
-        }
-        if text != todo.text { text = String(text.dropLast()) + "…" }
+        // 正文：整段折行显示（豆包（办公模式）· 2026-12-11：不再截断成一行）
         let a: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12),
-            .foregroundColor: NSColor(white: 1, alpha: hover ? 1 : 0.86)
+            .font: FDTodoRow.bodyFont,
+            .foregroundColor: MPSkin.active.text.withAlphaComponent(hover ? 1 : 0.86)
         ]
-        NSAttributedString(string: text, attributes: a)
-            .draw(at: NSPoint(x: 32, y: bounds.midY - 2))
+        let bodyH = bounds.height - 28
+        NSAttributedString(string: todo.text, attributes: a)
+            .draw(with: NSRect(x: 32, y: bounds.height - 6 - bodyH,
+                               width: FDTodoRow.textWidth(rowWidth: bounds.width), height: bodyH + 2),
+                  options: [.usesLineFragmentOrigin, .usesFontLeading])
 
         var n = todo.noteTitle
         let noteRoom = bounds.width - 118          // 右下角留给倒计时
@@ -664,15 +742,16 @@ final class FDTodoRow: NSView {
         if n != todo.noteTitle { n = String(n.dropLast()) + "…" }
         let b: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 9.5),
-            .foregroundColor: NSColor(white: 1, alpha: 0.34)
+            .foregroundColor: MPSkin.active.text3
         ]
         NSAttributedString(string: n, attributes: b)
-            .draw(at: NSPoint(x: 32, y: bounds.midY - 16))
+            .draw(at: NSPoint(x: 32, y: 4))
 
         // 右上角标来源
+        let hasBadge = todo.source != "知识库"
         if hasBadge {
             let label = todo.source
-            let tag = NSRect(x: bounds.maxX - 38, y: bounds.midY + 3, width: 32, height: 14)
+            let tag = NSRect(x: bounds.maxX - 38, y: bounds.maxY - 17, width: 32, height: 14)
             let color: NSColor = label == "飞书" ? NSColor(srgbRed: 0.20, green: 0.42, blue: 0.95, alpha: 0.9)
                               : label == "任务" ? NSColor(srgbRed: 0.16, green: 0.55, blue: 0.42, alpha: 0.92)
                               : label == "剪藏" ? NSColor(srgbRed: 0.62, green: 0.42, blue: 0.10, alpha: 0.94)
@@ -692,24 +771,24 @@ final class FDTodoRow: NSView {
         let cr = clockRect()
         if let rem = FDTodoClock.shared.remaining(key) {
             let pill = NSBezierPath(roundedRect: cr, xRadius: 6, yRadius: 6)
-            NSColor.systemOrange.withAlphaComponent(overClock ? 0.32 : 0.2).setFill()
+            MPSkin.active.amber.withAlphaComponent(overClock ? 0.32 : 0.2).setFill()
             pill.fill()
             let s = NSAttributedString(string: "⏱ " + FDTodoClock.fmt(rem),
                                        attributes: [
                                         .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold),
-                                        .foregroundColor: NSColor.systemOrange
+                                        .foregroundColor: MPSkin.active.amber
                                        ])
             let bb = s.boundingRect(with: cr.size, options: .usesLineFragmentOrigin)
             s.draw(at: NSPoint(x: cr.midX - bb.width / 2, y: cr.midY - bb.height / 2))
         } else if let rem = cleanLeft {
             // 到点没处理：宽限期倒计时，走完自动清理
             let pill = NSBezierPath(roundedRect: cr, xRadius: 6, yRadius: 6)
-            NSColor.systemRed.withAlphaComponent(overClock ? 0.34 : 0.22).setFill()
+            MPSkin.active.red.withAlphaComponent(overClock ? 0.34 : 0.22).setFill()
             pill.fill()
             let s = NSAttributedString(string: "🧹 " + FDTodoClock.fmt(rem),
                                        attributes: [
                                         .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold),
-                                        .foregroundColor: NSColor.systemRed
+                                        .foregroundColor: MPSkin.active.red
                                        ])
             let bb = s.boundingRect(with: cr.size, options: .usesLineFragmentOrigin)
             s.draw(at: NSPoint(x: cr.midX - bb.width / 2, y: cr.midY - bb.height / 2))
@@ -717,7 +796,7 @@ final class FDTodoRow: NSView {
             let s = NSAttributedString(string: "⏱ 25′",
                                        attributes: [
                                         .font: NSFont.systemFont(ofSize: 10),
-                                        .foregroundColor: NSColor(white: 1, alpha: overClock ? 0.8 : 0.4)
+                                        .foregroundColor: MPSkin.active.text.withAlphaComponent(overClock ? 0.8 : 0.45)
                                        ])
             let bb = s.boundingRect(with: cr.size, options: .usesLineFragmentOrigin)
             s.draw(at: NSPoint(x: cr.midX - bb.width / 2, y: cr.midY - bb.height / 2))

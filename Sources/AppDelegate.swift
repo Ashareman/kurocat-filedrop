@@ -1269,6 +1269,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         cleanItem.submenu = cleanSub
         menu.addItem(cleanItem)
 
+        // 豆包（办公模式）· 2026-12-11：思维宫殿皮肤模板（待办卡片 / 结论弹窗 / 快速存待办一起跟着变）
+        let skinItem = NSMenuItem(title: "🎨 思维宫殿皮肤", action: nil, keyEquivalent: "")
+        let skinSub = NSMenu()
+        for (i, t) in MPSkin.all.enumerated() {
+            let it = NSMenuItem(title: t.name, action: #selector(setPalaceSkin(_:)), keyEquivalent: "")
+            it.target = self
+            it.tag = i
+            it.state = MPSkin.active.id == t.id ? .on : .off
+            skinSub.addItem(it)
+        }
+        skinItem.submenu = skinSub
+        menu.addItem(skinItem)
+
         // 检索知识库
         let findItem = NSMenuItem(title: "🔍 检索知识库", action: #selector(openSearchPalace), keyEquivalent: "f")
         findItem.keyEquivalentModifierMask = [.command]
@@ -1798,6 +1811,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func showIdleNow() {
         showTodos()
+    }
+
+    /// 豆包（办公模式）· 2026-12-11：切换思维宫殿皮肤模板（后台切换，不用重启）
+    @objc private func setPalaceSkin(_ sender: NSMenuItem) {
+        guard sender.tag >= 0, sender.tag < MPSkin.all.count else { return }
+        MPSkin.set(MPSkin.all[sender.tag].id)
+        sender.menu?.items.forEach { $0.state = $0.tag == sender.tag ? .on : .off }
+        overlayWindow.catView.showToast(text: "思维宫殿皮肤：\(MPSkin.active.name)")
     }
 
     /// 豆包（办公模式）· 2026-12-11：到点没处理的宽限期（分钟）；0 = 立刻清，-1 = 不清
