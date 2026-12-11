@@ -138,6 +138,19 @@ if let idx = CommandLine.arguments.firstIndex(of: "--batch-plan") {
     exit(0)
 }
 
+// 豆包（办公模式）· 2026-12-11：打印每个文件的判断链条（只推演，不归档、不动文件）
+//   KuroCat --batch-chain [--lark] <文件或文件夹...>
+if let idx = CommandLine.arguments.firstIndex(of: "--batch-chain") {
+    let files = CommandLine.arguments[(idx + 1)...]
+        .filter { $0 != "--lark" }
+        .map { URL(fileURLWithPath: $0) }
+        .filter { !FD.isSkin($0) }
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    FDController.shared.debugChain(files, lark: CommandLine.arguments.contains("--lark"))
+    exit(0)
+}
+
 // 豆包（办公模式）· 2026-12-11：导图重绘耗时自检（指针在牌桌上乱走，每次都重画整张牌桌）
 //   KuroCat --map-bench [次数]
 if let idx = CommandLine.arguments.firstIndex(of: "--map-bench") {
@@ -688,6 +701,20 @@ if let idx = CommandLine.arguments.firstIndex(of: "--lark-clues"),
 if CommandLine.arguments.contains("--lark-clues-test") {
     _ = NSApplication.shared
     exit(FDLarkCluesSelfTest.run() ? 0 : 1)
+}
+
+// 豆包（办公模式）· 2026-12-11：归位判断链条与手动比例
+//   打印统计：KuroCat --filing-stats
+//   离线自检：KuroCat --filing-test   配合 FILEDROP_ARCHIVE_FILE / FILEDROP_ALIAS_FILE 指向临时文件，不碰真实数据
+if CommandLine.arguments.contains("--filing-stats") {
+    _ = NSApplication.shared
+    print(FDArchiveLog.report(FDArchiveLog.stats()))
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--filing-test") {
+    _ = NSApplication.shared
+    exit(FDFilingSelfTest.run() ? 0 : 1)
 }
 
 if CommandLine.arguments.contains("--lark-faq") {

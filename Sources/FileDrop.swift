@@ -43,15 +43,62 @@ enum FD {
 
     static let skipDirs: Set<String> = ["9-本地文件", "C", "高 频"]
 
-    /// 别名表来自 `~/.filedrop/alias.json`（{ "型号或代号": "客户目录名" }）。
+    /// 别名表来自 `~/.filedrop/alias.json`（{ "型号或代号": "客户目录名" }），`FILEDROP_ALIAS_FILE` 可覆盖（自检用）。
     /// 仓库里不放真实客户名，开源版默认为空。
-    static let alias: [String: String] = {
-        let p = FileManager.default.homeDirectoryForCurrentUser
+    /// 豆包（办公模式）· 2026-12-11：改成带锁缓存，归位页「加进别名表」写回后立刻生效。
+    static var alias: [String: String] {
+        aliasLock.lock(); defer { aliasLock.unlock() }
+        if let c = aliasCache { return c }
+        let m = loadAlias()
+        aliasCache = m
+        return m
+    }
+    private static let aliasLock = NSLock()
+    private static var aliasCache: [String: String]?
+
+    private static var aliasFile: URL {
+        if let p = ProcessInfo.processInfo.environment["FILEDROP_ALIAS_FILE"], !p.isEmpty {
+            return URL(fileURLWithPath: p)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".filedrop/alias.json")
-        guard let d = try? Data(contentsOf: p),
+    }
+
+    private static func loadAlias() -> [String: String] {
+        guard let d = try? Data(contentsOf: aliasFile),
               let m = try? JSONSerialization.jsonObject(with: d) as? [String: String] else { return [:] }
         return m
-    }()
+    }
+
+    /// 往别名表里加一条（代号 → 客户目录名）并写回 alias.json；已有了就不加。成功返回 true。
+    @discardableResult
+    static func addAlias(_ token: String, _ client: String) -> Bool {
+        let k = token.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let v = client.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !k.isEmpty, !v.isEmpty else { return false }
+        aliasLock.lock(); defer { aliasLock.unlock() }
+        var m = aliasCache ?? loadAlias()
+        guard m[k] == nil else { return false }
+        m[k] = v
+        let sorted = m.keys.sorted().reduce(into: [String: String]()) { $0[$1] = m[$1] }
+        guard let d = try? JSONSerialization.data(withJSONObject: sorted, options: [.prettyPrinted, .sortedKeys]) else { return false }
+        do {
+            try FileManager.default.createDirectory(at: aliasFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try d.write(to: aliasFile, options: .atomic)
+        } catch {
+            FD.log("写别名表失败：\(error.localizedDescription)")
+            return false
+        }
+        aliasCache = m
+        FD.log("别名表 +\(k) → \(v)")
+        return true
+    }
+
+    /// 自检用：丢掉缓存，下次读文件
+    static func resetAliasCacheForTest() {
+        aliasLock.lock(); defer { aliasLock.unlock() }
+        aliasCache = nil
+    }
 
     static let stop: Set<String> = Set("""
     pdf doc docx xlsx xls ppt pptx pptm zip rar tar gz 7z png jpg jpeg html md txt patch diff dtsi
@@ -1564,6 +1611,10 @@ final class FDController {
         /// 豆包（办公模式）· 2026-12-11：靠飞书线索定的客户；larkNote 是线索的一句话
         var larkClient: String?
         var larkNote = ""
+        /// 豆包（办公模式）· 2026-12-11：判断链条里「规则」这一步的一句话
+        var ruleLine = ""
+        /// 没把握的原因，一句话（没把握时才填）
+        var doubt = ""
     }
 
     /// 给一个文件 / 文件夹算路线：规则 + 飞书线索 + AI 复核
@@ -1623,6 +1674,28 @@ final class FDController {
             || (plan.reason.hasPrefix("客户") && decision.confidence == "强")
             || (larkUsed && !larkConflict)
         r.clear = ai != nil ? (ai!.confidence == "high" || ai!.category == plan.category) : explicit
+        // —— 判断链条：规则这一步一句话；没把握就记下为什么没把握 ——
+        var rule = "规则：\(plan.reason)"
+        if let k = decision.aliasKey { rule += "，别名「\(k)」" }
+        if let c = decision.client { rule += "，认 \(FD.display(c))（\(decision.confidence)）" }
+        else { rule += "，没认出客户" }
+        r.ruleLine = rule
+        if !r.clear {
+            if larkConflict, let rc = decision.client, let lc = larkClient {
+                r.doubt = "规则认 \(FD.display(rc))，飞书线索指向 \(FD.display(lc))"
+            } else if let v = ai, r.viaAI {
+                r.doubt = "AI 复核后还是没把握（\(v.confidence)）"
+            } else if let c = clues, !c.queries.isEmpty {
+                if let t = c.top { r.doubt = "飞书线索不够硬（\(t.hits) 条证据）" }
+                else { r.doubt = c.ok ? "飞书里没找到相关文件与聊天记录" : "飞书没查成" }
+            } else if decision.client == nil {
+                r.doubt = "没认出是哪家客户"
+            } else if decision.confidence != "强" {
+                r.doubt = "客户认得不准（\(decision.confidence)）"
+            } else {
+                r.doubt = "证据不够，归宿不明确"
+            }
+        }
         return r
     }
 
@@ -1841,9 +1914,10 @@ final class FDController {
             return
         }
         if n.kind == .all {
-            // 剩下的都按各自的推荐归档
+            // 剩下的都按各自的推荐归档。原本没把握的算你拍板（照推荐），链条里如实记下
             for k in batch.indices where batch[k].assigned == nil {
                 batch[k].assigned = batchLabel(batch[k].route)
+                if !batch[k].route.clear { batch[k].byUser = true }
             }
             FD.log("全部按推荐：\(batch.count) 个")
             commitBatch()
@@ -1923,15 +1997,19 @@ final class FDController {
             dir = dir.appendingPathComponent(doc)
             label += "/\(doc)"
         }
+        var chains: [String: FDChain] = [:]
         if let f = files.first(where: { !FD.isSkin($0) }) {
             let it = focusItem()
             let suggested = it?.verdict.map { "\($0.category)/\($0.target)" }
                 ?? (it?.planLabel.isEmpty == false ? it!.planLabel : lastPlanLabel)
             FDLearn.record(fileName: FDTags.plainName(f.lastPathComponent),
                            suggested: suggested, chosen: label, via: "manual")
+            // 豆包（办公模式）· 2026-12-11：判断链条跟着归档记录走
+            if let it, it.url == f { chains[f.path] = chain(for: it, chosen: label) }
+            else { chains[f.path] = manualChain(chosen: label) }
         }
         dismiss()
-        commit(files, to: dir, label: label, source: "手动")
+        commit(files, to: dir, label: label, source: "手动", chains: chains)
     }
 
     /// 正在等用户把路线走完：两分钟没动静就当没发生，文件留在原处（文件多时每个多给 15 秒）
@@ -2070,20 +2148,23 @@ final class FDController {
                            chosen: it.assigned!,
                            via: it.byUser ? "manual" : (it.verdict == nil ? "rule" : "llm"))
         }
-        let plan: [(String, [URL], String)] = groups.keys.sorted().map { label in
+        let plan: [(String, [URL], String, [String: FDChain])] = groups.keys.sorted().map { label in
             let idxs = groups[label]!
             let source = idxs.allSatisfy { batch[$0].byUser } ? "手动"
                 : (idxs.contains { batch[$0].verdict != nil } ? "AI" : "规则")
-            return (label, idxs.map { batch[$0].url }, source)
+            // 豆包（办公模式）· 2026-12-11：每个文件一份判断链条，归档记录里「谁拍的板」按各自链条写
+            var chains: [String: FDChain] = [:]
+            for k in idxs { chains[batch[k].url.path] = chain(for: batch[k], chosen: label) }
+            return (label, idxs.map { batch[$0].url }, source, chains)
         }
         FD.log("批次归档：\(plan.map { "\($0.1.count) 个 → \($0.0)" }.joined(separator: "；"))")
         dismiss()
-        for (label, files, source) in plan {
+        for (label, files, source, chains) in plan {
             let parts = label.split(separator: "/").map(String.init)
             guard let base = FDLayout.dir(for: parts.first ?? "") else { continue }
             var dir = base
             for c in parts.dropFirst() { dir = dir.appendingPathComponent(c) }
-            commit(files, to: dir, label: label, source: source)
+            commit(files, to: dir, label: label, source: source, chains: chains)
         }
     }
 
@@ -2134,6 +2215,50 @@ final class FDController {
     private func focusItem() -> BatchItem? { focus < batch.count ? batch[focus] : nil }
 
     private func batchLabel(_ r: Route) -> String { "\(r.category)/\(r.subFull)" }
+
+    /// 豆包（办公模式）· 2026-12-11：给一个文件写判断链条 —— 规则 → 飞书线索 → AI → 谁拍的板
+    private func chain(for it: BatchItem, chosen: String) -> FDChain {
+        let r = it.route
+        var c = FDChain()
+        if !r.ruleLine.isEmpty { c.steps.append(r.ruleLine) }
+        if let cl = it.clues, !cl.queries.isEmpty {
+            // 线索够硬并被采纳时，reason 本身就是「飞书线索：…」，不重复加前缀
+            if r.larkClient != nil { c.steps.append(r.reason) }
+            else { c.steps.append("飞书线索：" + cl.note) }
+            if !r.larkNote.isEmpty, r.larkNote != cl.note { c.steps.append(r.larkNote) }
+        }
+        if let v = it.verdict, r.viaAI {
+            c.steps.append("AI 复核：\(v.category)/\(v.target)（\(v.confidence)）")
+        }
+        c.suggested = batchLabel(r)
+        c.doubt = r.doubt
+        c.asked = it.byUser || !r.clear
+        c.changed = chosen != c.suggested
+        if it.byUser {
+            c.decided = "手动"
+            c.steps.append(c.changed ? "你改道到 \(chosen)" : "你拍板：照推荐 \(chosen)")
+        } else if r.larkClient != nil, !r.viaAI {
+            c.decided = "飞书"
+            c.steps.append("飞书线索够硬，自动定 \(chosen)")
+        } else if r.viaAI {
+            c.decided = "AI"
+            c.steps.append("AI 很确定，自动定 \(chosen)")
+        } else {
+            c.decided = "规则"
+            c.steps.append("规则有把握，自动定 \(chosen)")
+        }
+        return c
+    }
+
+    /// 没走批次推演（牌桌只是悬停预览）时：链条里只有「你亲手选的」这一步
+    private func manualChain(chosen: String) -> FDChain {
+        var c = FDChain()
+        c.steps = ["你亲手选到 \(chosen)"]
+        c.asked = true
+        c.doubt = "系统没给推荐，你直接选的"
+        c.decided = "手动"
+        return c
+    }
 
     private func short(_ s: String, _ n: Int = 14) -> String {
         s.count > n ? String(s.prefix(n)) + "…" : s
@@ -2352,7 +2477,37 @@ final class FDController {
             + "|规则 \(d.client ?? "无") \(d.confidence)|\(r.larkNote)"
     }
 
-    func commit(_ urls: [URL], to dir: URL, label: String, source: String = "规则") {
+    /// 豆包（办公模式）· 2026-12-11 自检：给一批文件 / 文件夹各推一遍归宿，打印判断链条（只推演，不归档、不动文件）
+    /// 没把握的按「你照推荐拍板」演示；`lark: true` 时规则没把握的真去飞书找线索（只读）
+    func debugChain(_ files: [URL], lark: Bool = false) {
+        startBatch(files, tags: false)
+        let corpus = FDMatcher.shared.snapshot()
+        var larkBudget = FDLarkClues.budgetPerDrop
+        for (i, it) in batch.enumerated() {
+            let text = it.isFolder ? FDText.folderOutline(it.url) : FDText.extract(it.url)
+            let body = text.isEmpty ? nil : text
+            var clues: FDLarkClues.Result?
+            if lark, larkBudget > 0, !route(name: it.name, content: body, verdict: nil).clear {
+                larkBudget -= 1
+                clues = FDLarkClues.lookup(name: it.name, content: body, corpus: corpus)
+            }
+            var item = it
+            item.content = body
+            item.clues = clues
+            item.route = route(name: it.name, content: body, verdict: nil, clues: clues)
+            let chosen = batchLabel(item.route)
+            if !item.route.clear { item.byUser = true }      // 没把握的：演示「你照推荐拍板」
+            let c = chain(for: item, chosen: chosen)
+            print("\(i + 1). \(it.name) → \(chosen)｜\(c.decided)｜\(c.asked ? "问过你" : "有把握")"
+                  + (c.doubt.isEmpty ? "" : "｜\(c.doubt)"))
+            for s in c.steps { print("    · \(s)") }
+        }
+        batch = []
+    }
+
+    /// 归档。`chains` 按原路径带上判断链条（豆包（办公模式）· 2026-12-11）；记录里的「谁拍的板」以链条为准
+    func commit(_ urls: [URL], to dir: URL, label: String, source: String = "规则",
+                chains: [String: FDChain] = [:]) {
         let files = urls.filter { !FD.isSkin($0) }
         guard !files.isEmpty else { return }
         FD.log("归档 \(files.count) 个 → \(dir.path)")
@@ -2366,11 +2521,13 @@ final class FDController {
                 case .moved(let dest):
                     ok += 1
                     moved.append((u, dest))
+                    let chain = chains[u.path]
                     FDArchiveLog.append(FDArchiveRecord(file: dest.lastPathComponent,
                                                         from: u.lastPathComponent, to: label,
                                                         fullPath: dest.path,
-                                                        source: source,
-                                                        confidence: "", time: Date()))
+                                                        source: chain?.decided ?? source,
+                                                        confidence: "", time: Date(),
+                                                        chain: chain))
                 case .duplicate: dup += 1
                 case .failed(let m): err = m
                 }

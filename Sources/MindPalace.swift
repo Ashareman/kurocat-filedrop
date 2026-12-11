@@ -1315,6 +1315,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     private var filingList: MPFilingList?
     private var filingScroll: NSScrollView?
     private var filingRecords: [FDArchiveRecord] = []
+    /// 豆包（办公模式）· 2026-12-11：归位页右上角的判断链条统计（手动比例 / 谁拍的板 / 优化建议）
+    private var filingStats: MPFilingStatsView?
 
     private func build() {
         let w: CGFloat = 1320, h: CGFloat = 820
@@ -1409,12 +1411,23 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         fb.addSubview(fg)
         folderGraph = fg
 
-        let fs = NSScrollView(frame: NSRect(x: gw, y: 0, width: w - gw, height: bodyH))
-        fs.autoresizingMask = [.minXMargin, .height]
+        // 豆包（办公模式）· 2026-12-11：右上角先放判断链条统计（手动比例 / 谁拍的板 / 优化建议），下面才是流水
+        let statsH = MPFilingStatsView.height
+        let statsView = MPFilingStatsView(frame: NSRect(x: gw, y: bodyH - statsH, width: w - gw, height: statsH))
+        statsView.autoresizingMask = [.minXMargin, .minYMargin, .width]
+        statsView.onAddAlias = { [weak self] g in
+            guard FD.addAlias(g.token, g.client) else { return }
+            self?.reloadFiling()
+        }
+        fb.addSubview(statsView)
+        filingStats = statsView
+
+        let fs = NSScrollView(frame: NSRect(x: gw, y: 0, width: w - gw, height: bodyH - statsH))
+        fs.autoresizingMask = [.minXMargin, .height, .minYMargin]
         fs.hasVerticalScroller = true
         fs.drawsBackground = false
         fs.backgroundColor = MPG.card
-        let list = MPFilingList(frame: NSRect(x: 0, y: 0, width: w - gw, height: bodyH))
+        let list = MPFilingList(frame: NSRect(x: 0, y: 0, width: w - gw, height: bodyH - statsH))
         fs.documentView = list
         fb.addSubview(fs)
         filingList = list
@@ -1423,6 +1436,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         list.onClick = { rec in
             FDTagPanel.shared.show(for: URL(fileURLWithPath: rec.fullPath), note: rec.to)
         }
+        // 豆包（办公模式）· 2026-12-11：右键「看判断链条」
+        list.onChain = { [weak self] rec in self?.showChain(rec) }
         if let old = tagsObserver { NotificationCenter.default.removeObserver(old) }
         tagsObserver = NotificationCenter.default.addObserver(forName: .fdTagsChanged, object: nil, queue: .main) { [weak self] note in
             guard let self else { return }
@@ -2104,7 +2119,20 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         filingRecords = FDArchiveLog.recent(80)
         folderGraph?.reload()
         filingList?.records = filingRecords
-        meta?.stringValue = "最近归位 \(filingRecords.count) 个 · 拖到左边节点上即可改判 · 点记录改标签"
+        // 豆包（办公模式）· 2026-12-11：统计头跟着流水重算，顶栏也报一下手动比例
+        let s = FDArchiveLog.stats()
+        filingStats?.update(s)
+        let ratio = s.files > 0 ? String(format: " · 手动 %.0f%%", s.manualRatio * 100) : ""
+        meta?.stringValue = "最近归位 \(filingRecords.count) 个\(ratio) · 拖到左边节点上即可改判 · 点记录改标签"
+    }
+
+    /// 豆包（办公模式）· 2026-12-11：一条归位记录的判断链条（右键「看判断链条」）
+    private func showChain(_ rec: FDArchiveRecord) {
+        let a = NSAlert()
+        a.messageText = "判断链条 · \(FDTags.plainName(rec.file))"
+        a.informativeText = FDArchiveLog.detail(rec)
+        a.addButton(withTitle: "好")
+        a.runModal()
     }
 
     /// 拖到别的节点 = 我判错了
@@ -2128,9 +2156,19 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         }
         // 豆包（办公模式）· 2026-12-10：标签跟着文件走
         FDTags.rekey(from: src, to: dest)
+        // 豆包（办公模式）· 2026-12-11：纠正也写进判断链条 —— 原判断每一步 + 你拖到的新归宿
+        var chain = FDChain()
+        if let old = rec.chain, !old.steps.isEmpty { chain.steps = old.steps }
+        else { chain.steps = ["原判断：\(rec.source.isEmpty ? "系统" : rec.source)定 \(rec.to)"] }
+        chain.steps.append("你在归位页拖到 \(nodePath)")
+        chain.suggested = rec.to
+        chain.asked = true
+        chain.changed = true
+        chain.doubt = "事后纠正"
+        chain.decided = "纠正"
         FDArchiveLog.append(FDArchiveRecord(file: dest.lastPathComponent, from: rec.to, to: nodePath,
                                             fullPath: dest.path, source: "纠正",
-                                            confidence: "", time: Date()))
+                                            confidence: "", time: Date(), chain: chain))
         FDLearn.record(fileName: FDTags.plainName(fileName), suggested: rec.to, chosen: nodePath, via: "drag")
         FD.log("改判 \(fileName)：\(rec.to) → \(nodePath)")
         reloadFiling()

@@ -39,6 +39,11 @@ struct FDLayout {
         categories.count > 1 ? categories[1].name : "公司资料"
     }
 
+    /// 客户类别的显示名（categories 的第一项），豆包（办公模式）· 2026-12-11
+    static var clientName: String {
+        categories.first?.name ?? "客户资料"
+    }
+
     static func dir(for category: String) -> URL? {
         categories.first { $0.name == category }?.dir
     }

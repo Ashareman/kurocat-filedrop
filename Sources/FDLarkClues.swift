@@ -176,6 +176,10 @@ enum FDLarkClues {
                                            "arm32", "h264", "h265", "utf8", "utf16", "mp3", "mp4", "a3", "a4",
                                            "b5", "ios17", "ios18", "macos", "pdf24", "ac1015", "dwg2018",
                                            "v10", "v11", "v12", "v15", "v20", "v30"]
+    /// 型号样式：SC236 / Q390 / 8910NA（前后不能再粘着字母数字）。
+    /// 豆包（办公模式）· 2026-12-11：抽出来给归位统计的「别名建议」复用同一套判断
+    static let codePattern = #"(?<![A-Za-z0-9])[A-Za-z]{1,5}\d{2,5}[A-Za-z]{0,2}(?![A-Za-z0-9])"#
+        + #"|(?<![A-Za-z0-9])\d{2,5}[A-Za-z]{2,5}(?![A-Za-z0-9])"#
 
     static func matches(_ s: String, _ pattern: String) -> [String] {
         guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
@@ -211,9 +215,7 @@ enum FDLarkClues {
         }
         // 2) 型号样式：SC236 / Q390 / 8910NA（前后不能再粘着字母数字）
         if out.isEmpty {
-            let pat = #"(?<![A-Za-z0-9])[A-Za-z]{1,5}\d{2,5}[A-Za-z]{0,2}(?![A-Za-z0-9])"#
-                + #"|(?<![A-Za-z0-9])\d{2,5}[A-Za-z]{2,5}(?![A-Za-z0-9])"#
-            for m in matches(stem, pat) where !genericCode.contains(m.lowercased()) {
+            for m in matches(stem, codePattern) where !genericCode.contains(m.lowercased()) {
                 push(m)
                 if out.count >= 2 { return out }
             }
