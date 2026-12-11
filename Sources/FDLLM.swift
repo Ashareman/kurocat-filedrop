@@ -150,8 +150,9 @@ enum FDLLM {
         return out?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// 豆包（办公模式）· 2026-12-11：`lark` 是飞书里搜到的相关文件与相似聊天记录，一并给模型当依据
     static func classify(fileName: String, content: String?, clients: [String],
-                         allowed: [String], hint: String) -> Verdict? {
+                         allowed: [String], hint: String, lark: String = "") -> Verdict? {
         let cfg = FDLLMConfig.load()
         guard cfg.enabled else { return nil }
 
@@ -167,7 +168,7 @@ enum FDLLM {
         拿不准就填 high/mid/low 里最低的那个，不要把不确定装成确定。
 
         规则引擎的初步判断：\(hint)
-
+        \(lark.isEmpty ? "" : "\n" + lark + "\n")
         文件名：\(fileName)
         正文片段：
         \(body.isEmpty ? "（读不到正文）" : body)

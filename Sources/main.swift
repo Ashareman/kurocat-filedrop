@@ -125,14 +125,16 @@ if let idx = CommandLine.arguments.firstIndex(of: "--map-shot"),
 }
 
 // 豆包（办公模式）· 2026-12-11：多个文件 / 文件夹逐个识别归宿（只推演，不归档、不动文件）
-//   KuroCat --batch-plan <文件或文件夹...>
+//   KuroCat --batch-plan [--lark] <文件或文件夹...>
+//   加 --lark：规则没把握的，真去飞书找相关文件与相似聊天记录（只读）
 if let idx = CommandLine.arguments.firstIndex(of: "--batch-plan") {
     let files = CommandLine.arguments[(idx + 1)...]
+        .filter { $0 != "--lark" }
         .map { URL(fileURLWithPath: $0) }
         .filter { !FD.isSkin($0) }
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
-    FDController.shared.debugPlan(files)
+    FDController.shared.debugPlan(files, lark: CommandLine.arguments.contains("--lark"))
     exit(0)
 }
 
@@ -666,6 +668,26 @@ if CommandLine.arguments.contains("--lark-inbox") {
 if CommandLine.arguments.contains("--lark-inbox-test") {
     _ = NSApplication.shared
     exit(FDLarkInboxSelfTest.run() ? 0 : 1)
+}
+
+// 豆包（办公模式）· 2026-12-11：归位推演的飞书线索（相关文件 / 相似聊天记录），只读
+//   真查一次：KuroCat --lark-clues <文件名> [正文文件]     打印证据、候选客户与结论
+//   离线自检：KuroCat --lark-clues-test                    不联网，用桩取数
+if let idx = CommandLine.arguments.firstIndex(of: "--lark-clues"),
+   idx + 1 < CommandLine.arguments.count {
+    _ = NSApplication.shared
+    FDMatcher.shared.buildIfNeeded()
+    let name = CommandLine.arguments[idx + 1]
+    let content = (idx + 2 < CommandLine.arguments.count)
+        ? (try? String(contentsOfFile: CommandLine.arguments[idx + 2], encoding: .utf8)) : nil
+    let r = FDLarkClues.lookup(name: name, content: content, corpus: FDMatcher.shared.snapshot())
+    print(r.report)
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--lark-clues-test") {
+    _ = NSApplication.shared
+    exit(FDLarkCluesSelfTest.run() ? 0 : 1)
 }
 
 if CommandLine.arguments.contains("--lark-faq") {

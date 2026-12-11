@@ -281,11 +281,13 @@ final class FDMatcher {
         var c: [String: Set<String>] = [:]
         for (k, v) in o { c[k] = Set(v) }
         guard !c.isEmpty else { return false }
-        corpus = c
         var d: [String: Int] = [:]
         for bag in c.values { for t in bag { d[t, default: 0] += 1 } }
+        stateLock.lock()
+        corpus = c
         df = d
         builtAt = Date().addingTimeInterval(-5000)   // 标记为旧，稍后仍会后台刷新
+        stateLock.unlock()
         FD.log("索引：从缓存载入 \(c.count) 个目录")
         return true
     }
@@ -308,9 +310,11 @@ final class FDMatcher {
             let t0 = Date()
             let (c, d) = self.scanCorpus()
             DispatchQueue.main.async {
+                self.stateLock.lock()
                 self.corpus = c
                 self.df = d
                 self.builtAt = Date()
+                self.stateLock.unlock()
                 self.building = false
                 self.saveIndex()
                 let total = c.values.reduce(0) { $0 + $1.count }
@@ -354,6 +358,31 @@ final class FDMatcher {
     private func weight(_ t: String) -> Double {
         let p = #"^[a-z]{2,4}\d{2,4}$|^\d{2,4}[a-z]{2,4}$"#
         return t.range(of: p, options: .regularExpression) != nil ? idf(t) * 3.0 : idf(t)
+    }
+
+    // MARK: 索引快照（豆包（办公模式）· 2026-12-11）
+    // 飞书线索在后台线程里给证据打分，用快照就不和主线程重建索引抢同一份数据。
+
+    struct Snapshot {
+        var corpus: [String: Set<String>] = [:]
+        var df: [String: Int] = [:]
+    }
+
+    private let stateLock = NSLock()
+
+    func snapshot() -> Snapshot {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return Snapshot(corpus: corpus, df: df)
+    }
+
+    static func idf(_ t: String, in s: Snapshot) -> Double {
+        let n = Double(max(s.corpus.count, 1))
+        return log((n + 1) / (Double(s.df[t] ?? 0) + 1)) + 0.2
+    }
+
+    static func weight(_ t: String, in s: Snapshot) -> Double {
+        let p = #"^[a-z]{2,4}\d{2,4}$|^\d{2,4}[a-z]{2,4}$"#
+        return t.range(of: p, options: .regularExpression) != nil ? idf(t, in: s) * 3.0 : idf(t, in: s)
     }
 
     struct Ranked { let client: String; let score: Double }
@@ -1374,6 +1403,8 @@ final class FDController {
         var verdict: FDLLM.Verdict?
         var planLabel = ""
         var route = Route()
+        /// 豆包（办公模式）· 2026-12-11：飞书里找到的相关文件与相似聊天记录
+        var clues: FDLarkClues.Result?
         var assigned: String?      // 归宿「类别/二级[/文档类型]」；nil = 还没定
         var byUser = false         // 用户亲手选的（否则是按推荐自动定的）
     }
@@ -1517,7 +1548,7 @@ final class FDController {
 
     // MARK: 推演
 
-    /// 这次判断的推荐路线：规则 + AI 复核
+    /// 这次判断的推荐路线：规则 + 飞书线索 + AI 复核
     private struct Route {
         var category = ""
         var subFull = ""        // 完整二级（客户资料是「客户/文档类型」）
@@ -1530,12 +1561,23 @@ final class FDController {
         var aliasKey: String?
         var nameHits: [String] = []
         var contentHits: [String] = []
+        /// 豆包（办公模式）· 2026-12-11：靠飞书线索定的客户；larkNote 是线索的一句话
+        var larkClient: String?
+        var larkNote = ""
     }
 
-    /// 给一个文件 / 文件夹算路线：规则 + AI 复核
-    private func route(name: String, content: String?, verdict: FDLLM.Verdict?) -> Route {
+    /// 给一个文件 / 文件夹算路线：规则 + 飞书线索 + AI 复核
+    private func route(name: String, content: String?, verdict: FDLLM.Verdict?,
+                       clues: FDLarkClues.Result? = nil) -> Route {
         let decision = FDMatcher.shared.decide(name, content: content)
-        let plan = FDOrganize.plan(fileName: name, content: content, clientMatched: decision.client)
+        // 规则没认准客户（待定 / 弱 / 中）时，飞书线索够硬就替它定；规则已经认准（强）就以规则为准
+        var clientMatched = decision.client
+        var larkClient: String?
+        if let c = clues, let t = c.top, c.strong, decision.confidence != "强" {
+            clientMatched = t.client
+            larkClient = t.client
+        }
+        let plan = FDOrganize.plan(fileName: name, content: content, clientMatched: clientMatched)
         let ai = verdict.flatMap { v -> FDLLM.Verdict? in
             (FDLayout.dir(for: v.category) != nil && !v.target.isEmpty && v.confidence != "low") ? v : nil
         }
@@ -1559,11 +1601,27 @@ final class FDController {
             r.viaAI = false
         }
         r.sub = (r.subFull as NSString).pathComponents.first ?? r.subFull
+        if let c = clues, !c.queries.isEmpty { r.larkNote = c.note }
+        // 线索定的客户真的被采纳（没被「隐私 / 紧急」这类类别词截走、也没被模型改掉）才算数
+        var larkUsed = false
+        if let lc = larkClient, r.category == "客户资料", r.sub == lc, !r.viaAI {
+            r.larkClient = lc
+            let why = clues?.top?.why.first ?? ""
+            r.reason = "飞书线索：\(why)（\(clues?.top?.hits ?? 0) 条证据）"
+            r.larkNote = ""            // 依据里已经写了，不重复
+            larkUsed = true
+        }
+        // 规则认的是另一家（中等把握）而飞书线索指向这一家：有分歧，不自动定，摆出来让人拍板
+        let larkConflict = larkUsed && decision.client != nil && decision.client != larkClient
+        if larkConflict, let rc = decision.client, let lc = larkClient {
+            r.larkNote = "规则认 \(FD.display(rc))，飞书线索指向 \(FD.display(lc))"
+        }
         // 归宿明不明确？不明确就摆导图让用户补充，不无脑存放。
-        // 明确 = 学过 / 命中关键词 / 客户认得很准 / AI 很确定或与规则同向；「没匹配到客户」这种兜底一律算不明确。
+        // 明确 = 学过 / 命中关键词 / 客户认得很准 / 飞书线索够硬 / AI 很确定或与规则同向；「没匹配到客户」这种兜底一律算不明确。
         let explicit = plan.reason.hasPrefix("你以前这么归过")
             || plan.reason.hasPrefix("命中")
             || (plan.reason.hasPrefix("客户") && decision.confidence == "强")
+            || (larkUsed && !larkConflict)
         r.clear = ai != nil ? (ai!.confidence == "high" || ai!.category == plan.category) : explicit
         return r
     }
@@ -1576,7 +1634,7 @@ final class FDController {
         let name = item?.name ?? lastFileName ?? ""
         let content = item?.content ?? lastContent
         let verdict = item?.verdict ?? lastVerdict
-        let r = route(name: name, content: content, verdict: verdict)
+        let r = route(name: name, content: content, verdict: verdict, clues: item?.clues)
         let tints = FDTheme.folders
         func isClient(_ cat: String) -> Bool { cat == "客户资料" }
         let multi = batch.count > 1
@@ -1615,7 +1673,8 @@ final class FDController {
         } else {
             // 根牌：文件本身，带上文件名里找到的线索
             let clue: String
-            if let k = r.aliasKey { clue = "别名「\(k)」" }
+            if r.larkClient != nil { clue = "飞书线索" }
+            else if let k = r.aliasKey { clue = "别名「\(k)」" }
             else if let k = r.nameHits.first { clue = "命中「\(k)」" }
             else if let k = r.contentHits.first { clue = "正文「\(k)」" }
             else { clue = "没有线索" }
@@ -1730,6 +1789,7 @@ final class FDController {
         if r.viaAI, let v = verdict {
             why += " · AI 复核 \(v.category)/\(v.target)（\(v.confidence)）"
         }
+        if !r.larkNote.isEmpty { why += " · " + r.larkNote }
         if !r.clear { why += " · 没把握：落在猫身上会先问你" }
         if multi { why += " · 第 \(focus + 1)/\(batch.count) 个" }
         m.reasonText = why
@@ -2122,7 +2182,8 @@ final class FDController {
         FD.log("展示归类导图（\(batch.count) 个）：\(mapModel.routeText)")
     }
 
-    /// 后台逐个识别：文件夹看里面装了什么，文件读正文；规则没把握的再各问一次 AI
+    /// 后台逐个识别：文件夹看里面装了什么，文件读正文；
+    /// 规则没把握的先去飞书找相关文件与相似聊天记录，还不够明确再各问一次 AI（飞书线索一并给它）
     private func analyzeBatch() {
         let stamp = batchStamp
         let items = batch
@@ -2133,51 +2194,83 @@ final class FDController {
         }
         e.lines.append(items.count > 1 ? "▸ 先按文件名各判一遍，再逐个读正文"
                                        : "→ 先按文件名判一遍，正在读正文")
+        if FDLarkClues.available {
+            e.lines.append("▸ 规则没把握的，去飞书找相关文件与相似聊天记录")
+        }
         let anchor = panel?.frame ?? (NSScreen.main?.visibleFrame ?? .zero)
         thought.reset(lines: e.lines, beside: anchor)
         ensureCatVisible?()
+        let corpus = FDMatcher.shared.snapshot()
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var budget = 6          // 每次拖拽最多问 6 次模型，别一次拖一堆就把模型打满
+            var larkBudget = FDLarkClues.budgetPerDrop
+            let larkEnd = Date().addingTimeInterval(FDLarkClues.dropDeadline)
             for (i, it) in items.enumerated() {
                 guard let self, self.batchStamp == stamp else { return }
                 let text = it.isFolder ? FDText.folderOutline(it.url) : (i < 20 ? FDText.extract(it.url) : "")
-                var verdict: FDLLM.Verdict?
+                let body = text.count > 20 ? text : nil
+                let decision = FDMatcher.shared.decide(it.name, content: body)
                 var planLabel = ""
-                if text.count > 20 {
-                    let decision = FDMatcher.shared.decide(it.name, content: text)
+                if body != nil {
                     let plan = FDOrganize.plan(fileName: it.name, content: text, clientMatched: decision.client)
                     planLabel = "\(plan.category)/\(plan.sub)"
-                    let r0 = self.route(name: it.name, content: text, verdict: nil)
-                    if !r0.clear, decision.confidence != "强", FDLLM.available, budget > 0 {
-                        budget -= 1
-                        let clients = FDMatcher.shared.slots(for: it.name, content: text)
-                        let allowed = Array(Set(FDLayout.categories.flatMap {
-                            FDOrganize.allowedTargets(category: $0.name)
-                        }))
-                        verdict = FDLLM.classify(fileName: it.name, content: text, clients: clients,
-                                                 allowed: allowed, hint: planLabel)
+                }
+                // 规则没把握 → 去飞书找相关文件与相似聊天记录
+                var clues: FDLarkClues.Result?
+                let r0 = self.route(name: it.name, content: body, verdict: nil)
+                if !r0.clear, larkBudget > 0, Date() < larkEnd {
+                    larkBudget -= 1
+                    clues = FDLarkClues.lookup(name: it.name, content: body, corpus: corpus)
+                    if let c = clues {
+                        FD.log("飞书线索 \(it.name)：\(c.note)（\(String(format: "%.1f", c.seconds))s）")
                     }
                 }
+                let r1 = clues == nil ? r0 : self.route(name: it.name, content: body, verdict: nil, clues: clues)
+                let askAI = body != nil && !r1.clear && decision.confidence != "强"
+                    && FDLLM.available && budget > 0
+                // 先把「规则 + 飞书线索」落到牌桌上，别让人干等模型
                 DispatchQueue.main.async { [weak self] in
-                    self?.applyAnalysis(i, text: text, verdict: verdict, planLabel: planLabel, stamp: stamp)
+                    self?.applyAnalysis(i, text: text, verdict: nil, planLabel: planLabel,
+                                        stamp: stamp, clues: clues, announce: !askAI)
+                }
+                guard askAI else { continue }
+                budget -= 1
+                let clients = FDMatcher.shared.slots(for: it.name, content: text)
+                let allowed = Array(Set(FDLayout.categories.flatMap {
+                    FDOrganize.allowedTargets(category: $0.name)
+                }))
+                let verdict = FDLLM.classify(fileName: it.name, content: text, clients: clients,
+                                             allowed: allowed, hint: planLabel,
+                                             lark: clues?.prompt ?? "")
+                DispatchQueue.main.async { [weak self] in
+                    self?.applyAnalysis(i, text: text, verdict: verdict, planLabel: planLabel,
+                                        stamp: stamp, clues: clues)
                 }
             }
         }
     }
 
-    private func applyAnalysis(_ i: Int, text: String, verdict: FDLLM.Verdict?, planLabel: String, stamp: Int) {
+    private func applyAnalysis(_ i: Int, text: String, verdict: FDLLM.Verdict?, planLabel: String, stamp: Int,
+                               clues: FDLarkClues.Result? = nil, announce: Bool = true) {
         guard batchStamp == stamp, i < batch.count else { return }
         batch[i].content = text.isEmpty ? nil : text
         batch[i].verdict = verdict
         batch[i].planLabel = planLabel
-        batch[i].route = route(name: batch[i].name, content: batch[i].content, verdict: verdict)
+        if let clues { batch[i].clues = clues }
+        batch[i].route = route(name: batch[i].name, content: batch[i].content, verdict: verdict,
+                               clues: batch[i].clues)
         let r = batch[i].route
         if let v = verdict {
             FD.log("AI \(batch[i].name) | 规则 \(planLabel) | AI \(v.category)/\(v.target) [\(v.confidence)]")
         }
-        if i < 12 {
-            var line = "→ \(i + 1). \(short(batch[i].name)) → \(batchLabel(r))（\(r.reason)）"
+        if i < 12, announce {
+            if let c = clues, !c.queries.isEmpty {
+                thought.enqueue(batch.count > 1 ? Array(c.lines.suffix(1)) : c.lines)
+            }
+            // 线索够硬时依据写「飞书线索」就够，证据明细在上面的线索行里
+            let why = r.larkClient != nil ? "飞书线索" : r.reason
+            var line = "→ \(i + 1). \(short(batch[i].name)) → \(batchLabel(r))（\(why)）"
             if let v = verdict {
                 line += " · AI：\(v.category)\(v.target.isEmpty ? "" : "/\(v.target)")（\(v.confidence)）"
             }
@@ -2226,19 +2319,37 @@ final class FDController {
     }
 
     /// 自检：给一批文件 / 文件夹各推一遍归宿并打印（只推演，不归档、不动文件）
-    func debugPlan(_ files: [URL]) {
+    /// `lark: true` 时规则没把握的会真去飞书找相关文件与相似聊天记录（只读）
+    func debugPlan(_ files: [URL], lark: Bool = false) {
         startBatch(files, tags: false)
+        let corpus = FDMatcher.shared.snapshot()
+        var larkBudget = FDLarkClues.budgetPerDrop
         for (i, it) in batch.enumerated() {
             let text = it.isFolder ? FDText.folderOutline(it.url) : FDText.extract(it.url)
-            let r = route(name: it.name, content: text.isEmpty ? nil : text, verdict: nil)
+            let body = text.isEmpty ? nil : text
+            var clues: FDLarkClues.Result?
+            if lark, larkBudget > 0, !route(name: it.name, content: body, verdict: nil).clear {
+                larkBudget -= 1
+                clues = FDLarkClues.lookup(name: it.name, content: body, corpus: corpus)
+            }
+            let r = route(name: it.name, content: body, verdict: nil, clues: clues)
             print(String(format: "%2d. %@%@ → %@｜%@｜%@",
                          i + 1, (it.isFolder ? "📁 " : "") as NSString, it.name as NSString,
                          batchLabel(r) as NSString, r.reason as NSString,
                          (r.clear ? "有把握" : "没把握") as NSString))
+            if let c = clues { print("    飞书：\(c.note)") }
         }
         let dests = Set(batch.map { batchLabel($0.route) })
         print("共 \(batch.count) 个文件 / 文件夹，\(dests.count) 种归宿：\(dests.sorted().joined(separator: "；"))")
         batch = []
+    }
+
+    /// 自检：给一个文件名 + 一份飞书线索，看推演链会怎么走（不碰真实文件）
+    func debugRoute(name: String, content: String?, clues: FDLarkClues.Result?) -> String {
+        let d = FDMatcher.shared.decide(name, content: content)
+        let r = route(name: name, content: content, verdict: nil, clues: clues)
+        return "\(r.category)/\(r.subFull)|\(r.reason)|\(r.clear ? "有把握" : "没把握")"
+            + "|规则 \(d.client ?? "无") \(d.confidence)|\(r.larkNote)"
     }
 
     func commit(_ urls: [URL], to dir: URL, label: String, source: String = "规则") {

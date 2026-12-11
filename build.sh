@@ -120,6 +120,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/FDLarkRole.swift"  # 豆包（办公模式）· 2026-12-10：岗位识别与推荐
     "$ROOT/Sources/FDLarkTodos.swift" # 豆包（办公模式）· 2026-12-10：待办 ↔ 多维表格双向同步
     "$ROOT/Sources/FDLarkInbox.swift" # 豆包（办公模式）· 2026-12-11：飞书 @我 / 私聊 → 待办（只存本地）
+    "$ROOT/Sources/FDLarkClues.swift" # 豆包（办公模式）· 2026-12-11：归位推演的飞书线索（相关文件 / 相似聊天记录）
     "$ROOT/Sources/FDLarkAbsorb.swift" # 豆包（办公模式）· 2026-12-10：飞书消息吸收 + FAQ 反哺
     "$ROOT/Sources/FDLarkWindow.swift" # 豆包（办公模式）· 2026-12-10：飞书面板
     "$ROOT/Sources/MPCustomer.swift"  # 豆包（办公模式）· 2026-12-09：客户项目归纳 + 左侧信息面板
