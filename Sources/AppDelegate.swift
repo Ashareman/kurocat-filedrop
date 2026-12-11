@@ -1298,6 +1298,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         maowItem.target = self
         menu.addItem(maowItem)
 
+        // 豆包（办公模式）· 2026-12-11：飞书里 @我 / 私聊我的消息自动存成待办（只存本地，不进多维表格）
+        let inboxN = FDLarkInbox.todos().count
+        let inboxItem = NSMenuItem(title: inboxN > 0 ? "📨 飞书 @我 / 私聊 → 待办（\(inboxN)）" : "📨 飞书 @我 / 私聊 → 待办",
+                                   action: nil, keyEquivalent: "")
+        let inboxSub = NSMenu()
+        let inboxOn = NSMenuItem(title: "自动收进待办", action: #selector(toggleLarkInbox(_:)), keyEquivalent: "")
+        inboxOn.target = self
+        inboxOn.state = FDLarkInbox.enabled ? .on : .off
+        inboxSub.addItem(inboxOn)
+        inboxSub.addItem(.separator())
+        for m in [2, 5, 10, 30] {
+            let it = NSMenuItem(title: "每 \(m) 分钟查一次", action: #selector(setLarkInboxMinutes(_:)), keyEquivalent: "")
+            it.target = self
+            it.tag = m
+            it.state = (FDLarkInbox.enabled && FDLarkInbox.minutes == m) ? .on : .off
+            inboxSub.addItem(it)
+        }
+        inboxSub.addItem(.separator())
+        for (sel, label) in [(#selector(checkLarkInboxNow), "现在查一次"),
+                             (#selector(showLarkInboxTodos), "看收进来的待办"),
+                             (#selector(clearLarkInbox), "全部清掉（以后不再收）")] {
+            let it = NSMenuItem(title: label, action: sel, keyEquivalent: "")
+            it.target = self
+            inboxSub.addItem(it)
+        }
+        inboxItem.submenu = inboxSub
+        menu.addItem(inboxItem)
+
         // 周报
         let weeklyItem = NSMenuItem(title: "📅 本周周报", action: nil, keyEquivalent: "")
         let weeklySub = NSMenu()
@@ -1753,18 +1781,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: 飞书（豆包（办公模式）· 2026-12-10）
 
-    /// 接上飞书：待办过滤与新增、后台定时（同步 / 吸收 / FAQ）、首次启动提示登录
+    /// 接上飞书：待办过滤与新增、后台定时（同步 / 吸收 / FAQ / @我与私聊）、首次启动提示登录
     private func startLark() {
         FDIdle.filterOut = { FDLarkTodos.isDelegated($0) }
         FDLarkWindowController.shared.onToast = { [weak self] msg in
             self?.overlayWindow.catView.showToast(text: msg)
         }
+        // 豆包（办公模式）· 2026-12-11：飞书里 @我 / 私聊我的消息自动存成待办（只存本地，不进多维表格）
+        FDLarkInbox.onNew = { [weak self] n, msg in
+            guard let self else { return }
+            FDIdle.shared.invalidateCaches()
+            self.overlayWindow.catView.showToast(text: "📨 飞书待办 +\(n)：\(msg)")
+            self.todoPanel.refresh()
+            MindPalace.shared.reloadTodos()
+        }
         let t = Timer(timeInterval: 60, repeats: true) { _ in
             FDLarkTodos.autoSyncIfDue()
             FDLarkAbsorb.autoScanIfDue()
             FDLarkFAQ.autoGenerateIfDue()
+            FDLarkInbox.autoCheckIfDue()
         }
         RunLoop.main.add(t, forMode: .common)
+        // 启动 20 秒后先查一次（错开开机那一波）
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { FDLarkInbox.autoCheckIfDue() }
         if !FDLarkAccount.me().isLoggedIn {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
                 guard let self, !FDLarkAccount.me().isLoggedIn else { return }
@@ -1772,6 +1811,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.openLarkPanel(tab: 0)
             }
         }
+    }
+
+    // MARK: 飞书 @我 / 私聊 → 待办（豆包（办公模式）· 2026-12-11）
+
+    @objc private func toggleLarkInbox(_ sender: NSMenuItem) {
+        FDLarkInbox.enabled = !FDLarkInbox.enabled
+        overlayWindow.catView.showToast(text: FDLarkInbox.enabled
+            ? "飞书 @我 / 私聊：每 \(FDLarkInbox.minutes) 分钟自动收进待办"
+            : "飞书 @我 / 私聊：已暂停")
+    }
+
+    @objc private func setLarkInboxMinutes(_ sender: NSMenuItem) {
+        FDLarkInbox.minutes = sender.tag
+        FDLarkInbox.enabled = true
+        overlayWindow.catView.showToast(text: "飞书 @我 / 私聊：每 \(sender.tag) 分钟查一次")
+    }
+
+    @objc private func checkLarkInboxNow() {
+        guard FDLarkAccount.me().isLoggedIn else {
+            overlayWindow.catView.showToast(text: "先登录飞书")
+            openLarkPanel(tab: 0)
+            return
+        }
+        overlayWindow.catView.showToast(text: "正在查飞书…")
+        FDLarkInbox.check { [weak self] n, msg in
+            guard let self else { return }
+            FDIdle.shared.invalidateCaches()
+            if n > 0 { self.overlayWindow.catView.showToast(text: "📨 飞书待办 +\(n)：\(msg)") }
+            else { self.overlayWindow.catView.showToast(text: "飞书待办：\(msg)") }
+            self.todoPanel.refresh()
+            MindPalace.shared.reloadTodos()
+        }
+    }
+
+    @objc private func showLarkInboxTodos() {
+        let list = FDLarkInbox.todos()
+        showTodos(list, title: list.isEmpty ? "飞书 @我 / 私聊：没有待办" : "飞书 @我 / 私聊 · \(list.count) 条")
+    }
+
+    @objc private func clearLarkInbox() {
+        let n = FDLarkInbox.todos().count
+        FDLarkInbox.dismissAll()
+        todoPanel.refresh()
+        MindPalace.shared.reloadTodos()
+        overlayWindow.catView.showToast(text: n == 0 ? "飞书待办本来就是空的" : "已清掉 \(n) 条飞书待办（以后不再收这些消息）")
     }
 
     @objc func openLark() { openLarkPanel(tab: 0) }

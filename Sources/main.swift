@@ -638,6 +638,23 @@ if CommandLine.arguments.contains("--lark-absorb-accept-all") {
     exit(0)
 }
 
+// 豆包（办公模式）· 2026-12-11：飞书 @我 / 私聊 → 待办
+//   真查一次（只读飞书，写本地清单）：KuroCat --lark-inbox
+if CommandLine.arguments.contains("--lark-inbox") {
+    _ = NSApplication.shared
+    let (n, msg) = FDLarkInbox.pollOnce()
+    print(msg)
+    for t in FDLarkInbox.todos() { print("  · [\(t.source)] \(t.noteTitle)｜\(t.text)") }
+    exit(n >= 0 ? 0 : 1)
+}
+
+//   离线自检（不联网）：KuroCat --lark-inbox-test
+//   配合 KUROCAT_LARK_STATE / FILEDROP_STATE 指向临时目录，不碰真实状态
+if CommandLine.arguments.contains("--lark-inbox-test") {
+    _ = NSApplication.shared
+    exit(FDLarkInboxSelfTest.run() ? 0 : 1)
+}
+
 if CommandLine.arguments.contains("--lark-faq") {
     _ = NSApplication.shared
     let r = FDLarkFAQ.generateNow()

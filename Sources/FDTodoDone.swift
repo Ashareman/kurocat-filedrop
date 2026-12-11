@@ -163,6 +163,12 @@ enum FDTodoClean {
     /// 把源头那一行 `- [ ] 文本` 挪进归档笔记；挪成功返回 true（源头行已经不在就返回 false）
     @discardableResult
     static func move(_ t: FDTodo, dueAt: Date) -> Bool {
+        // 豆包（办公模式）· 2026-12-11：飞书收进来的待办没有源头笔记，直接从本地清单里去掉并留一行归档
+        if FDLarkInbox.isInbox(t) {
+            FDLarkInbox.dismiss(t)
+            archive(line: "- [ ] \(t.text) （\(t.noteTitle)）", dueAt: dueAt)
+            return true
+        }
         guard let p = FDTodoSource.path(t),
               let text = try? String(contentsOfFile: p, encoding: .utf8) else { return false }
         var lines = text.components(separatedBy: "\n")
@@ -175,7 +181,7 @@ enum FDTodoClean {
     }
 
     /// 归档笔记里的一行：`- [-] 文本 （⏰ 12-11 17:20 到点未处理，自动清理）`
-    private static func archive(line: String, dueAt: Date) {
+    static func archive(line: String, dueAt: Date) {
         let fm = FileManager.default
         let url = archiveURL
         try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -307,7 +313,7 @@ final class FDTodoCleaner {
         let now = Date()
         let due = pending.values.filter { $0.cleanAt <= now }.sorted { $0.cleanAt < $1.cleanAt }
         guard !due.isEmpty else { return }
-        let open = FDIdle.scanClips()
+        let open = FDIdle.openTodos()
         var byKey: [String: FDTodo] = [:]
         for t in open { byKey[FDDone.key(t)] = t }
         for p in due {
@@ -326,7 +332,8 @@ final class FDTodoCleaner {
         FDTodoClean.log(t, dueAt: dueAt)
         let moved = FDTodoClean.move(t, dueAt: dueAt)
         FDIdle.shared.invalidateCaches()
-        FDLarkTodos.noteCleaned(t)
+        // 豆包（办公模式）· 2026-12-11：多维表格只管剪藏待办，飞书收进来的不在表里，不用通知
+        if !FDLarkInbox.isInbox(t) { FDLarkTodos.noteCleaned(t) }
         FD.log("到点未处理，已自动清理：\(t.text.prefix(24))（\(moved ? "已挪到已清理待办" : "源头行没找到")）")
         onClean?(t, moved)
         onChange?()
@@ -880,6 +887,69 @@ enum FDTodoSelfTest {
         check(card4.visible, "开着的时候换模板：卡片还在、跟着重画")
         card4.snapshot(to: prefix + "-light-card.png")
         card4.hide()
+
+        // 8. 飞书 @我 / 私聊收进来的待办（豆包（办公模式）· 2026-12-11）
+        let me = "ou_me"
+        func m(_ id: String, _ name: String, _ sid: String, _ text: String,
+               mentions: [[String: String]] = [], partner: String? = nil,
+               time: String = "2026-12-11 18:39") -> [String: Any] {
+            var d: [String: Any] = ["message_id": id, "msg_type": "text", "create_time": time,
+                                    "deleted": false, "content": text,
+                                    "chat_name": partner == nil ? "SC236-NA-24-00软件研发沟通群" : "\(name)的会话",
+                                    "chat_type": partner == nil ? "group" : "p2p",
+                                    "sender": ["id": sid, "name": name, "sender_type": "user"],
+                                    "message_app_link": "https://applink.feishu.cn/client/chat/open?openChatId=oc_x"]
+            if !mentions.isEmpty { d["mentions"] = mentions }
+            if let partner { d["chat_partner"] = ["open_id": partner] }
+            return d
+        }
+        let mine = ["id": me, "key": "@_user_1", "name": "钟创桂 Horace zhong"]
+        FDLarkInbox.wipe()
+        FDLarkInbox.ingest(
+            at: [m("om_t1", "古兆强 Zhaoqiang Gu", "ou_g",
+                   "@钟创桂 Horace zhong 让他们抓紧把PCB改一版，评审前把包地补完整", mentions: [mine])],
+            dm: [m("om_t2", "汪鹏 Bob Wang", "ou_w",
+                   "收件人: 林烁\n手机号码: 19925568301\n地址: 广东省深圳市南山区西丽街道",
+                   partner: "ou_w", time: "2026-12-11 18:22")],
+            me: me)
+        let lark = FDLarkInbox.todos()
+        check(lark.count == 2, "飞书：群里 @我 1 条 + 私聊 1 条收进待办")
+        FDIdle.shared.invalidateCaches()
+        check(FDIdle.openTodos().contains { $0.source == FDLarkInbox.sourceAt }
+              && FDIdle.openTodos().contains { $0.source == FDLarkInbox.sourceDM },
+              "和剪藏待办排在同一张清单里（猫身卡片 / 宫殿待办页）")
+        check(FDIdle.scanClips().allSatisfy { !FDLarkInbox.isInbox($0) },
+              "飞书的不混进剪藏清单（多维表格同步只认剪藏）")
+        check(MPTodoRow.subtitle(for: lark[0]) != nil && MPTodoRow.subtitle(for: short) == nil,
+              "宫殿待办页：飞书的行多一行「谁在哪说的 · 时间」")
+        let card5 = FDTodoPanel()
+        card5.show(lark, near: near, keepTimer: true, title: "飞书 @我 / 私聊 · 2 条")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        card5.snapshot(to: prefix + "-lark-card.png")
+        card5.hide()
+        // 宫殿待办页只看飞书这两条（把剪藏笔记临时清空，截图里才看得见）
+        try? "# 剪藏待办\n".write(to: note, atomically: true, encoding: .utf8)
+        FDIdle.shared.invalidateCaches()
+        let page2 = MPTodoPage(frame: NSRect(x: 0, y: 0, width: 1100, height: 620))
+        page2.start()
+        page2.layoutSubtreeIfNeeded()
+        if let rep = page2.bitmapImageRepForCachingDisplay(in: page2.bounds) {
+            page2.cacheDisplay(in: page2.bounds, to: rep)
+            if let d = rep.representation(using: .png, properties: [:]) {
+                try? d.write(to: URL(fileURLWithPath: prefix + "-lark-page.png"))
+            }
+        }
+        page2.stop()
+        check(FileManager.default.fileExists(atPath: prefix + "-lark-page.png"), "带飞书待办的宫殿待办页能离屏截图")
+        // 到点没处理：飞书的没有源头笔记，直接从本地清单去掉并留一行归档
+        let due = lark[1]
+        FDTodoCleaner.shared.clean(due, dueAt: Date())
+        check(FDLarkInbox.todos().count == 1, "到点没处理：飞书待办从清单里去掉")
+        let arch2 = (try? String(contentsOf: FDTodoClean.archiveURL, encoding: .utf8)) ?? ""
+        check(arch2.contains(String(due.text.prefix(12))) && arch2.contains(due.noteTitle),
+              "飞书的也留一行归档（带「私聊 · 谁」）")
+        FDLarkInbox.dismissAll()
+        check(FDLarkInbox.todos().isEmpty, "全部清掉")
 
         print(ok ? "TODO-TEST OK" : "TODO-TEST FAILED")
         return ok

@@ -164,17 +164,21 @@ final class FDIdle {
     private static let todoRe = try! NSRegularExpression(pattern: #"^[ \t]*[-*][ \t]+\[[ ]\][ \t]+(\S.{2,})"#,
                                                          options: [.anchorsMatchLines])
 
-    /// 同步扫：只读「00_收件箱」里文件名带「剪藏待办」的笔记，毫秒级，不会出现「先返回空缓存」
+    /// 同步扫：只读「00_收件箱」里文件名带「剪藏待办」的笔记 + 飞书收进来的「@我 / 私聊」，毫秒级，不会出现「先返回空缓存」
     func scanTodos() -> [FDTodo] {
         if Date().timeIntervalSince(cachedAt) < 1.5, !cachedTodos.isEmpty { return cachedTodos }
-        let out = FDIdle.scanClips()
+        let out = FDIdle.openTodos()
         cachedTodos = out
         cachedAt = Date()
         return out
     }
 
-    /// 全部剪藏待办（思维宫殿的待办页用）
+    /// 全部待办（思维宫殿的待办页用）
     func allTodos() -> [FDTodo] { scanTodos() }
+
+    /// 现在挂着的待办 = 剪藏待办 + 飞书收进来的（豆包（办公模式）· 2026-12-11）
+    /// 飞书的只存本地、不进多维表格：多维表格同步只认 scanClips()。
+    static func openTodos() -> [FDTodo] { scanClips() + FDLarkInbox.todos() }
 
     static func scanClips() -> [FDTodo] {
         let fm = FileManager.default
@@ -362,8 +366,8 @@ final class FDTodoPanel: NSObject {
         scrolling = !todos.isEmpty && full > h + 0.5
 
         let defaultHead = todos.isEmpty
-            ? "剪藏待办"
-            : (keepTimer ? "待办 · 剪藏" : "歇了 \(FDIdle.shared.minutes) 分钟，这几件还挂着")
+            ? "待办"
+            : (keepTimer ? "待办 · 剪藏 + 飞书" : "歇了 \(FDIdle.shared.minutes) 分钟，这几件还挂着")
         let head = NSTextField(labelWithString: title ?? defaultHead)
         head.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
         head.textColor = MPSkin.active.text
@@ -372,7 +376,7 @@ final class FDTodoPanel: NSObject {
         root.addSubview(head)
 
         if todos.isEmpty {
-            let e = NSTextField(labelWithString: "剪藏待办里没有没勾的。复制内容后点「存成待办」，或按 ⌃⌥T 直接记一条。")
+            let e = NSTextField(labelWithString: "没有没勾的待办。复制内容后点「存成待办」，或按 ⌃⌥T 直接记一条；飞书里 @你 或私聊你的消息会自动收进来。")
             e.font = NSFont.systemFont(ofSize: 11.5)
             e.textColor = MPSkin.active.text2
             e.lineBreakMode = .byWordWrapping
@@ -518,7 +522,7 @@ final class FDTodoPanel: NSObject {
     /// 外面（到点自动清理）把列表改了：把还在的留下重新摆一遍
     func refresh() {
         guard visible else { return }
-        let open = FDIdle.scanClips()
+        let open = FDIdle.openTodos()
         let keep = rows.filter { r in open.contains { FDDone.key($0) == FDDone.key(r) } }
         if keep.count == rows.count {
             rowViews.forEach { $0.needsDisplay = true }
@@ -755,6 +759,8 @@ final class FDTodoRow: NSView {
             let color: NSColor = label == "飞书" ? NSColor(srgbRed: 0.20, green: 0.42, blue: 0.95, alpha: 0.9)
                               : label == "任务" ? NSColor(srgbRed: 0.16, green: 0.55, blue: 0.42, alpha: 0.92)
                               : label == "剪藏" ? NSColor(srgbRed: 0.62, green: 0.42, blue: 0.10, alpha: 0.94)
+                              : label == FDLarkInbox.sourceAt ? NSColor(srgbRed: 0.20, green: 0.42, blue: 0.95, alpha: 0.9)
+                              : label == FDLarkInbox.sourceDM ? NSColor(srgbRed: 0.16, green: 0.55, blue: 0.42, alpha: 0.92)
                               : NSColor(srgbRed: 0.55, green: 0.38, blue: 0.12, alpha: 0.92)
             color.setFill()
             NSBezierPath(roundedRect: tag, xRadius: 4, yRadius: 4).fill()

@@ -104,6 +104,19 @@ final class MPTodoRow: NSView {
         max(40, 18 + textHeight(for: todo.text, width: width))
     }
 
+    /// 豆包（办公模式）· 2026-12-11：飞书收进来的待办在正文下面多一行「谁在哪说的 · 时间」
+    static func subtitle(for todo: FDTodo) -> String? {
+        guard FDLarkInbox.isInbox(todo) else { return nil }
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "MM-dd HH:mm"
+        return "\(todo.noteTitle) · \(df.string(from: todo.modified))"
+    }
+
+    static func height2(for todo: FDTodo, width: CGFloat) -> CGFloat {
+        height(for: todo, width: width) + (subtitle(for: todo) == nil ? 0 : 27)
+    }
+
     init(todo: FDTodo) {
         self.todo = todo
         self.key = FDDone.key(todo)
@@ -144,11 +157,13 @@ final class MPTodoRow: NSView {
     override func layout() {
         super.layout()
         let w = bounds.width
+        let sub = MPTodoRow.subtitle(for: todo)
         let th = MPTodoRow.textHeight(for: todo.text, width: w)
+        // 正文从顶上 8pt 起排；副标题占底部 27pt（height2 里已经留出来）
         let top = bounds.height - 8
         textRect = NSRect(x: 36, y: top - th, width: MPTodoRow.textWidth(rowWidth: w), height: th + 1)
         titleBtn.frame = textRect
-        box.frame = NSRect(x: 10, y: top - 18, width: 18, height: 20)
+        box.frame = NSRect(x: 10, y: bounds.height - 8 - 18, width: 18, height: 20)
         clockBtn.frame = NSRect(x: w - 10 - 66, y: (bounds.height - 26) / 2, width: 66, height: 26)
         remain.frame = NSRect(x: w - 10 - 66 - 8 - 74, y: (bounds.height - 18) / 2, width: 74, height: 18)
         needsDisplay = true
@@ -160,6 +175,12 @@ final class MPTodoRow: NSView {
         NSAttributedString(string: todo.text, attributes: [
             .font: MPG.font(13, .medium), .foregroundColor: MPG.text
         ]).draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
+        if let sub = MPTodoRow.subtitle(for: todo) {
+            NSAttributedString(string: sub, attributes: [
+                .font: MPG.font(10.5), .foregroundColor: MPG.text3
+            ]).draw(with: NSRect(x: 36, y: 5, width: MPTodoRow.textWidth(rowWidth: bounds.width), height: 14),
+                    options: [.usesLineFragmentOrigin])
+        }
     }
 
     override func mouseDown(with event: NSEvent) { onSelect?() }
@@ -299,7 +320,7 @@ final class MPTodoPage: NSView {
         emptyLabel.textColor = MPG.text3
         emptyLabel.alignment = .center
         emptyLabel.maximumNumberOfLines = 3
-        emptyLabel.stringValue = "还没有剪藏的待办。\n复制一段文字 → 拖到猫身上（或按 ⌃⌥T）→ 选「存成待办」，这里就会出现。"
+        emptyLabel.stringValue = "还没有待办。\n复制一段文字 → 拖到猫身上（或按 ⌃⌥T）→ 选「存成待办」；\n飞书里 @你 或私聊你的消息也会自动收进来。"
         addSubview(emptyLabel)
     }
 
@@ -336,7 +357,7 @@ final class MPTodoPage: NSView {
         if let k = selectedKey, !todos.contains(where: { FDDone.key($0) == k }) { selectedKey = nil }
         if selectedKey == nil { selectedKey = todos.first.map { FDDone.key($0) } }
         rebuildRows()
-        headerLabel.stringValue = "剪藏待办 · \(todos.count) 条"
+        headerLabel.stringValue = "待办 · \(todos.count) 条"
         emptyLabel.isHidden = !todos.isEmpty
         scroll.isHidden = todos.isEmpty
         tick()
@@ -355,7 +376,11 @@ final class MPTodoPage: NSView {
                 self?.reload()
                 FDConclusionPanel.shared.ask(t)          // 豆包（办公模式）· 2026-12-11：问一句要不要写处理结论
             }
-            r.onOpen = { [weak self] in self?.openRel(t.noteRel) }
+            r.onOpen = { [weak self] in
+                // 豆包（办公模式）· 2026-12-11：飞书收进来的跳到那条消息，剪藏的打开笔记
+                if let l = t.link, !l.isEmpty, let u = URL(string: l) { NSWorkspace.shared.open(u) }
+                else { self?.openRel(t.noteRel) }
+            }
             r.onSelect = { [weak self] in self?.select(k) }
             r.onClock = { [weak self] in
                 FDTodoClock.shared.toggle(t, minutes: 25)
@@ -374,7 +399,7 @@ final class MPTodoPage: NSView {
         var y: CGFloat = 2
         for t in todos {
             guard let r = rows[FDDone.key(t)] else { continue }
-            let h = MPTodoRow.height(for: t, width: width)
+            let h = MPTodoRow.height2(for: t, width: width)
             r.frame = NSRect(x: 0, y: y, width: width, height: h)
             y += h + 4
         }
