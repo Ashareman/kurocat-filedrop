@@ -1,6 +1,7 @@
-//  塔罗牌风格的卡牌与牌桌：牌面 / 牌背 / 红缎桌布 / 金色立体边框。
+//  塔罗牌风格的牌桌与牌：牌面（竖牌）/ 导图小牌（横牌）/ 金线连线 / 红缎桌布 / 金色立体边框。
 //  豆包（办公模式）· 2026-12-11：拖拽后弹出的落位卡牌整体改成塔罗牌。
-//  这里只负责「画」；摆牌、悬停、发牌与浮动在 FileDrop.swift 的 FDSlotView 里。
+//  豆包（办公模式）· 2026-12-11：归类推演改成思维导图，节点是横放的小塔罗牌。
+//  这里只负责「画」；导图的摆位、悬停与拖放在 FileDrop.swift 的 FDMapView 里。
 
 import AppKit
 import CoreImage
@@ -69,6 +70,38 @@ enum FDTarot {
         NSAttributedString(string: s, attributes: [
             .font: font, .foregroundColor: color, .paragraphStyle: ps, .shadow: textShadow
         ]).draw(with: r, options: [.usesLineFragmentOrigin])
+    }
+
+    /// 按宽度把标题手动折成最多 maxLines 行（逐字量宽，放不下就在最后一行截断）。
+    /// 系统对「西文 + 中文」混排常常整串不折，文件名又长，只能自己断
+    static func wrap(_ s: String, font: NSFont, width: CGFloat, maxLines: Int) -> String {
+        func w(_ t: String) -> CGFloat { (t as NSString).size(withAttributes: [.font: font]).width }
+        var lines: [String] = []
+        var cur = ""
+        for ch in s {
+            if ch == "\n" { lines.append(cur); cur = ""; continue }
+            if cur.isEmpty || w(cur + String(ch)) <= width { cur += String(ch) }
+            else { lines.append(cur); cur = String(ch) }
+        }
+        if !cur.isEmpty { lines.append(cur) }
+        if lines.count > maxLines {
+            lines = Array(lines.prefix(maxLines))
+            var last = lines[maxLines - 1]
+            while !last.isEmpty && w(last + "…") > width { last.removeLast() }
+            lines[maxLines - 1] = last + "…"
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// 在几个字号里挑第一个能完整放进 maxLines 行的；都放不下就用最小的那个
+    static func fitted(_ s: String, sizes: [CGFloat], bold: Bool,
+                       width: CGFloat, maxLines: Int) -> (String, CGFloat) {
+        for sz in sizes {
+            let t = wrap(s, font: serif(sz, bold: bold), width: width, maxLines: maxLines)
+            if !t.contains("…") { return (t, sz) }
+        }
+        let sz = sizes.last ?? 11
+        return (wrap(s, font: serif(sz, bold: bold), width: width, maxLines: maxLines), sz)
     }
 
     // MARK: 基础图形
@@ -179,7 +212,8 @@ enum FDTarot {
     // MARK: 牌面
 
     static func drawFace(in r: NSRect, index: Int, title: String, caption: String,
-                         recommended: Bool, hot: Bool, lifted: Bool, tint: NSColor) {
+                         recommended: Bool, hot: Bool, lifted: Bool, tint: NSColor,
+                         titleSize: CGFloat = 11.5) {
         let rad: CGFloat = 9
         let body = NSBezierPath(roundedRect: r, xRadius: rad, yRadius: rad)
 
@@ -322,7 +356,7 @@ enum FDTarot {
         ps.alignment = .center
         ps.lineBreakMode = .byTruncatingTail
         let ts = NSAttributedString(string: title, attributes: [
-            .font: serif(11.5, bold: true), .foregroundColor: cream, .paragraphStyle: ps
+            .font: serif(titleSize, bold: true), .foregroundColor: cream, .paragraphStyle: ps
         ])
         let tw = bx1 - bx0 - 12
         let bs = ts.boundingRect(with: NSSize(width: tw, height: 32), options: [.usesLineFragmentOrigin])
@@ -366,34 +400,189 @@ enum FDTarot {
         }
     }
 
-    // MARK: 落在桌布上的影子
+    // MARK: - 导图小牌（横牌）
 
-    static let shadowMargin: CGFloat = 30
+    /// 导图上的一个节点：一张横放的小塔罗牌。左边太阳纹章 + 首字，右边一行标题
+    static func drawPlaque(in r: NSRect, title: String, recommended: Bool,
+                           hot: Bool, onRoute: Bool, tint: NSColor) {
+        let rad: CGFloat = 7
+        let body = NSBezierPath(roundedRect: r, xRadius: rad, yRadius: rad)
 
-    /// 一张牌的柔和投影（比牌面四周各多 shadowMargin，模糊半径约 9pt）。只生成一次
-    static let shadowImage: CGImage? = {
-        let w = FDCardView.w, h = FDCardView.h, m = shadowMargin
-        let size = NSSize(width: w + m * 2, height: h + m * 2)
-        let scale: CGFloat = 2
-        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil,
-                                         pixelsWide: Int(size.width * scale),
-                                         pixelsHigh: Int(size.height * scale),
-                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                                         isPlanar: false, colorSpaceName: .deviceRGB,
-                                         bytesPerRow: 0, bitsPerPixel: 0),
-              let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        // 落在桌布上的影子
+        let sh = NSShadow()
+        sh.shadowColor = NSColor(white: 0, alpha: 0.65)
+        sh.shadowBlurRadius = 5
+        sh.shadowOffset = NSSize(width: 0, height: -2.5)
         NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = ctx
-        ctx.cgContext.scaleBy(x: scale, y: scale)
-        NSColor.black.setFill()
-        NSBezierPath(roundedRect: NSRect(x: m, y: m, width: w, height: h), xRadius: 10, yRadius: 10).fill()
+        sh.set()
+        NSColor(white: 0, alpha: 0.5).setFill()
+        body.fill()
         NSGraphicsContext.restoreGraphicsState()
-        guard let ci = CIImage(bitmapImageRep: rep),
-              let f = CIFilter(name: "CIGaussianBlur",
-                               parameters: [kCIInputImageKey: ci, kCIInputRadiusKey: 18.0]),
-              let out = f.outputImage else { return nil }
-        return CIContext(options: nil).createCGImage(out, from: out.extent)
-    }()
+
+        // 光晕：路线上的节点泛金光，拖入时最亮
+        if hot { glow(body, color: goldHi, radius: 12, alpha: 0.95) }
+        else if onRoute || recommended { glow(body, color: gold, radius: 8, alpha: onRoute ? 0.7 : 0.5) }
+
+        // 牌厚：底边露出的一条金色侧边
+        let edge = NSBezierPath(roundedRect: r.offsetBy(dx: 0, dy: -1.8), xRadius: rad, yRadius: rad)
+        if let g = grad([goldMid, goldLo, goldMid], [0, 0.5, 1]) { g.draw(in: edge, angle: 0) }
+
+        // 牌面：午夜蓝 + 左半边紫光
+        NSGraphicsContext.saveGraphicsState()
+        body.addClip()
+        if let g = grad([ink2, ink], [0, 1]) { g.draw(in: r, angle: -90) }
+        if let g = grad([plum.withAlphaComponent(0.5), plum.withAlphaComponent(0)], [0, 1]) {
+            g.draw(in: NSRect(x: r.minX, y: r.minY, width: r.width * 0.6, height: r.height), angle: 0)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        // 金边 + 内细线 + 四角星
+        let outer = NSBezierPath(roundedRect: r.insetBy(dx: 2.2, dy: 2.2), xRadius: rad - 1.8, yRadius: rad - 1.8)
+        stroke(outer, goldGradient(), angle: -45, width: hot ? 2.3 : (onRoute ? 1.8 : 1.4))
+        let inner = NSBezierPath(roundedRect: r.insetBy(dx: 4.4, dy: 4.4), xRadius: rad - 3.6, yRadius: rad - 3.6)
+        gold.withAlphaComponent(onRoute ? 0.75 : 0.45).setStroke()
+        inner.lineWidth = 0.6
+        inner.stroke()
+        let ci = r.insetBy(dx: 7.4, dy: 7.4)
+        gold.setFill()
+        for p in [NSPoint(x: ci.minX, y: ci.minY), NSPoint(x: ci.maxX, y: ci.minY),
+                  NSPoint(x: ci.minX, y: ci.maxY), NSPoint(x: ci.maxX, y: ci.maxY)] {
+            star(p, outer: 2.1, inner: 0.75, points: 4, rotation: .pi / 2).fill()
+        }
+
+        // 左侧：太阳纹章 + 首字
+        let c = NSPoint(x: r.minX + 17, y: r.midY)
+        let rays = NSBezierPath()
+        let n = 12
+        for i in 0..<n {
+            let a = CGFloat(i) * 2 * .pi / CGFloat(n) + .pi / 2
+            let w = .pi / CGFloat(n) * 0.55
+            let ro: CGFloat = i.isMultiple(of: 2) ? 10.6 : 8.8
+            let ri: CGFloat = 6.6
+            rays.move(to: NSPoint(x: c.x + cos(a - w) * ri, y: c.y + sin(a - w) * ri))
+            rays.line(to: NSPoint(x: c.x + cos(a) * ro, y: c.y + sin(a) * ro))
+            rays.line(to: NSPoint(x: c.x + cos(a + w) * ri, y: c.y + sin(a + w) * ri))
+            rays.close()
+        }
+        if let g = grad([goldHi, gold, goldMid], [0, 0.5, 1]) {
+            NSGraphicsContext.saveGraphicsState()
+            rays.addClip()
+            g.draw(in: NSRect(x: c.x - 11, y: c.y - 11, width: 22, height: 22), angle: -90)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        let disc = NSRect(x: c.x - 6.8, y: c.y - 6.8, width: 13.6, height: 13.6)
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(ovalIn: disc).addClip()
+        if let g = grad([tint.withAlphaComponent(0.6), tint.withAlphaComponent(0.18), ink], [0, 0.55, 1]) {
+            g.draw(in: disc, relativeCenterPosition: NSPoint(x: 0, y: 0.25))
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        gold.setStroke()
+        let ring = NSBezierPath(ovalIn: disc)
+        ring.lineWidth = 1
+        ring.stroke()
+
+        let first = String(title.prefix(1))
+        let ff = serif(9.5, bold: true)
+        let fw = (first as NSString).size(withAttributes: [.font: ff]).width
+        NSAttributedString(string: first, attributes: [
+            .font: ff, .foregroundColor: cream, .shadow: textShadow
+        ]).draw(at: NSPoint(x: c.x - fw / 2, y: c.y - ff.pointSize * 0.36))
+
+        // 标题：一行，放不下截断
+        let ps = NSMutableParagraphStyle()
+        ps.lineBreakMode = .byTruncatingTail
+        let tf = serif(12, bold: true)
+        let th = ceil(NSLayoutManager().defaultLineHeight(for: tf))
+        NSAttributedString(string: title, attributes: [
+            .font: tf, .foregroundColor: hot ? goldHi : cream, .paragraphStyle: ps, .shadow: textShadow
+        ]).draw(with: NSRect(x: r.minX + 30, y: r.midY - th / 2, width: r.width - 43, height: th),
+                options: [.usesLineFragmentOrigin])
+
+        // 右侧：类别宝石
+        let gc = NSPoint(x: r.maxX - 8.5, y: r.midY)
+        let gem = NSBezierPath()
+        gem.move(to: NSPoint(x: gc.x, y: gc.y + 3.6))
+        gem.line(to: NSPoint(x: gc.x + 2.7, y: gc.y))
+        gem.line(to: NSPoint(x: gc.x, y: gc.y - 3.6))
+        gem.line(to: NSPoint(x: gc.x - 2.7, y: gc.y))
+        gem.close()
+        tint.setFill()
+        gem.fill()
+        gold.setStroke()
+        gem.lineWidth = 0.6
+        gem.stroke()
+        NSColor(white: 1, alpha: 0.75).setFill()
+        NSBezierPath(ovalIn: NSRect(x: gc.x - 1.3, y: gc.y + 0.5, width: 1.1, height: 1.1)).fill()
+
+        // 推荐缎带：压在牌顶边上
+        if recommended {
+            let cx = r.midX, cy = r.maxY - 2.5
+            let w: CGFloat = 14.5, h: CGFloat = 5
+            let rb = NSBezierPath()
+            rb.move(to: NSPoint(x: cx - w, y: cy + h))
+            rb.line(to: NSPoint(x: cx + w, y: cy + h))
+            rb.line(to: NSPoint(x: cx + w - 3, y: cy))
+            rb.line(to: NSPoint(x: cx + w, y: cy - h))
+            rb.line(to: NSPoint(x: cx - w, y: cy - h))
+            rb.line(to: NSPoint(x: cx - w + 3, y: cy))
+            rb.close()
+            if let g = grad([crimson, crimsonLo], [0, 1]) { g.draw(in: rb, angle: -90) }
+            gold.setStroke()
+            rb.lineWidth = 0.7
+            rb.stroke()
+            centered("推荐", font: FDTheme.font(7.5, .bold), color: goldHi,
+                     in: NSRect(x: cx - w + 3, y: cy - h + 1.8, width: (w - 3) * 2, height: h * 2 - 2.6))
+        }
+
+        // 拖入：整张牌提亮 + 亮金粗边
+        if hot {
+            NSColor(srgbRed: 1, green: 0.9, blue: 0.55, alpha: 0.12).setFill()
+            body.fill()
+            goldHi.setStroke()
+            body.lineWidth = 2.2
+            body.stroke()
+        }
+    }
+
+    // MARK: - 导图连线
+
+    enum BranchState { case dim, route, hot }
+
+    /// 从父节点右缘到子节点左缘的一条 S 形金线，两头各嵌一颗小宝石
+    static func drawBranch(from a: NSPoint, to b: NSPoint, state: BranchState) {
+        let p = NSBezierPath()
+        let mx = (a.x + b.x) / 2
+        p.move(to: a)
+        p.curve(to: b, controlPoint1: NSPoint(x: mx, y: a.y), controlPoint2: NSPoint(x: mx, y: b.y))
+        switch state {
+        case .dim:
+            goldDeep.withAlphaComponent(0.85).setStroke()
+            p.lineWidth = 1.5
+            p.stroke()
+            gold.withAlphaComponent(0.5).setStroke()
+            p.lineWidth = 0.8
+            p.stroke()
+        case .route, .hot:
+            let w: CGFloat = state == .hot ? 2.8 : 2.1
+            let sh = NSShadow()
+            sh.shadowColor = (state == .hot ? goldHi : gold).withAlphaComponent(0.9)
+            sh.shadowBlurRadius = state == .hot ? 7 : 5
+            sh.shadowOffset = .zero
+            NSGraphicsContext.saveGraphicsState()
+            sh.set()
+            goldHi.setStroke()
+            p.lineWidth = w
+            p.stroke()
+            NSGraphicsContext.restoreGraphicsState()
+            stroke(p, goldGradient(), angle: 0, width: w)
+        }
+        let r0: CGFloat = state == .dim ? 1.6 : 2.6
+        goldHi.setFill()
+        NSBezierPath(ovalIn: NSRect(x: a.x - r0, y: a.y - r0, width: r0 * 2, height: r0 * 2)).fill()
+        let r1: CGFloat = state == .dim ? 1.3 : 2.1
+        NSBezierPath(ovalIn: NSRect(x: b.x - r1, y: b.y - r1, width: r1 * 2, height: r1 * 2)).fill()
+    }
 
     // MARK: 牌桌：红缎桌布 + 金色立体边框
 

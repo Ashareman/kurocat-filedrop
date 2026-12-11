@@ -447,7 +447,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 FDController.shared.draggingChanged([u], physics: catView.physics)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3.8) {
                     FDController.shared.thought.snapshot(to: "/tmp/fd-trace.png")
-                    FDController.shared.snapshotSlots(to: "/tmp/fd-slots.png")
+                    FDController.shared.snapshotMap(to: "/tmp/fd-slots.png")
                 }
             }
         }

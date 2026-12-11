@@ -710,367 +710,173 @@ enum FDClipboard {
     }
 }
 
-// MARK: - 落位卡牌（塔罗牌）
+// MARK: 归类推演导图（塔罗牌桌）
 
-/// 一张牌 = 一个选项。牌面是塔罗牌：午夜蓝底、金边、罗马数字、太阳纹章 + 首字
-final class FDCardView: NSView {
-    var index = 0 { didSet { needsDisplay = true } }
-    var title = "" { didSet { needsDisplay = true } }
-    var caption = "" { didSet { needsDisplay = true } }
-    var recommended = false { didSet { needsDisplay = true } }
-    var lifted = false { didSet { needsDisplay = true } }
-    var hot = false { didSet { needsDisplay = true } }
-    var tint = FDTheme.folders[0] { didSet { needsDisplay = true } }
-
-    static let w: CGFloat = 92
-    static let h: CGFloat = 150
-    /// 视图比牌面四周多出的留白：放光晕与顶部缎带
-    static let margin: CGFloat = 14
-
-    override func draw(_ dirtyRect: NSRect) {
-        let r = bounds.insetBy(dx: Self.margin, dy: Self.margin)
-        FDTarot.drawFace(in: r, index: index, title: title, caption: caption,
-                         recommended: recommended, hot: hot, lifted: lifted, tint: tint)
-    }
+/// 导图上的一个节点
+struct FDMapNode {
+    enum Kind { case root, category, sub, doc }
+    var kind: Kind
+    /// 唯一路径：类别名 / 类别/二级 / 类别/客户/文档类型；根牌为空
+    var key: String
+    var title: String
+    var caption: String
+    var tint: NSColor
+    var recommended: Bool
+    var parent: Int?
 }
 
-/// 猫下面的牌桌：几个选项就摆几张塔罗牌。点一张牌、或把文件拖到牌上 = 选它。
-final class FDSlotView: NSView {
-    var slots: [String] = []                    // 原始选项名（点选时用）
-    var stageTitle: String = "" { didSet { needsDisplay = true } }
-    var highlight: Int? { didSet { updateLift() } }
+/// 一张完整的导图：节点、分列、连线、当前高亮路线、底部两行说明
+struct FDMapModel {
+    var nodes: [FDMapNode] = []
+    var columns: [[Int]] = []
+    var edges: [(Int, Int)] = []
+    var route: [Int] = []
+    var routeText = ""
+    var reasonText = ""
+}
+
+/// 猫下面的牌桌：把「文件 → 类别 → 二级 → 文档类型」的推演画成一张思维导图。
+/// 拖动中可以顺着导图回到上游改走别的路线：拖到 / 点到哪张牌，就从那张牌继续往下。
+final class FDMapView: NSView {
+    var model = FDMapModel() { didSet { relayout() } }
+    private(set) var hover: Int?
+    var hot: Int? { didSet { needsDisplay = true } }
+    var onHover: ((Int?, Bool) -> Void)?
     var onPick: ((Int) -> Void)?
     var onDropPick: (([URL], Int) -> Void)?
     /// 豆包（办公模式）· 2026-12-11：右键整张牌桌 = 取消
     var onCancel: (() -> Void)?
 
-    override func rightMouseDown(with event: NSEvent) { onCancel?() }
+    static let nodeW: CGFloat = 124
+    static let nodeH: CGFloat = 30
+    static let rowGap: CGFloat = 7
+    static let rootW: CGFloat = 92
+    static let rootH: CGFloat = 150
+    static let colGap: CGFloat = 46
+    static let padX: CGFloat = 26
+    static let headerH: CGFloat = 38
+    static let bottomH: CGFloat = 42
+    static let liftRoom: CGFloat = 6
+    static let maxRows = 8
+    /// 拖入时牌抬起来的高度
+    static let lift: CGFloat = 4
 
-    private var cards: [FDCardView] = []
-    private var shadows: [CALayer] = []
-    private var captions: [String] = []
-    private var recommended: Int?
-    private var hover: Int?
+    /// 牌桌大小固定：四列（文件 / 类别 / 二级 / 文档类型），拖动途中换了类别也不会跳
+    static func panelSize() -> NSSize {
+        let rowsH = nodeH * CGFloat(maxRows) + rowGap * CGFloat(maxRows - 1)
+        let contentH = max(rowsH, rootH)
+        return NSSize(width: padX * 2 + rootW + nodeW * 3 + colGap * 3,
+                      height: headerH + liftRoom + contentH + bottomH)
+    }
+
+    private var frames: [NSRect] = []
     private var tracking: NSTrackingArea?
-    private var timer: Timer?
-
-    private struct Pose {
-        var rect: NSRect
-        var angle: CGFloat
-        var scale: CGFloat
-        var alpha: CGFloat
-        var lift: CGFloat      // 0 落桌 / 1 悬停 / 2 拖入
-    }
-    private var poses: [Pose] = []
-    private var from: [Pose] = []
-    private var to: [Pose] = []
-    private var delays: [TimeInterval] = []
-    private var tweenStart = Date.distantPast
-    private var tweenDur: TimeInterval = 0.14
+    private var pointerInside = false
+    private var lastPoint: NSPoint?
     private var tableCache: NSImage?
-    private var tableCacheKey = ""
-
-    static let gap: CGFloat = 12
-    static let pad: CGFloat = 20
-    static let bottomPad: CGFloat = 32
-    static let headerH: CGFloat = 36
-    static let liftRoom: CGFloat = 24          // 牌抬起来要占的位置
-    static let bobAmp: CGFloat = 3             // 浮动幅度：整点，起止都落在像素上，字不糊
-    static let bobHalf: TimeInterval = 2.0     // 浮上去要多久（来回 4 秒）
-    static let maxCols = 6
-    static let maxCards = 12
-
-    static func panelSize(for n: Int) -> NSSize {
-        let c = max(1, min(n, maxCards))
-        let cols = min(c, maxCols)
-        let rows = (c + cols - 1) / cols
-        return NSSize(width: pad * 2 + CGFloat(cols) * FDCardView.w + CGFloat(cols - 1) * gap,
-                      height: headerH + liftRoom + CGFloat(rows) * FDCardView.h
-                            + CGFloat(rows - 1) * gap + bottomPad)
-    }
+    private var relaying = false
 
     override var isOpaque: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func rightMouseDown(with event: NSEvent) { onCancel?() }
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window == nil {
-            timer?.invalidate(); timer = nil
-            stopFloat()
-        }
-    }
+    // MARK: 摆位
 
-    // MARK: 摆牌
-
-    /// 换选项。返回 true = 牌变了（要重新发牌）。
-    @discardableResult
-    func configure(slots: [String], titles: [String] = [], captions: [String] = [],
-                   recommended: Int? = nil, stageTitle: String) -> Bool {
-        self.slots = Array(slots.prefix(Self.maxCards))
-        hover = nil
-        highlight = nil
-        self.captions = captions
-        self.recommended = recommended
-        self.stageTitle = stageTitle
-
-        let names = (0..<self.slots.count).map { i in i < titles.count ? titles[i] : self.slots[i] }
-        let changed = cards.count != names.count || zip(cards, names).contains { pair in pair.0.title != pair.1 }
-        if changed {
-            timer?.invalidate(); timer = nil
-            stopFloat()
-            cards.forEach { $0.removeFromSuperview() }
-            shadows.forEach { $0.removeFromSuperlayer() }
-            wantsLayer = true
-            cards = (0..<names.count).map { i in
-                let c = FDCardView(frame: .zero)
-                c.index = i
-                c.title = names[i]
-                c.wantsLayer = true
-                c.alphaValue = 0
-                addSubview(c)
-                return c
+    private func relayout() {
+        let rowsH = Self.nodeH * CGFloat(Self.maxRows) + Self.rowGap * CGFloat(Self.maxRows - 1)
+        let contentH = max(rowsH, Self.rootH)
+        frames = Array(repeating: .zero, count: model.nodes.count)
+        for (c, col) in model.columns.enumerated() {
+            let n = col.count
+            guard n > 0 else { continue }
+            let total = CGFloat(n) * Self.nodeH + CGFloat(n - 1) * Self.rowGap
+            let top = Self.bottomH + (contentH + total) / 2
+            let x = c == 0 ? Self.padX
+                : Self.padX + Self.rootW + Self.colGap + CGFloat(c - 1) * (Self.nodeW + Self.colGap)
+            for (i, idx) in col.enumerated() where idx < frames.count {
+                let y = top - Self.nodeH - CGFloat(i) * (Self.nodeH + Self.rowGap)
+                frames[idx] = NSRect(x: x.rounded(), y: y.rounded(),
+                                     width: c == 0 ? Self.rootW : Self.nodeW,
+                                     height: c == 0 ? Self.rootH : Self.nodeH)
             }
-            shadows = (0..<names.count).map { _ in
-                let s = CALayer()
-                s.contents = FDTarot.shadowImage
-                s.contentsGravity = .resize
-                s.bounds = CGRect(x: 0, y: 0,
-                                  width: FDCardView.w + FDTarot.shadowMargin * 2,
-                                  height: FDCardView.h + FDTarot.shadowMargin * 2)
-                s.opacity = 0
-                layer?.insertSublayer(s, at: 0)
-                return s
-            }
-            poses = []
         }
-        for (i, c) in cards.enumerated() {
-            c.caption = i < captions.count ? captions[i] : ""
-            c.recommended = (i == recommended)
-            c.tint = FDTheme.folders[i % FDTheme.folders.count]
+        // 牌换了之后，鼠标底下那张可能已经不是同一张：重算一次，换了就通知外面
+        if !relaying, pointerInside, let p = lastPoint {
+            let h = index(at: p)
+            if h != hover {
+                relaying = true
+                hover = h
+                onHover?(h, true)
+                relaying = false
+            }
         }
         needsDisplay = true
-        return changed
-    }
-
-    /// 面板尺寸定好之后调用：牌变了就重新发牌，没变就原地浮动
-    func layout(animated: Bool) {
-        guard !cards.isEmpty else { return }
-        if animated || poses.count != cards.count { deal() } else { startFloat() }
-    }
-
-    /// 自检截图用：直接跳到动画终点
-    func finishAnimations() {
-        timer?.invalidate(); timer = nil
-        stopFloat()
-        guard poses.count == cards.count else { return }
-        for i in cards.indices {
-            poses[i] = to[i]
-            apply(i)
-        }
-    }
-
-    func setHover(_ i: Int?) {
-        hover = i
-        updateLift()
-    }
-
-    private func baseFrame(_ i: Int) -> NSRect {
-        let n = max(cards.count, 1)
-        let cols = min(n, Self.maxCols)
-        let rows = (n + cols - 1) / cols
-        let row = i / cols, col = i % cols
-        let inRow = min(cols, n - row * cols)
-        let rowW = CGFloat(inRow) * FDCardView.w + CGFloat(inRow - 1) * Self.gap
-        let x = (bounds.width - rowW) / 2 + CGFloat(col) * (FDCardView.w + Self.gap)
-        let y = Self.bottomPad + CGFloat(rows - 1 - row) * (FDCardView.h + Self.gap)
-        return NSRect(x: x.rounded(), y: y.rounded(), width: FDCardView.w, height: FDCardView.h)
-    }
-
-    /// 扇形：外侧的牌往外歪一点、坐低一点
-    private func fan(_ i: Int) -> (angle: CGFloat, dy: CGFloat) {
-        let n = cards.count
-        guard n > 1 else { return (0, 0) }
-        let d = CGFloat(i) - CGFloat(n - 1) / 2
-        return (-d * 0.035, -(d * d) * 1.3)
-    }
-
-    private func target(_ i: Int, lifted: Bool, hot: Bool) -> Pose {
-        var f = baseFrame(i)
-        let fn = fan(i)
-        f.origin.y += fn.dy
-        if lifted { f.origin.y += hot ? 14 : 9 }
-        return Pose(rect: f,
-                    angle: lifted ? 0 : fn.angle,
-                    scale: hot ? 1.08 : (lifted ? 1.045 : 1),
-                    alpha: 1,
-                    lift: hot ? 2 : (lifted ? 1 : 0))
-    }
-
-    /// 发牌：牌从上方轻轻落到各自的位置（不转、不翻面）
-    private func deal() {
-        stopFloat()
-        to = cards.indices.map { target($0, lifted: false, hot: false) }
-        from = to.map { p in
-            var q = p
-            q.rect.origin.y += 22
-            q.scale = 0.94
-            q.alpha = 0
-            return q
-        }
-        delays = cards.indices.map { Double($0) * 0.04 }
-        poses = from
-        tweenDur = 0.34
-        startTween()
-    }
-
-    private func updateLift() {
-        guard !cards.isEmpty else { return }
-        let focus = highlight ?? hover
-        let old = to
-        for (i, c) in cards.enumerated() {
-            c.lifted = (i == focus)
-            c.hot = (i == highlight)
-        }
-        to = cards.indices.map { target($0, lifted: $0 == focus, hot: $0 == highlight) }
-        // 只有抬起 / 放下的那两张牌要停掉浮动，其余的牌继续浮（不打断就不会跳）
-        if old.count == to.count {
-            for i in to.indices where old[i].lift != to[i].lift { stopFloat(i) }
-        } else {
-            stopFloat()
-        }
-        from = poses.count == cards.count ? poses : to
-        delays = Array(repeating: 0, count: cards.count)
-        tweenDur = 0.14
-        startTween()
-    }
-
-    private func startTween() {
-        tweenStart = Date()
-        timer?.invalidate()
-        tick()
-        let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] tt in
-            guard let self else { tt.invalidate(); return }
-            if self.tick() {
-                tt.invalidate(); self.timer = nil
-                self.startFloat()
-            }
-        }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
-    }
-
-    /// 落桌之后持续浮动：只做上下浮动，交给 CoreAnimation 按屏幕刷新率插值
-    /// （不转、不歪、不靠定时器逐帧改位置，所以不会闪）
-    private func startFloat() {
-        guard poses.count == cards.count else { return }
-        for i in cards.indices {
-            guard let layer = cards[i].layer, layer.animation(forKey: "bob") == nil else { continue }
-            let phase = Double(i % 5) * 0.6            // 相邻的牌错开，像一道慢慢推过去的波
-            let base = layer.position.y
-            let bob = CABasicAnimation(keyPath: "position.y")
-            bob.fromValue = base
-            bob.toValue = base + Self.bobAmp
-            bob.duration = Self.bobHalf
-            bob.autoreverses = true
-            bob.repeatCount = .infinity
-            bob.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            bob.timeOffset = phase
-            layer.add(bob, forKey: "bob")
-            if i < shadows.count, shadows[i].animation(forKey: "bob") == nil {
-                let s = shadows[i]
-                let fade = CABasicAnimation(keyPath: "opacity")
-                fade.fromValue = s.opacity
-                fade.toValue = s.opacity * 0.8        // 牌浮高一点，影子淡一点
-                fade.duration = Self.bobHalf
-                fade.autoreverses = true
-                fade.repeatCount = .infinity
-                fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                fade.timeOffset = phase
-                s.add(fade, forKey: "bob")
-            }
-        }
-    }
-
-    private func stopFloat() { for i in cards.indices { stopFloat(i) } }
-
-    private func stopFloat(_ i: Int) {
-        cards[i].layer?.removeAnimation(forKey: "bob")
-        if i < shadows.count { shadows[i].removeAnimation(forKey: "bob") }
-    }
-
-    /// 自检用：各张牌此刻的浮动偏移（动画实际生效的值）
-    func debugBobOffsets() -> [CGFloat] {
-        cards.compactMap { c in
-            guard let l = c.layer, let p = l.presentation() else { return nil }
-            return p.position.y - l.position.y
-        }
-    }
-
-    @discardableResult
-    private func tick() -> Bool {
-        guard poses.count == cards.count else { return true }
-        let now = Date().timeIntervalSince(tweenStart)
-        var done = true
-        for i in cards.indices {
-            let t = max(0, min(1, (now - delays[i]) / tweenDur))
-            if t < 1 { done = false }
-            let e = 1 - pow(1 - t, 3)
-            let a = from[i], b = to[i]
-            poses[i] = Pose(
-                rect: NSRect(x: a.rect.minX + (b.rect.minX - a.rect.minX) * e,
-                             y: a.rect.minY + (b.rect.minY - a.rect.minY) * e,
-                             width: a.rect.width + (b.rect.width - a.rect.width) * e,
-                             height: a.rect.height + (b.rect.height - a.rect.height) * e),
-                angle: a.angle + (b.angle - a.angle) * e,
-                scale: a.scale + (b.scale - a.scale) * e,
-                alpha: a.alpha + (b.alpha - a.alpha) * e,
-                lift: a.lift + (b.lift - a.lift) * e)
-            apply(i)
-        }
-        return done
-    }
-
-    private func apply(_ i: Int) {
-        let p = poses[i], c = cards[i]
-        let m = FDCardView.margin
-        c.frame = p.rect.insetBy(dx: -m, dy: -m)
-
-        // 静态姿态：只有扇形的角度和缩放；上下浮动由 startFloat() 的动画负责
-        var m3 = CATransform3DIdentity
-        m3 = CATransform3DRotate(m3, p.angle, 0, 0, 1)
-        m3 = CATransform3DScale(m3, p.scale, p.scale, 1)
-        c.layer?.transform = m3
-        c.alphaValue = p.alpha
-
-        // 落在桌布上的影子：不跟着牌上下浮动；牌抬得越高，影子越远、越淡
-        if i < shadows.count {
-            let rest = baseFrame(i).minY + fan(i).dy
-            let hh = min(max(0, 5 + (p.rect.minY - rest)), 60)
-            let shrink = 0.95 + hh * 0.003
-            let s = shadows[i]
-            s.position = CGPoint(x: p.rect.midX, y: p.rect.midY - 4 - hh * 0.55)
-            s.transform = CATransform3DMakeAffineTransform(
-                CGAffineTransform(rotationAngle: p.angle)
-                    .scaledBy(x: p.scale * shrink, y: p.scale * shrink * 0.93))
-            s.opacity = Float(p.alpha * max(0.2, 0.75 - hh * 0.009))
-        }
-    }
-
-    // MARK: 画牌桌
-
-    override func draw(_ dirtyRect: NSRect) {
-        let key = "\(Int(bounds.width))x\(Int(bounds.height))|\(stageTitle)"
-        if tableCache == nil || key != tableCacheKey {
-            tableCache = FDTarot.tableImage(size: bounds.size, title: stageTitle,
-                                            hint: "点一张牌，或把文件拖到牌上")
-            tableCacheKey = key
-        }
-        tableCache?.draw(in: bounds)
     }
 
     private func index(at p: NSPoint) -> Int? {
-        for i in cards.indices where baseFrame(i).contains(p) { return i }
+        for i in frames.indices where frames[i].insetBy(dx: -3, dy: -3).contains(p) { return i }
         return nil
+    }
+
+    // MARK: 画
+
+    override func draw(_ dirtyRect: NSRect) {
+        if tableCache == nil {
+            tableCache = FDTarot.tableImage(size: bounds.size,
+                                            title: "推演归类 · 顺着牌走，可以改走别的路",
+                                            hint: "拖到一张牌上 · 右键取消")
+        }
+        tableCache?.draw(in: bounds)
+        guard frames.count == model.nodes.count else { return }
+
+        // 连线：路线上的发亮，其余的压暗
+        let route = Set(model.route)
+        for (a, b) in model.edges where a < frames.count && b < frames.count {
+            let state: FDTarot.BranchState = b == hot ? .hot
+                : (route.contains(a) && route.contains(b) ? .route : .dim)
+            FDTarot.drawBranch(from: NSPoint(x: frames[a].maxX - 1, y: frames[a].midY),
+                               to: NSPoint(x: frames[b].minX + 1, y: frames[b].midY), state: state)
+        }
+
+        // 画牌顺序：普通 → 推荐 → 路线上 → 悬停 → 拖入
+        func rank(_ i: Int) -> Int {
+            if i == hot { return 4 }
+            if i == hover { return 3 }
+            if route.contains(i) { return 2 }
+            if model.nodes[i].recommended { return 1 }
+            return 0
+        }
+        for i in model.nodes.indices.sorted(by: { rank($0) < rank($1) }) {
+            let n = model.nodes[i]
+            var f = frames[i]
+            if i == hot { f.origin.y += Self.lift }
+            if n.kind == .root {
+                let (t, sz) = FDTarot.fitted(n.title, sizes: [11.5, 10.5, 10, 9.5], bold: true,
+                                             width: Self.rootW - 28, maxLines: 2)
+                FDTarot.drawFace(in: f, index: 0, title: t,
+                                 caption: i == hot ? "松手放这里" : n.caption,
+                                 recommended: false, hot: i == hot, lifted: i == hover, tint: n.tint,
+                                 titleSize: sz)
+            } else {
+                FDTarot.drawPlaque(in: f, title: n.title, recommended: n.recommended,
+                                   hot: i == hot, onRoute: route.contains(i), tint: n.tint)
+            }
+        }
+
+        // 底部：当前路线 + 判断依据
+        let ps = NSMutableParagraphStyle()
+        ps.lineBreakMode = .byTruncatingTail
+        let w = bounds.width - 60
+        NSAttributedString(string: model.routeText, attributes: [
+            .font: FDTarot.serif(11.5, bold: true), .foregroundColor: FDTarot.goldHi,
+            .paragraphStyle: ps, .shadow: FDTarot.textShadow
+        ]).draw(with: NSRect(x: bounds.minX + 30, y: bounds.minY + 24, width: w, height: 16),
+                options: [.usesLineFragmentOrigin])
+        NSAttributedString(string: model.reasonText, attributes: [
+            .font: FDTarot.serif(10), .foregroundColor: FDTarot.goldHi.withAlphaComponent(0.9),
+            .paragraphStyle: ps, .shadow: FDTarot.textShadow
+        ]).draw(with: NSRect(x: bounds.minX + 30, y: bounds.minY + 11, width: w, height: 14),
+                options: [.usesLineFragmentOrigin])
     }
 
     // MARK: 悬停
@@ -1085,36 +891,80 @@ final class FDSlotView: NSView {
         tracking = ta
     }
 
+    private func track(_ p: NSPoint, dragging: Bool) {
+        lastPoint = p
+        pointerInside = bounds.contains(p)
+        let i = index(at: p)
+        if dragging { hot = i }
+        guard i != hover else { return }
+        hover = i
+        needsDisplay = true
+        onHover?(i, pointerInside)
+    }
+
     override func mouseMoved(with event: NSEvent) {
-        let i = index(at: convert(event.locationInWindow, from: nil))
-        if i != hover { hover = i; updateLift() }
+        track(convert(event.locationInWindow, from: nil), dragging: false)
     }
 
     override func mouseExited(with event: NSEvent) {
-        if hover != nil { hover = nil; updateLift() }
+        pointerInside = false
+        hot = nil
+        guard hover != nil else { return }
+        hover = nil
+        needsDisplay = true
+        onHover?(nil, false)
+    }
+
+    /// 重新摆桌：上一次留下的悬停 / 拖入状态作废
+    func resetPointer() {
+        pointerInside = false
+        lastPoint = nil
+        hover = nil
+        hot = nil
+        needsDisplay = true
+    }
+
+    /// 自检截图用：直接指定悬停的节点
+    func debugHover(_ i: Int?) {
+        pointerInside = true
+        hover = i
+        needsDisplay = true
+        onHover?(i, true)
     }
 
     // MARK: 拖放
 
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        let i = index(at: convert(sender.draggingLocation, from: nil))
-        if i != highlight { highlight = i }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        track(convert(sender.draggingLocation, from: nil), dragging: true)
         return .copy
     }
-    override func draggingExited(_ sender: NSDraggingInfo?) {
-        highlight = nil
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        track(convert(sender.draggingLocation, from: nil), dragging: true)
+        return .copy
     }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        pointerInside = false
+        hot = nil
+        guard hover != nil else { return }
+        hover = nil
+        needsDisplay = true
+        onHover?(nil, false)
+    }
+
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        defer { highlight = nil }
+        defer { hot = nil }
         guard let urls = sender.draggingPasteboard.readObjects(
                 forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
               !urls.isEmpty else { return false }
-        let idx = index(at: convert(sender.draggingLocation, from: nil)) ?? 0
-        guard idx < slots.count else { return false }
+        // 落在空白处或文件牌上 = 不处理，让系统把文件弹回去
+        guard let idx = index(at: convert(sender.draggingLocation, from: nil)),
+              idx < model.nodes.count, model.nodes[idx].kind != .root else { return false }
         onDropPick?(urls, idx)
         return true
     }
+
     override func mouseUp(with event: NSEvent) {
         if let i = index(at: convert(event.locationInWindow, from: nil)) { onPick?(i) }
     }
@@ -1281,7 +1131,8 @@ final class FDController {
     static let shared = FDController()
 
     private var panel: NSPanel?
-    private var slotView: FDSlotView?
+    private var mapView: FDMapView?
+    private var mapModel = FDMapModel()
     private var pending: [URL] = []
     private var hideAt: Date?
     /// 豆包（办公模式）· 2026-12-11：归宿没把握、牌摆出来等用户补充；此时松手后的自动收牌要停住
@@ -1313,10 +1164,14 @@ final class FDController {
 
     // MARK: 面板
 
-    private enum Stage { case category, detail(String) }
-    private var stage: Stage = .category
     private var lastFileName: String?
     private var lastContent: String?
+    /// 导图上「改走哪条路」：点选 / 悬停记住的类别与客户
+    private var chosenCat: String?
+    private var chosenSub: String?
+    private var hoverCat: String?
+    private var hoverSub: String?
+    private var hoverIdx: Int?
 
     func present(for fileName: String?, pending urls: [URL] = []) {
         let key = (fileName ?? "") + "|" + urls.map { $0.lastPathComponent }.joined()
@@ -1328,14 +1183,16 @@ final class FDController {
         pending = urls
 
         if panel == nil { buildPanel() }
-        guard let panel, let view = slotView else { return }
+        guard let panel else { return }
         lastFileName = fileName
-        let changed = applyStage(to: view)
+        chosenCat = nil; chosenSub = nil
+        hoverCat = nil; hoverSub = nil; hoverIdx = nil
+        mapView?.resetPointer()
+        refreshMap()
         placePanel()
-        view.layout(animated: changed)
         panel.orderFrontRegardless()
         hideAt = Date().addingTimeInterval(25)
-        FD.log("展示卡牌：\(view.slots.joined(separator: ", "))")
+        FD.log("展示归类导图：\(mapModel.routeText)")
     }
 
     func dismiss() {
@@ -1344,7 +1201,8 @@ final class FDController {
         dragged = []
         hideAt = nil
         lastKey = ""
-        stage = .category
+        chosenCat = nil; chosenSub = nil
+        hoverCat = nil; hoverSub = nil; hoverIdx = nil
         awaitingChoice = false
         awaitingAt = nil
     }
@@ -1358,7 +1216,7 @@ final class FDController {
     }
 
     private func buildPanel() {
-        let size = FDSlotView.panelSize(for: FDLayout.categories.count)
+        let size = FDMapView.panelSize()
         let p = NSPanel(contentRect: NSRect(origin: .zero, size: size),
                         styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: false)
@@ -1368,68 +1226,22 @@ final class FDController {
         p.hasShadow = true
         p.acceptsMouseMovedEvents = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let v = FDSlotView(frame: NSRect(origin: .zero, size: size))
+        let v = FDMapView(frame: NSRect(origin: .zero, size: size))
         v.wantsLayer = true
         v.registerForDraggedTypes([.fileURL])
-        v.onPick = { [weak self] i in self?.pick(i) }
-        v.onDropPick = { [weak self] urls, i in
-            self?.dragged = urls
-            self?.pick(i)
-        }
+        v.onHover = { [weak self] i, inside in self?.mapHover(i, inside: inside) }
+        v.onPick = { [weak self] i in self?.choose(i) }
+        v.onDropPick = { [weak self] urls, i in self?.choose(i, urls: urls) }
         v.onCancel = { [weak self] in self?.cancelChoice() }
         p.contentView = v
         panel = p
-        slotView = v
-    }
-
-    /// 按当前阶段摆牌。返回 true = 牌换了（要重新发牌）。
-    @discardableResult
-    private func applyStage(to v: FDSlotView) -> Bool {
-        let name = lastFileName ?? ""
-        let matched = FDMatcher.shared.decide(name, content: lastContent).client
-        let plan = FDOrganize.plan(fileName: name, content: lastContent, clientMatched: matched)
-        // AI 有结论且类别合法就以它为准
-        let ai = lastVerdict.flatMap { FDLayout.dir(for: $0.category) != nil ? $0 : nil }
-        let planCat = ai?.category ?? plan.category
-        let planSub = ai.map { $0.target } ?? plan.sub
-
-        var slots: [String] = []
-        var titles: [String] = []
-        var caps: [String] = []
-        var rec: Int?
-        var title = ""
-        switch stage {
-        case .category:
-            slots = FDLayout.categories.map { $0.name }
-            titles = slots
-            caps = FDLayout.categories.map { $0.dir.lastPathComponent }
-            rec = slots.firstIndex(of: planCat)
-            if let r = rec, !planSub.isEmpty {
-                caps[r] = "→ " + FD.display((planSub as NSString).pathComponents.first ?? planSub)
-            }
-            title = "这一步：放哪一类"
-        case .detail(let cat):
-            slots = FDOrganize.subCandidates(category: cat, fileName: lastFileName, content: lastContent)
-            if cat == "客户资料" {
-                let dt = FDOrganize.docType(name, content: lastContent)
-                titles = slots.map { FD.display($0) }
-                caps = slots.map { _ in "→ \(dt)" }
-                let best = planCat == cat ? ((planSub as NSString).pathComponents.first ?? planSub) : nil
-                rec = best.flatMap { slots.firstIndex(of: $0) } ?? (slots.isEmpty ? nil : 0)
-            } else {
-                titles = slots
-                rec = slots.isEmpty ? nil : 0
-            }
-            title = "\(cat) · 再选一层"
-        }
-        return v.configure(slots: slots, titles: titles, captions: caps,
-                           recommended: rec, stageTitle: title)
+        mapView = v
     }
 
     /// 牌桌摆在猫正下方，放不下就翻到猫上面
     private func placePanel() {
-        guard let panel, let view = slotView else { return }
-        let size = FDSlotView.panelSize(for: view.slots.count)
+        guard let panel else { return }
+        let size = FDMapView.panelSize()
         let anchor = anchorProvider?() ?? NSRect(x: 400, y: 400, width: 200, height: 200)
         var x = anchor.midX - size.width / 2
         var y = anchor.minY - size.height - 12
@@ -1442,76 +1254,287 @@ final class FDController {
         panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
     }
 
-    private func showStage() {
-        guard let v = slotView else { return }
-        let changed = applyStage(to: v)
-        placePanel()
-        v.layout(animated: changed)
+    private func refreshMap() {
+        guard let v = mapView else { return }
+        let m = buildMap()
+        mapModel = m
+        v.model = m
     }
 
-    /// 自检截图：把牌摆出来（不碰真实文件）。stage 0 = 类别，1 = 客户那一层
-    // 豆包（办公模式）· 2026-12-11：wait 用来截发牌途中的画面（默认 0.4 秒 / 动画 1 秒）
-    func debugCards(to path: String, stage want: Int, hover: Int? = nil,
-                    drag: Int? = nil, animated: Bool = false, wait: TimeInterval? = nil) {
-        if panel == nil { buildPanel() }
-        guard let view = slotView, let panel else { return }
-        lastFileName = "SC139_低温起振失败分析.pdf"
-        stage = want == 1 ? .detail("客户资料") : .category
-        let changed = applyStage(to: view)
-        placePanel()
-        view.layout(animated: changed)
-        if !animated { view.finishAnimations() }
-        if let h = hover {
-            view.setHover(h)
-            if !animated { view.finishAnimations() }
-        }
-        if let d = drag {
-            view.highlight = d
-            if !animated { view.finishAnimations() }
-        }
-        panel.orderFrontRegardless()
-        RunLoop.main.run(until: Date().addingTimeInterval(wait ?? (animated ? 1.0 : 0.4)))
-        if animated {
-            print("浮动偏移：" + view.debugBobOffsets().map { String(format: "%.2f", $0) }
-                    .joined(separator: " "))
-        }
-        snapshotSlots(to: path)
-        print("卡牌：\(view.slots.count) 张")
+    // MARK: 推演
+
+    /// 这次判断的推荐路线：规则 + AI 复核
+    private struct Route {
+        var category = ""
+        var subFull = ""        // 完整二级（客户资料是「客户/文档类型」）
+        var sub = ""            // 二级第一段（客户名 / 主题）
+        var doc = ""            // 文档类型
+        var planSub = ""        // 规则给的二级，学惯用
+        var reason = ""
+        var clear = false
+        var viaAI = false
+        var aliasKey: String?
+        var nameHits: [String] = []
+        var contentHits: [String] = []
     }
 
-    /// 点一张牌
-    func pick(_ i: Int) {
-        guard let v = slotView, i < v.slots.count else { return }
-        let name = v.slots[i]
-        switch stage {
-        case .category:
-            stage = .detail(name)
-            showStage()
-            FD.log("选了类别 \(name)")
-        case .detail(let cat):
-            guard let base = FDLayout.dir(for: cat) else { return }
-            // 客户资料再往下按文档类型归纳一层
-            let dir = cat == "客户资料"
-                ? base.appendingPathComponent(name)
-                      .appendingPathComponent(FDOrganize.docType(lastFileName ?? "", content: lastContent))
-                : base.appendingPathComponent(name)
-            let urls = dragged.isEmpty ? pending : dragged
-            guard !urls.isEmpty else { return }
-            if let f = urls.first(where: { !FD.isSkin($0) }) {
-                FDLearn.record(fileName: FDTags.plainName(f.lastPathComponent),
-                               suggested: lastVerdict.map { "\($0.category)/\($0.target)" } ?? lastPlanLabel,
-                               chosen: "\(cat)/\(name)",
-                               via: "manual")
+    private func currentRoute(name: String) -> Route {
+        let decision = FDMatcher.shared.decide(name, content: lastContent)
+        let plan = FDOrganize.plan(fileName: name, content: lastContent, clientMatched: decision.client)
+        let ai = lastVerdict.flatMap { v -> FDLLM.Verdict? in
+            (FDLayout.dir(for: v.category) != nil && !v.target.isEmpty && v.confidence != "low") ? v : nil
+        }
+        var r = Route()
+        r.category = plan.category
+        r.subFull = plan.sub
+        r.planSub = plan.sub
+        r.reason = plan.reason
+        r.doc = FDOrganize.docType(name, content: lastContent)
+        r.aliasKey = decision.aliasKey
+        r.nameHits = decision.nameHits
+        r.contentHits = decision.contentHits
+        if let v = ai {
+            r.category = v.category
+            r.subFull = v.category == "客户资料" ? "\(v.target)/\(r.doc)" : v.target
+            r.viaAI = true
+        }
+        if FDLayout.dir(for: r.category) == nil {
+            r.category = plan.category
+            r.subFull = plan.sub
+            r.viaAI = false
+        }
+        r.sub = (r.subFull as NSString).pathComponents.first ?? r.subFull
+        // 归宿明不明确？不明确就摆导图让用户补充，不无脑存放。
+        // 明确 = 学过 / 命中关键词 / 客户认得很准 / AI 很确定或与规则同向；「没匹配到客户」这种兜底一律算不明确。
+        let explicit = plan.reason.hasPrefix("你以前这么归过")
+            || plan.reason.hasPrefix("命中")
+            || (plan.reason.hasPrefix("客户") && decision.confidence == "强")
+        r.clear = ai != nil ? (ai!.confidence == "high" || ai!.category == plan.category) : explicit
+        return r
+    }
+
+    /// 把推演摆成一张导图：文件 → 类别 → 二级 →（客户资料）文档类型
+    private func buildMap() -> FDMapModel {
+        var m = FDMapModel()
+        let name = lastFileName ?? ""
+        let r = currentRoute(name: name)
+        let tints = FDTheme.folders
+        func isClient(_ cat: String) -> Bool { cat == "客户资料" }
+
+        // 根牌：文件本身，带上文件名里找到的线索
+        let clue: String
+        if let k = r.aliasKey { clue = "别名「\(k)」" }
+        else if let k = r.nameHits.first { clue = "命中「\(k)」" }
+        else if let k = r.contentHits.first { clue = "正文「\(k)」" }
+        else { clue = "没有线索" }
+        let stem = (name as NSString).deletingPathExtension
+        m.nodes.append(FDMapNode(kind: .root, key: "", title: name.isEmpty ? "文件" : (stem.isEmpty ? name : stem),
+                                 caption: clue, tint: tints[0], recommended: false, parent: nil))
+
+        // 第一层：五大类
+        var catIdx: [String: Int] = [:]
+        var catCol: [Int] = []
+        for (i, c) in FDLayout.categories.enumerated() {
+            catIdx[c.name] = m.nodes.count
+            catCol.append(m.nodes.count)
+            m.nodes.append(FDMapNode(kind: .category, key: c.name, title: c.name, caption: "",
+                                     tint: tints[i % tints.count], recommended: c.name == r.category,
+                                     parent: 0))
+        }
+
+        // 第二层：只看「正聚焦」的那一类。悬停 / 点选别的类别，导图就从那一类继续往下长
+        var focusCat = hoverCat ?? chosenCat ?? r.category
+        if catIdx[focusCat] == nil { focusCat = r.category }
+        if catIdx[focusCat] == nil { focusCat = FDLayout.categories.first?.name ?? "" }
+        let fci = catIdx[focusCat] ?? 0
+        let subs = Array(FDOrganize.subCandidates(category: focusCat, fileName: lastFileName,
+                                                  content: lastContent).prefix(FDMapView.maxRows))
+        let recSub = (focusCat == r.category && subs.contains(r.sub)) ? r.sub : (subs.first ?? "")
+        var subIdx: [String: Int] = [:]
+        var subCol: [Int] = []
+        for (i, s) in subs.enumerated() {
+            subIdx[s] = m.nodes.count
+            subCol.append(m.nodes.count)
+            m.nodes.append(FDMapNode(kind: .sub, key: "\(focusCat)/\(s)",
+                                     title: isClient(focusCat) ? FD.display(s) : s, caption: "",
+                                     tint: tints[(i + 2) % tints.count], recommended: s == recSub,
+                                     parent: fci))
+        }
+
+        // 第三层：客户资料再按文档类型分
+        var docIdx: [String: Int] = [:]
+        var docCol: [Int] = []
+        if isClient(focusCat), !subs.isEmpty {
+            let want = hoverSub ?? chosenSub ?? (focusCat == r.category ? r.sub : "")
+            let focusSub = subIdx[want] != nil ? want : subs[0]
+            for (i, t) in FDOrganize.docTypes.enumerated() {
+                docIdx[t] = m.nodes.count
+                docCol.append(m.nodes.count)
+                m.nodes.append(FDMapNode(kind: .doc, key: "\(focusCat)/\(focusSub)/\(t)", title: t,
+                                         caption: "", tint: tints[(i + 4) % tints.count],
+                                         recommended: t == r.doc, parent: subIdx[focusSub]))
             }
-            dismiss()
-            commit(urls, to: dir, label: "\(cat)/\(name)", source: "手动")
+        }
+
+        m.columns = [[0], catCol, subCol, docCol]
+        for (i, n) in m.nodes.enumerated() where n.parent != nil { m.edges.append((n.parent!, i)) }
+
+        // 当前高亮路线：鼠标在哪张牌上就指到哪张；没悬停就按「已选 / 推荐」
+        func path(_ i: Int) -> [Int] {
+            var p = [i], j = i
+            while let par = m.nodes[j].parent { p.insert(par, at: 0); j = par }
+            return p
+        }
+        func label(_ p: [Int]) -> String {
+            p.dropFirst().map { m.nodes[$0].title }.joined(separator: " → ")
+        }
+        var hi: Int?
+        if let h = hoverIdx, h < m.nodes.count {
+            hi = h
+            m.route = path(h)
+        } else if focusCat == r.category, let rs = subIdx[r.sub] {
+            m.route = [0, fci, rs] + (docIdx[r.doc].map { [$0] } ?? [])
+        } else {
+            m.route = [0, fci] + (subCol.first.map { [$0] } ?? []) + (docIdx[r.doc].map { [$0] } ?? [])
+        }
+
+        let dragging = mapView?.hot != nil
+        if let h = hi {
+            let n = m.nodes[h]
+            switch n.kind {
+            case .root:
+                m.routeText = dragging ? "松手不处理 · 文件留在原处" : "推荐路线：" + label(m.route)
+            case .category:
+                let verb = dragging ? "松手改走" : "改走"
+                m.routeText = n.key == r.category
+                    ? "推荐「\(n.title)」· 往右再选一层"
+                    : "\(verb)「\(n.title)」· 往右再选一层"
+            case .sub, .doc:
+                let parts = n.key.split(separator: "/").map(String.init)
+                var dest = parts.enumerated().map { i, s in
+                    (i == 1 && isClient(parts[0])) ? FD.display(s) : s
+                }
+                if n.kind == .sub, parts.count == 2, isClient(parts[0]) { dest.append(r.doc) }
+                m.routeText = (dragging ? "松手归档 → " : "归档到 → ") + dest.joined(separator: "/")
+            }
+        } else {
+            m.routeText = (focusCat == r.category ? "推荐路线：" : "改走：") + label(m.route)
+        }
+
+        var why = "依据：\(r.reason)"
+        if r.viaAI, let v = lastVerdict {
+            why += " · AI 复核 \(v.category)/\(v.target)（\(v.confidence)）"
+        }
+        if !r.clear { why += " · 没把握：落在猫身上会先问你" }
+        m.reasonText = why
+        return m
+    }
+
+    /// 鼠标移到哪张牌上：导图跟着改路线（离开牌桌才回到「已选 / 推荐」）
+    private func mapHover(_ i: Int?, inside: Bool) {
+        hoverIdx = i
+        if !inside {
+            hoverCat = nil
+            hoverSub = nil
+        } else if let i, i < mapModel.nodes.count {
+            let n = mapModel.nodes[i]
+            if n.kind == .category { hoverCat = n.key; hoverSub = nil }
+            else if n.kind == .sub { hoverSub = n.key.split(separator: "/").last.map(String.init) }
+        }
+        refreshMap()
+    }
+
+    /// 点一张牌 / 把文件拖到一张牌上
+    private func choose(_ i: Int, urls: [URL]? = nil) {
+        guard i < mapModel.nodes.count else { return }
+        if let urls { dragged = urls.filter { !FD.isSkin($0) } }
+        let files = dragged.isEmpty ? pending : dragged
+        let n = mapModel.nodes[i]
+        switch n.kind {
+        case .root:
+            return
+        case .category:
+            // 上游节点：整条路线改从这一类往下走，文件先不落盘
+            chosenCat = n.key
+            chosenSub = nil
+            hoverCat = nil; hoverSub = nil; hoverIdx = nil
+            if !files.isEmpty { beginAwait() }
+            refreshMap()
+            toast?("改走「\(n.key)」· 往右再选一层")
+            FD.log("改走类别 \(n.key)")
+        case .sub:
+            let parts = n.key.split(separator: "/").map(String.init)
+            guard parts.count == 2 else { return }
+            // 客户牌：文档类型按推荐的那张走
+            fileAlongRoute(files, cat: parts[0], sub: parts[1],
+                           doc: parts[0] == "客户资料"
+                               ? FDOrganize.docType(lastFileName ?? "", content: lastContent) : nil)
+        case .doc:
+            let parts = n.key.split(separator: "/").map(String.init)
+            guard parts.count == 3 else { return }
+            fileAlongRoute(files, cat: parts[0], sub: parts[1], doc: parts[2])
         }
     }
 
-    func snapshotSlots(to path: String) {
+    /// 路线走到底：归档
+    private func fileAlongRoute(_ files: [URL], cat: String, sub: String, doc: String?) {
+        guard !files.isEmpty, let base = FDLayout.dir(for: cat) else { return }
+        var dir = base.appendingPathComponent(sub)
+        var label = "\(cat)/\(sub)"
+        if let doc, !doc.isEmpty {
+            dir = dir.appendingPathComponent(doc)
+            label += "/\(doc)"
+        }
+        if let f = files.first(where: { !FD.isSkin($0) }) {
+            FDLearn.record(fileName: FDTags.plainName(f.lastPathComponent),
+                           suggested: lastVerdict.map { "\($0.category)/\($0.target)" } ?? lastPlanLabel,
+                           chosen: label, via: "manual")
+        }
+        dismiss()
+        commit(files, to: dir, label: label, source: "手动")
+    }
+
+    /// 正在等用户把路线走完：两分钟没动静就当没发生，文件留在原处
+    private func beginAwait() {
+        awaitingChoice = true
+        let stamp = Date()
+        awaitingAt = stamp
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in
+            guard let self, self.awaitingChoice, self.awaitingAt == stamp else { return }
+            self.dismiss()
+            self.toast?("没选就先不归了，文件还在原处")
+        }
+    }
+
+    /// 自检截图：把导图摆出来（不碰真实文件）
+    func debugMap(to path: String, focus: String?, hoverKey: String?, hotKey: String?) {
+        if panel == nil { buildPanel() }
+        guard let view = mapView, let panel else { return }
+        lastFileName = "SC139_低温起振失败分析.pdf"
+        lastContent = nil
+        chosenCat = focus
+        refreshMap()
+        placePanel()
+        panel.orderFrontRegardless()
+        let find: (String) -> Int? = { k in
+            self.mapModel.nodes.firstIndex(where: { $0.key == k || $0.title == k })
+        }
+        if let k = hoverKey, let i = find(k) {
+            view.debugHover(i)
+        }
+        if let k = hotKey, let i = find(k) {
+            view.debugHover(i)      // 拖到一张牌上时悬停也在它上面：路线文字跟着它走
+            view.hot = find(k) ?? i
+            refreshMap()
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        snapshotMap(to: path)
+        print("导图：\(mapModel.nodes.count) 个节点，\(mapModel.edges.count) 条连线")
+    }
+
+    func snapshotMap(to path: String) {
         guard let v = panel?.contentView, v.bounds.width > 0, v.bounds.height > 0 else { return }
         v.wantsLayer = true
-        // 连着图层的旋转 / 缩放一起画出来（cacheDisplay 画不出变换）
         let scale: CGFloat = 2
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil,
                                          pixelsWide: Int(v.bounds.width * scale),
@@ -1528,7 +1551,7 @@ final class FDController {
         NSGraphicsContext.restoreGraphicsState()
         if let d = rep.representation(using: .png, properties: [:]) {
             try? d.write(to: URL(fileURLWithPath: path))
-            FD.log("卡牌快照 → \(path)")
+            FD.log("导图快照 → \(path)")
         }
     }
 
@@ -1536,70 +1559,32 @@ final class FDController {
     func commitToTop(_ urls: [URL]) {
         let files = urls.filter { !FD.isSkin($0) }
         guard let first = files.first else { return }
-        let content = lastContent
         let firstName = FDTags.plainName(first.lastPathComponent)
-        let decision = FDMatcher.shared.decide(firstName, content: content)
-        let matched = decision.client
-        let plan = FDOrganize.plan(fileName: firstName, content: content,
-                                   clientMatched: matched)
-        var category = plan.category
-        var sub = plan.sub
-
-        // AI 有结论且类别合法，就以它为准
-        let ai = lastVerdict.flatMap { v -> FDLLM.Verdict? in
-            (FDLayout.dir(for: v.category) != nil && !v.target.isEmpty && v.confidence != "low") ? v : nil
-        }
-        if let v = ai {
-            category = v.category
-            sub = v.target
-            if v.category == "客户资料" {
-                sub = "\(v.target)/\(FDOrganize.docType(firstName, content: content))"
-            }
-        }
-        guard let base = FDLayout.dir(for: category) else { return }
-
-        // 豆包（办公模式）· 2026-12-11：归宿明不明确？不明确就摆牌让用户补充，不无脑存放。
-        // 明确 = 学过 / 命中关键词 / 客户认得很准 / AI 很确定或与规则同向；「没匹配到客户」这种兜底一律算不明确。
-        let explicit = plan.reason.hasPrefix("你以前这么归过")
-            || plan.reason.hasPrefix("命中")
-            || (plan.reason.hasPrefix("客户") && decision.confidence == "强")
-        let clear: Bool
-        if let v = ai {
-            clear = v.confidence == "high" || v.category == plan.category
-        } else {
-            clear = explicit
-        }
-        guard clear else {
-            askWhere(files, name: firstName, guess: "\(category)/\(sub)", reason: plan.reason)
+        let r = currentRoute(name: firstName)
+        guard let base = FDLayout.dir(for: r.category) else { return }
+        guard r.clear else {
+            askWhere(files, name: firstName, guess: "\(r.category)/\(r.subFull)", reason: r.reason)
             return
         }
 
-        let dir = base.appendingPathComponent(sub)
+        let dir = base.appendingPathComponent(r.subFull)
         FDLearn.record(fileName: firstName,
-                       suggested: lastPlanLabel.isEmpty ? plan.sub : lastPlanLabel,
-                       chosen: "\(category)/\(sub)",
+                       suggested: lastPlanLabel.isEmpty ? r.planSub : lastPlanLabel,
+                       chosen: "\(r.category)/\(r.subFull)",
                        via: lastVerdict == nil ? "rule" : "llm")
         dismiss()
-        commit(files, to: dir, label: "\(category)/\(sub)",
+        commit(files, to: dir, label: "\(r.category)/\(r.subFull)",
                source: lastVerdict == nil ? "规则" : "AI")
     }
 
-    /// 归宿没把握：把牌摆出来，等用户点一张；两分钟没点就当没发生，文件留在原处
+    /// 归宿没把握：把导图摆出来，等用户把路线走完；两分钟没动静就当没发生，文件留在原处
     private func askWhere(_ files: [URL], name: String, guess: String, reason: String) {
-        stage = .category
         dragged = files
-        awaitingChoice = true
-        let stamp = Date()
-        awaitingAt = stamp
+        beginAwait()
         present(for: name, pending: files)
-        thought.enqueue(["→ 没把握（\(reason)），先不归档，点一张牌告诉我放哪"])
+        thought.enqueue(["→ 没把握（\(reason)），先不归档，顺着导图选一条路"])
         toast?("没把握 · 帮我选一下放哪（右键取消）")
         FD.log("归宿不明确，改为询问：\(name) → 候选 \(guess)｜\(reason)")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in
-            guard let self, self.awaitingChoice, self.awaitingAt == stamp else { return }
-            self.dismiss()
-            self.toast?("没选就先不归了，文件还在原处")
-        }
     }
 
     func commit(_ urls: [URL], to dir: URL, label: String, source: String = "规则") {
@@ -1750,13 +1735,15 @@ final class FDController {
         physics?.fdMouthHold = 1.0
 
         let key = files.map { $0.lastPathComponent }.joined(separator: "|")
-        stage = .category
+        chosenCat = nil; chosenSub = nil
+        hoverCat = nil; hoverSub = nil; hoverIdx = nil
         lastContent = nil
         lastVerdict = nil
         dragged = files
         llmBudget = 6
         startTagJobs(files)
         present(for: FDTags.plainName(first.lastPathComponent))
+        if panel?.isVisible == true { refreshMap() }
         guard key != lastTraceKey else { return }
         lastTraceKey = key
 
@@ -1834,7 +1821,7 @@ final class FDController {
                         self.thought.enqueue(out)
                     }
                 }
-                self.showStage()   // 按当前阶段重摆，别把类别牌冲掉
+                self.refreshMap()   // 正文 / AI 的结论到了，导图跟着更新
             }
         }
     }
@@ -1883,6 +1870,6 @@ final class FDController {
         anchorProvider?()
         llmBudget = 6
         present(for: FDTags.plainName(urls[0].lastPathComponent), pending: urls)
-        toast?("已读取 \(urls.count) 个文件，点一张牌")
+        toast?("已读取 \(urls.count) 个文件 · 顺着导图选一张牌")
     }
 }
