@@ -710,123 +710,37 @@ enum FDClipboard {
     }
 }
 
-// MARK: - 落位卡牌
+// MARK: - 落位卡牌（塔罗牌）
 
-/// 一张牌 = 一个选项
+/// 一张牌 = 一个选项。牌面是塔罗牌：午夜蓝底、金边、罗马数字、太阳纹章 + 首字
 final class FDCardView: NSView {
-    var index = 0
+    var index = 0 { didSet { needsDisplay = true } }
     var title = "" { didSet { needsDisplay = true } }
     var caption = "" { didSet { needsDisplay = true } }
     var recommended = false { didSet { needsDisplay = true } }
     var lifted = false { didSet { needsDisplay = true } }
     var hot = false { didSet { needsDisplay = true } }
     var tint = FDTheme.folders[0] { didSet { needsDisplay = true } }
+    /// false = 牌背朝上（发牌翻面时）
+    var faceUp = true { didSet { needsDisplay = true } }
 
-    static let w: CGFloat = 96
-    static let h: CGFloat = 132
+    static let w: CGFloat = 92
+    static let h: CGFloat = 150
+    /// 视图比牌面四周多出的留白：放光晕与顶部缎带
+    static let margin: CGFloat = 14
 
     override func draw(_ dirtyRect: NSRect) {
-        let r = bounds.insetBy(dx: 1.5, dy: 1.5)
-        let body = NSBezierPath(roundedRect: r, xRadius: 12, yRadius: 12)
-
-        // 投影：抬起来的时候更深
-        let sh = NSShadow()
-        sh.shadowColor = NSColor.black.withAlphaComponent(lifted ? 0.60 : 0.34)
-        sh.shadowBlurRadius = lifted ? 16 : 7
-        sh.shadowOffset = NSSize(width: 0, height: lifted ? -7 : -3)
-        NSGraphicsContext.saveGraphicsState()
-        sh.set()
-        FDTheme.panel.setFill()
-        body.fill()
-        NSGraphicsContext.restoreGraphicsState()
-
-        // 牌面：上亮下暗
-        NSGraphicsContext.saveGraphicsState()
-        body.addClip()
-        if let g = NSGradient(colors: [FDTheme.raised, FDTheme.panel]) {
-            g.draw(in: r, angle: -90)
-        }
-        if lifted {
-            FDTheme.accent.withAlphaComponent(hot ? 0.16 : 0.07).setFill()
-            body.fill()
-        }
-        NSGraphicsContext.restoreGraphicsState()
-
-        // 描边：推荐 = 琥珀细边，拖入 = 琥珀粗边
-        if hot {
-            FDTheme.accent.setStroke()
-            body.lineWidth = 2
-        } else if recommended {
-            FDTheme.accent.withAlphaComponent(0.85).setStroke()
-            body.lineWidth = 1.5
+        let r = bounds.insetBy(dx: Self.margin, dy: Self.margin)
+        if faceUp {
+            FDTarot.drawFace(in: r, index: index, title: title, caption: caption,
+                             recommended: recommended, hot: hot, lifted: lifted, tint: tint)
         } else {
-            FDTheme.stroke.setStroke()
-            body.lineWidth = 1
-        }
-        body.stroke()
-
-        let center = NSMutableParagraphStyle()
-        center.alignment = .center
-        center.lineBreakMode = .byTruncatingTail
-
-        // 左上角序号、右上角色点（像牌角的花色）
-        NSAttributedString(string: "\(index + 1)", attributes: [
-            .font: FDTheme.mono(10, .medium),
-            .foregroundColor: FDTheme.text3
-        ]).draw(at: NSPoint(x: r.minX + 8, y: r.maxY - 20))
-        tint.setFill()
-        NSBezierPath(ovalIn: NSRect(x: r.maxX - 15, y: r.maxY - 17, width: 7, height: 7)).fill()
-
-        // 中间一个大字
-        let big = NSAttributedString(string: String(title.prefix(1)), attributes: [
-            .font: FDTheme.font(30, .semibold),
-            .foregroundColor: FDTheme.text
-        ])
-        let bb = big.size()
-        big.draw(at: NSPoint(x: r.midX - bb.width / 2, y: r.minY + 62))
-
-        // 标题，最多两行
-        let ts = NSAttributedString(string: title, attributes: [
-            .font: FDTheme.font(11.5, .medium),
-            .foregroundColor: FDTheme.text,
-            .paragraphStyle: center
-        ])
-        let tw = r.width - 14
-        let bs = ts.boundingRect(with: NSSize(width: tw, height: 34),
-                                 options: [.usesLineFragmentOrigin])
-        ts.draw(with: NSRect(x: r.midX - tw / 2, y: r.minY + 58 - bs.height,
-                           width: tw, height: bs.height + 2),
-                options: [.usesLineFragmentOrigin])
-
-        // 底部小字；拖入时换成「松手放这里」
-        let cap = hot ? "松手放这里" : caption
-        if !cap.isEmpty {
-            let cs = NSAttributedString(string: cap, attributes: [
-                .font: FDTheme.font(9.5),
-                .foregroundColor: hot ? FDTheme.accent : FDTheme.text3,
-                .paragraphStyle: center
-            ])
-            cs.draw(with: NSRect(x: r.minX + 6, y: r.minY + 11, width: r.width - 12, height: 14),
-                    options: [.usesLineFragmentOrigin])
-        }
-
-        // 推荐角标
-        if recommended {
-            let bw: CGFloat = 34, bh: CGFloat = 15
-            let br = NSRect(x: r.midX - bw / 2, y: r.maxY - bh + 1, width: bw, height: bh)
-            FDTheme.accent.setFill()
-            NSBezierPath(roundedRect: br, xRadius: bh / 2, yRadius: bh / 2).fill()
-            NSAttributedString(string: "推荐", attributes: [
-                .font: FDTheme.font(9, .bold),
-                .foregroundColor: FDTheme.bg,
-                .paragraphStyle: center
-            ]).draw(with: NSRect(x: br.minX, y: br.minY + 2.5, width: bw, height: 12),
-                    options: [.usesLineFragmentOrigin])
+            FDTarot.drawBack(in: r)
         }
     }
 }
 
-/// 猫下面的牌桌：几个选项就摆几张牌。点一张牌、或把文件拖到牌上 = 选它。
+/// 猫下面的牌桌：几个选项就摆几张塔罗牌。点一张牌、或把文件拖到牌上 = 选它。
 final class FDSlotView: NSView {
     var slots: [String] = []                    // 原始选项名（点选时用）
     var stageTitle: String = "" { didSet { needsDisplay = true } }
@@ -839,17 +753,24 @@ final class FDSlotView: NSView {
     override func rightMouseDown(with event: NSEvent) { onCancel?() }
 
     private var cards: [FDCardView] = []
+    private var shadows: [CALayer] = []
     private var captions: [String] = []
     private var recommended: Int?
     private var hover: Int?
     private var tracking: NSTrackingArea?
     private var timer: Timer?
+    private var floatTimer: Timer?
+    private var floatEpoch = Date()
+    /// 浮动的时钟（秒）。自检截图时固定成一个值，画面可复现
+    var floatTime: TimeInterval = 0
 
     private struct Pose {
         var rect: NSRect
         var angle: CGFloat
         var scale: CGFloat
         var alpha: CGFloat
+        var flip: CGFloat      // 0 = 牌背朝上，1 = 牌面朝上
+        var lift: CGFloat      // 0 落桌 / 1 悬停 / 2 拖入
     }
     private var poses: [Pose] = []
     private var from: [Pose] = []
@@ -857,11 +778,14 @@ final class FDSlotView: NSView {
     private var delays: [TimeInterval] = []
     private var tweenStart = Date.distantPast
     private var tweenDur: TimeInterval = 0.14
+    private var tableCache: NSImage?
+    private var tableCacheKey = ""
 
-    static let gap: CGFloat = 10
-    static let pad: CGFloat = 16
-    static let headerH: CGFloat = 30
-    static let liftRoom: CGFloat = 12          // 牌抬起来要占的位置
+    static let gap: CGFloat = 12
+    static let pad: CGFloat = 20
+    static let bottomPad: CGFloat = 32
+    static let headerH: CGFloat = 36
+    static let liftRoom: CGFloat = 24          // 牌抬起来要占的位置
     static let maxCols = 6
     static let maxCards = 12
 
@@ -871,11 +795,19 @@ final class FDSlotView: NSView {
         let rows = (c + cols - 1) / cols
         return NSSize(width: pad * 2 + CGFloat(cols) * FDCardView.w + CGFloat(cols - 1) * gap,
                       height: headerH + liftRoom + CGFloat(rows) * FDCardView.h
-                            + CGFloat(rows - 1) * gap + pad)
+                            + CGFloat(rows - 1) * gap + bottomPad)
     }
 
     override var isOpaque: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            timer?.invalidate(); timer = nil
+            floatTimer?.invalidate(); floatTimer = nil
+        }
+    }
 
     // MARK: 摆牌
 
@@ -893,9 +825,11 @@ final class FDSlotView: NSView {
         let names = (0..<self.slots.count).map { i in i < titles.count ? titles[i] : self.slots[i] }
         let changed = cards.count != names.count || zip(cards, names).contains { pair in pair.0.title != pair.1 }
         if changed {
-            timer?.invalidate()
-            timer = nil
+            timer?.invalidate(); timer = nil
+            floatTimer?.invalidate(); floatTimer = nil
             cards.forEach { $0.removeFromSuperview() }
+            shadows.forEach { $0.removeFromSuperlayer() }
+            wantsLayer = true
             cards = (0..<names.count).map { i in
                 let c = FDCardView(frame: .zero)
                 c.index = i
@@ -904,6 +838,17 @@ final class FDSlotView: NSView {
                 c.alphaValue = 0
                 addSubview(c)
                 return c
+            }
+            shadows = (0..<names.count).map { _ in
+                let s = CALayer()
+                s.contents = FDTarot.shadowImage
+                s.contentsGravity = .resize
+                s.bounds = CGRect(x: 0, y: 0,
+                                  width: FDCardView.w + FDTarot.shadowMargin * 2,
+                                  height: FDCardView.h + FDTarot.shadowMargin * 2)
+                s.opacity = 0
+                layer?.insertSublayer(s, at: 0)
+                return s
             }
             poses = []
         }
@@ -916,16 +861,17 @@ final class FDSlotView: NSView {
         return changed
     }
 
-    /// 面板尺寸定好之后调用：牌变了就重新发牌，没变就原地不动
+    /// 面板尺寸定好之后调用：牌变了就重新发牌，没变就原地浮动
     func layout(animated: Bool) {
         guard !cards.isEmpty else { return }
-        if animated || poses.count != cards.count { deal() }
+        if animated || poses.count != cards.count { deal() } else { startFloat() }
     }
 
     /// 自检截图用：直接跳到动画终点
     func finishAnimations() {
-        timer?.invalidate()
-        timer = nil
+        timer?.invalidate(); timer = nil
+        floatTimer?.invalidate(); floatTimer = nil
+        floatTime = 0.9
         guard poses.count == cards.count else { return }
         for i in cards.indices {
             poses[i] = to[i]
@@ -946,7 +892,7 @@ final class FDSlotView: NSView {
         let inRow = min(cols, n - row * cols)
         let rowW = CGFloat(inRow) * FDCardView.w + CGFloat(inRow - 1) * Self.gap
         let x = (bounds.width - rowW) / 2 + CGFloat(col) * (FDCardView.w + Self.gap)
-        let y = Self.pad + CGFloat(rows - 1 - row) * (FDCardView.h + Self.gap)
+        let y = Self.bottomPad + CGFloat(rows - 1 - row) * (FDCardView.h + Self.gap)
         return NSRect(x: x, y: y, width: FDCardView.w, height: FDCardView.h)
     }
 
@@ -965,23 +911,25 @@ final class FDSlotView: NSView {
         if lifted { f.origin.y += hot ? 14 : 9 }
         return Pose(rect: f,
                     angle: lifted ? 0 : fn.angle,
-                    scale: hot ? 1.07 : (lifted ? 1.04 : 1),
-                    alpha: 1)
+                    scale: hot ? 1.08 : (lifted ? 1.045 : 1),
+                    alpha: 1, flip: 1,
+                    lift: hot ? 2 : (lifted ? 1 : 0))
     }
 
-    /// 发牌：从猫那边一张张飞下来
+    /// 发牌：从猫那边一张张飞下来，途中由牌背翻成牌面
     private func deal() {
         let origin = NSPoint(x: bounds.midX, y: bounds.maxY + 26)
         to = cards.indices.map { target($0, lifted: false, hot: false) }
         from = to.map { p in
-            Pose(rect: NSRect(x: origin.x - p.rect.width * 0.3, y: origin.y - p.rect.height * 0.3,
-                              width: p.rect.width * 0.6, height: p.rect.height * 0.6),
+            Pose(rect: NSRect(x: origin.x - p.rect.width / 2, y: origin.y - p.rect.height / 2,
+                              width: p.rect.width, height: p.rect.height),
                  angle: p.angle * 3 + (p.rect.midX < bounds.midX ? 0.35 : -0.35),
-                 scale: 0.6, alpha: 0)
+                 scale: 0.6, alpha: 0, flip: 0, lift: 0)
         }
         delays = cards.indices.map { Double($0) * 0.05 }
         poses = from
-        tweenDur = 0.42
+        tweenDur = 0.46
+        floatEpoch = Date()
         startTween()
     }
 
@@ -1002,24 +950,48 @@ final class FDSlotView: NSView {
     private func startTween() {
         tweenStart = Date()
         timer?.invalidate()
+        floatTimer?.invalidate(); floatTimer = nil
         tick()
         let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] tt in
             guard let self else { tt.invalidate(); return }
-            if self.tick() { tt.invalidate(); self.timer = nil }
+            if self.tick() {
+                tt.invalidate(); self.timer = nil
+                self.startFloat()
+            }
         }
         RunLoop.main.add(t, forMode: .common)
         timer = t
+    }
+
+    /// 落桌之后持续浮动（30 帧足够，牌桌不可见就停）
+    private func startFloat() {
+        guard floatTimer == nil, poses.count == cards.count else { return }
+        let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] tt in
+            guard let self else { tt.invalidate(); return }
+            guard self.window?.isVisible == true, self.poses.count == self.cards.count else {
+                tt.invalidate(); self.floatTimer = nil
+                return
+            }
+            self.floatTime = Date().timeIntervalSince(self.floatEpoch)
+            for i in self.cards.indices { self.apply(i) }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        floatTimer = t
     }
 
     @discardableResult
     private func tick() -> Bool {
         guard poses.count == cards.count else { return true }
         let now = Date().timeIntervalSince(tweenStart)
+        floatTime = Date().timeIntervalSince(floatEpoch)
         var done = true
         for i in cards.indices {
             let t = max(0, min(1, (now - delays[i]) / tweenDur))
             if t < 1 { done = false }
             let e = 1 - pow(1 - t, 3)
+            // 翻面：发牌途中段完成
+            let ft = max(0, min(1, (t - 0.2) / 0.65))
+            let fe = ft * ft * (3 - 2 * ft)
             let a = from[i], b = to[i]
             poses[i] = Pose(
                 rect: NSRect(x: a.rect.minX + (b.rect.minX - a.rect.minX) * e,
@@ -1028,7 +1000,9 @@ final class FDSlotView: NSView {
                              height: a.rect.height + (b.rect.height - a.rect.height) * e),
                 angle: a.angle + (b.angle - a.angle) * e,
                 scale: a.scale + (b.scale - a.scale) * e,
-                alpha: a.alpha + (b.alpha - a.alpha) * e)
+                alpha: a.alpha + (b.alpha - a.alpha) * e,
+                flip: a.flip + (b.flip - a.flip) * fe,
+                lift: a.lift + (b.lift - a.lift) * e)
             apply(i)
         }
         return done
@@ -1036,32 +1010,57 @@ final class FDSlotView: NSView {
 
     private func apply(_ i: Int) {
         let p = poses[i], c = cards[i]
-        c.frame = p.rect
-        c.layer?.transform = CATransform3DMakeAffineTransform(
-            CGAffineTransform(rotationAngle: p.angle).scaledBy(x: p.scale, y: p.scale))
+        let m = FDCardView.margin
+        c.frame = p.rect.insetBy(dx: -m, dy: -m)
+
+        // 浮动：上下浮动 + 轻微摇摆 + 三维倾斜（悬停时收敛，保证字看得清）
+        let t = floatTime
+        let ph = Double(i) * 0.83
+        let lift = min(max(p.lift, 0), 2)
+        let amp = 3.0 + 1.5 * lift
+        let bob = CGFloat(sin(t * 2 * .pi / 3.4 + ph)) * amp
+        let wob = CGFloat(sin(t * 2 * .pi / 4.7 + ph * 1.7)) * 0.013
+        let k = 1 - 0.6 * min(lift, 1)
+        let ry = CGFloat(sin(t * 2 * .pi / 5.3 + ph * 2.3)) * 0.20 * k
+        let rx = CGFloat(cos(t * 2 * .pi / 4.1 + ph)) * 0.12 * k
+        let flipX = max(abs(cos(Double(p.flip) * Double.pi)), 0.03)
+
+        var m3 = CATransform3DIdentity
+        m3.m34 = -1 / 320
+        m3 = CATransform3DTranslate(m3, 0, bob, 0)
+        m3 = CATransform3DRotate(m3, p.angle + wob, 0, 0, 1)
+        m3 = CATransform3DRotate(m3, rx, 1, 0, 0)
+        m3 = CATransform3DRotate(m3, ry, 0, 1, 0)
+        m3 = CATransform3DScale(m3, p.scale * flipX, p.scale, 1)
+        c.layer?.transform = m3
         c.alphaValue = p.alpha
+        let up = p.flip >= 0.5
+        if c.faceUp != up { c.faceUp = up }
+
+        // 落在桌布上的影子：不跟着牌上下浮动；牌离得越高，影子越远、越淡
+        if i < shadows.count {
+            let rest = baseFrame(i).minY + fan(i).dy
+            let hh = min(max(0, 5 + (p.rect.minY - rest) + bob), 60)
+            let shrink = 0.95 + hh * 0.003
+            let s = shadows[i]
+            s.position = CGPoint(x: p.rect.midX, y: p.rect.midY - 4 - hh * 0.55)
+            s.transform = CATransform3DMakeAffineTransform(
+                CGAffineTransform(rotationAngle: p.angle)
+                    .scaledBy(x: p.scale * flipX * shrink, y: p.scale * shrink * 0.93))
+            s.opacity = Float(p.alpha * max(0.2, 0.75 - hh * 0.009))
+        }
     }
 
     // MARK: 画牌桌
 
     override func draw(_ dirtyRect: NSRect) {
-        let tray = NSBezierPath(roundedRect: bounds, xRadius: 18, yRadius: 18)
-        NSColor(srgbRed: 0.06, green: 0.07, blue: 0.09, alpha: 0.90).setFill()
-        tray.fill()
-        FDTheme.stroke.setStroke()
-        tray.lineWidth = 1
-        tray.stroke()
-
-        guard !stageTitle.isEmpty else { return }
-        NSAttributedString(string: stageTitle, attributes: [
-            .font: FDTheme.font(11.5, .medium),
-            .foregroundColor: FDTheme.text2
-        ]).draw(at: NSPoint(x: Self.pad + 2, y: bounds.maxY - 21))
-        let hs = NSAttributedString(string: "点一张牌，或把文件拖到牌上", attributes: [
-            .font: FDTheme.font(10.5),
-            .foregroundColor: FDTheme.text3
-        ])
-        hs.draw(at: NSPoint(x: bounds.maxX - Self.pad - 2 - hs.size().width, y: bounds.maxY - 20))
+        let key = "\(Int(bounds.width))x\(Int(bounds.height))|\(stageTitle)"
+        if tableCache == nil || key != tableCacheKey {
+            tableCache = FDTarot.tableImage(size: bounds.size, title: stageTitle,
+                                            hint: "点一张牌，或把文件拖到牌上")
+            tableCacheKey = key
+        }
+        tableCache?.draw(in: bounds)
     }
 
     private func index(at p: NSPoint) -> Int? {
@@ -1446,8 +1445,9 @@ final class FDController {
     }
 
     /// 自检截图：把牌摆出来（不碰真实文件）。stage 0 = 类别，1 = 客户那一层
+    // 豆包（办公模式）· 2026-12-11：wait 用来截发牌途中的画面（默认 0.4 秒 / 动画 1 秒）
     func debugCards(to path: String, stage want: Int, hover: Int? = nil,
-                    drag: Int? = nil, animated: Bool = false) {
+                    drag: Int? = nil, animated: Bool = false, wait: TimeInterval? = nil) {
         if panel == nil { buildPanel() }
         guard let view = slotView, let panel else { return }
         lastFileName = "SC139_低温起振失败分析.pdf"
@@ -1465,7 +1465,7 @@ final class FDController {
             if !animated { view.finishAnimations() }
         }
         panel.orderFrontRegardless()
-        RunLoop.main.run(until: Date().addingTimeInterval(animated ? 1.0 : 0.4))
+        RunLoop.main.run(until: Date().addingTimeInterval(wait ?? (animated ? 1.0 : 0.4)))
         snapshotSlots(to: path)
         print("卡牌：\(view.slots.count) 张")
     }

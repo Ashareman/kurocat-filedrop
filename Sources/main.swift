@@ -80,7 +80,8 @@ if let idx = CommandLine.arguments.firstIndex(of: "--palace-shot"),
 }
 
 // 豆包（办公模式）· 2026-12-10：拖到猫头上之后落位卡牌
-//   KuroCat --cards-shot <png> [0|1] [悬停第几张] [拖入第几张] [anim]   把猫下面的卡牌摆出来截图（不碰真实文件）
+// 豆包（办公模式）· 2026-12-11：anim 后面可以再跟一个等待秒数，用来截发牌途中的画面
+//   KuroCat --cards-shot <png> [0|1] [悬停第几张] [拖入第几张] [anim] [等待秒数]   把猫下面的卡牌摆出来截图（不碰真实文件）
 if let idx = CommandLine.arguments.firstIndex(of: "--cards-shot"),
    idx + 1 < CommandLine.arguments.count {
     let path = CommandLine.arguments[idx + 1]
@@ -91,9 +92,11 @@ if let idx = CommandLine.arguments.firstIndex(of: "--cards-shot"),
     let hover = arg(3).flatMap { Int($0) }
     let drag = arg(4).flatMap { Int($0) }
     let animated = CommandLine.arguments.contains("anim")
+    let wait = Double(arg(6) ?? "")
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
-    FDController.shared.debugCards(to: path, stage: stage, hover: hover, drag: drag, animated: animated)
+    FDController.shared.debugCards(to: path, stage: stage, hover: hover, drag: drag,
+                                   animated: animated, wait: wait)
     print("snapshot: \(path)")
     exit(0)
 }

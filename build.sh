@@ -99,6 +99,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/KeySound.swift"
     "$ROOT/Sources/CoatPatterns.swift"
     "$ROOT/Sources/FileDrop.swift"
+    "$ROOT/Sources/FDTarot.swift"    # 豆包（办公模式）· 2026-12-11：塔罗牌卡牌 / 牌背 / 红缎桌布 / 金色立体边框
     "$ROOT/Sources/MindPalace.swift"
     "$ROOT/Sources/MindPalaceFiling.swift"
     "$ROOT/Sources/MindPalaceTodos.swift"   # 豆包（办公模式）· 2026-12-11：思维宫殿「待办」页（时钟 + 倒计时）
