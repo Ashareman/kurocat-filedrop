@@ -16,7 +16,7 @@ enum FDTarot {
     static let cream     = NSColor(srgbRed: 0.984, green: 0.937, blue: 0.816, alpha: 1)   // #FBEFD0
     static let ink       = NSColor(srgbRed: 0.039, green: 0.043, blue: 0.102, alpha: 1)   // 牌面底：近黑的午夜蓝
     static let ink2      = NSColor(srgbRed: 0.110, green: 0.125, blue: 0.243, alpha: 1)   // 牌面顶：靛蓝
-    static let plum      = NSColor(srgbRed: 0.345, green: 0.204, blue: 0.545, alpha: 1)   // 牌背的紫
+    static let plum      = NSColor(srgbRed: 0.345, green: 0.204, blue: 0.545, alpha: 1)   // 牌面的紫光
     static let crimson   = NSColor(srgbRed: 0.761, green: 0.094, blue: 0.184, alpha: 1)   // 缎带
     static let crimsonLo = NSColor(srgbRed: 0.451, green: 0.039, blue: 0.098, alpha: 1)
 
@@ -364,70 +364,6 @@ enum FDTarot {
             body.lineWidth = 2.4
             body.stroke()
         }
-    }
-
-    // MARK: 牌背
-
-    static func drawBack(in r: NSRect) {
-        let rad: CGFloat = 9
-        let body = NSBezierPath(roundedRect: r, xRadius: rad, yRadius: rad)
-        let edge = NSBezierPath(roundedRect: r.offsetBy(dx: 0, dy: -2.6), xRadius: rad, yRadius: rad)
-        if let g = grad([goldMid, goldLo, goldMid], [0, 0.5, 1]) {
-            g.draw(in: edge, angle: 0)
-        }
-
-        NSGraphicsContext.saveGraphicsState()
-        body.addClip()
-        if let g = grad([plum.withAlphaComponent(0.55), ink], [0, 1]) {
-            g.draw(in: r, angle: -90)
-        }
-        let innerRect = r.insetBy(dx: 8, dy: 8)
-        NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(roundedRect: innerRect, xRadius: 4, yRadius: 4).addClip()
-        let lattice = NSBezierPath()
-        var x = innerRect.minX - innerRect.height
-        while x < innerRect.maxX {
-            lattice.move(to: NSPoint(x: x, y: innerRect.minY))
-            lattice.line(to: NSPoint(x: x + innerRect.height, y: innerRect.maxY))
-            lattice.move(to: NSPoint(x: x + innerRect.height, y: innerRect.minY))
-            lattice.line(to: NSPoint(x: x, y: innerRect.maxY))
-            x += 9
-        }
-        gold.withAlphaComponent(0.30).setStroke()
-        lattice.lineWidth = 0.7
-        lattice.stroke()
-        NSGraphicsContext.restoreGraphicsState()
-        NSGraphicsContext.restoreGraphicsState()
-
-        let outer = NSBezierPath(roundedRect: r.insetBy(dx: 3.2, dy: 3.2), xRadius: rad - 2.6, yRadius: rad - 2.6)
-        stroke(outer, goldGradient(), angle: -45, width: 1.9)
-        let innerLine = NSBezierPath(roundedRect: innerRect, xRadius: 4, yRadius: 4)
-        gold.withAlphaComponent(0.6).setStroke()
-        innerLine.lineWidth = 0.8
-        innerLine.stroke()
-
-        // 中央太阳
-        let c = NSPoint(x: r.midX, y: r.midY)
-        let halo = NSRect(x: c.x - 22, y: c.y - 22, width: 44, height: 44)
-        NSColor(white: 0, alpha: 0.55).setFill()
-        NSBezierPath(ovalIn: halo).fill()
-        gold.setStroke()
-        let ring = NSBezierPath(ovalIn: halo)
-        ring.lineWidth = 1.3
-        ring.stroke()
-        if let g = grad([goldHi, gold, goldMid], [0, 0.5, 1]) {
-            NSGraphicsContext.saveGraphicsState()
-            star(c, outer: 18, inner: 7.5, points: 8, rotation: .pi / 2).addClip()
-            g.draw(in: NSRect(x: c.x - 19, y: c.y - 19, width: 38, height: 38), angle: -90)
-            NSGraphicsContext.restoreGraphicsState()
-        }
-        let dotRect = NSRect(x: c.x - 3.6, y: c.y - 3.6, width: 7.2, height: 7.2)
-        ink.setFill()
-        NSBezierPath(ovalIn: dotRect).fill()
-        goldHi.setStroke()
-        let dot = NSBezierPath(ovalIn: dotRect)
-        dot.lineWidth = 0.8
-        dot.stroke()
     }
 
     // MARK: 落在桌布上的影子
