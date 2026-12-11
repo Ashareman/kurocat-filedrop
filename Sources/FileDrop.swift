@@ -770,11 +770,30 @@ final class FDMapView: NSView {
     }
 
     private var frames: [NSRect] = []
+    /// 每张牌此刻实际占的位置（按指针远近放大 / 缩小之后）：画图和命中都用它
+    private var live: [NSRect] = []
+    private var scales: [CGFloat] = []
+    /// 水滴中心（指针被附近节点的中心吸过去之后的位置）；指针不在牌桌上时为空
+    private var lens: NSPoint?
     private var tracking: NSTrackingArea?
     private var pointerInside = false
     private var lastPoint: NSPoint?
     private var tableCache: NSImage?
     private var relaying = false
+
+    /// 水滴的半径：离水滴中心这么远的牌完全不受影响
+    static let reach: CGFloat = 50
+    /// 聚焦的那张牌放大到 1.5 倍
+    static let grow: CGFloat = 0.5
+    /// 远离水滴的牌缩小到 0.8 倍
+    static let shrink: CGFloat = 0.2
+    /// 根牌本来就大：只放大一点、缩小一点
+    static let rootGrow: CGFloat = 0.12
+    static let rootShrink: CGFloat = 0.1
+    /// 水滴吸附到聚焦节点中心的范围：指针离最近的牌越远，吸得越松
+    static let snap: CGFloat = 40
+    /// 指针落在牌与牌之间时，算「附近节点」用的权重宽度上限（压在某张牌上时会收得很紧）
+    static let drop: CGFloat = 24
 
     override var isOpaque: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -800,6 +819,7 @@ final class FDMapView: NSView {
                                      height: c == 0 ? Self.rootH : Self.nodeH)
             }
         }
+        updateLive()
         // 牌换了之后，鼠标底下那张可能已经不是同一张：重算一次，换了就通知外面
         if !relaying, pointerInside, let p = lastPoint {
             let h = index(at: p)
@@ -813,9 +833,103 @@ final class FDMapView: NSView {
         needsDisplay = true
     }
 
+    /// 指针到一张牌的距离（在牌上就是 0）
+    private static func distance(from p: NSPoint, to r: NSRect) -> CGFloat {
+        let dx = max(r.minX - p.x, 0, p.x - r.maxX)
+        let dy = max(r.minY - p.y, 0, p.y - r.maxY)
+        return (dx * dx + dy * dy).squareRoot()
+    }
+
+    /// 水滴滑过牌桌：指针附近像有一滴水，聚焦的那张牌被吸到水滴正中并放大，
+    /// 旁边的牌跟着鼓一点，远离水滴的牌缩小；指针一挪，水滴平滑地滑到下一张牌。
+    /// 全部按指针位置直接算出来，不加定时器动画。放大的牌把同一列上下的牌挤开，不盖住旁边的字。
+    private func updateLive() {
+        let n = frames.count
+        guard n == model.nodes.count else {
+            live = frames
+            scales = Array(repeating: 1, count: n)
+            lens = nil
+            return
+        }
+        var sc = [CGFloat](repeating: 1, count: n)
+        var q: NSPoint?
+        if pointerInside, let p = lastPoint {
+            // 水滴中心：指针压在某张牌上时，吸到那张牌的正中（聚焦的牌尽量居中）；
+            // 指针落在牌与牌之间时，平滑地滑到两边的中间；离所有牌都远时，跟着指针走
+            var near = CGFloat.greatestFiniteMagnitude
+            for i in 0..<n { near = min(near, Self.distance(from: p, to: frames[i])) }
+            let tau = 2 + Self.drop * min(1, near / Self.rowGap)   // 压得越实，吸得越紧
+            var sum = 0.0, sx = 0.0, sy = 0.0
+            for i in 0..<n {
+                let d = Self.distance(from: p, to: frames[i])
+                let a = exp(-(d / tau) * (d / tau))
+                sum += a
+                sx += a * frames[i].midX
+                sy += a * frames[i].midY
+            }
+            let pull = exp(-(near / Self.snap) * (near / Self.snap))
+            let c = sum > 1e-9 ? NSPoint(x: sx / sum, y: sy / sum) : p
+            let center = NSPoint(x: p.x + pull * (c.x - p.x), y: p.y + pull * (c.y - p.y))
+            q = center
+            for i in 0..<n {
+                let u = Self.distance(from: center, to: frames[i]) / Self.reach
+                let w = u < 1 ? (1 - u * u) * (1 - u * u) : 0     // 钟形：正中 1，边缘平滑归零
+                sc[i] = model.nodes[i].kind == .root
+                    ? 1 + Self.rootGrow * w - Self.rootShrink * (1 - w)
+                    : 1 + Self.grow * w - Self.shrink * (1 - w)
+            }
+        }
+        lens = q
+        var rects = frames
+        for i in 0..<n where model.nodes[i].kind == .root {
+            let w = frames[i].width * sc[i], h = frames[i].height * sc[i]
+            rects[i] = NSRect(x: frames[i].midX - w / 2, y: frames[i].midY - h / 2, width: w, height: h)
+        }
+        for col in model.columns where col.count == 1 {
+            // 只有一张牌的列：原地按比例放大 / 缩小
+            let i = col[0]
+            let w = Self.nodeW * sc[i], h = Self.nodeH * sc[i]
+            rects[i] = NSRect(x: frames[i].midX - w / 2, y: frames[i].midY - h / 2, width: w, height: h)
+        }
+        for col in model.columns where col.count > 1 {
+            let hs = col.map { Self.nodeH * sc[$0] }
+            let total = hs.reduce(0, +) + Self.rowGap * CGFloat(col.count - 1)
+            let midY = (frames[col[0]].maxY + frames[col[col.count - 1]].minY) / 2
+            var y = midY + total / 2
+            for (k, i) in col.enumerated() {
+                let h = hs[k], w = Self.nodeW * sc[i]
+                y -= h
+                rects[i] = NSRect(x: frames[i].midX - w / 2, y: y, width: w, height: h)
+                y -= Self.rowGap
+            }
+        }
+        let lim = bounds.insetBy(dx: 14, dy: 8)
+        for i in 0..<n {
+            var r = rects[i]
+            r.origin.x = r.origin.x.rounded(); r.origin.y = r.origin.y.rounded()
+            r.size.width = r.size.width.rounded(); r.size.height = r.size.height.rounded()
+            if i == hot { r.origin.y += Self.lift }
+            // 放大后不出牌桌
+            if r.maxX > lim.maxX { r.origin.x = lim.maxX - r.width }
+            if r.minX < lim.minX { r.origin.x = lim.minX }
+            if r.maxY > lim.maxY { r.origin.y = lim.maxY - r.height }
+            if r.minY < lim.minY { r.origin.y = lim.minY }
+            rects[i] = r
+        }
+        live = rects
+        scales = sc
+        needsDisplay = true
+    }
+
+    /// 命中：按放大后的位置算；两张都罩住指针时，取离得近的那张
     private func index(at p: NSPoint) -> Int? {
-        for i in frames.indices where frames[i].insetBy(dx: -3, dy: -3).contains(p) { return i }
-        return nil
+        var best: Int?
+        var bestD = CGFloat.greatestFiniteMagnitude
+        for i in live.indices where live[i].insetBy(dx: -3, dy: -3).contains(p) {
+            let d = Self.distance(from: p, to: frames[i])
+            if d < bestD { bestD = d; best = i }
+        }
+        return best
     }
 
     // MARK: 画
@@ -827,18 +941,21 @@ final class FDMapView: NSView {
                                             hint: "拖到一张牌上 · 右键取消")
         }
         tableCache?.draw(in: bounds)
-        guard frames.count == model.nodes.count else { return }
+        guard live.count == model.nodes.count, scales.count == model.nodes.count else { return }
+
+        // 水滴：指针周围那一圈凸透镜
+        if let c = lens { FDTarot.drawLens(at: c, radius: Self.reach) }
 
         // 连线：路线上的发亮，其余的压暗
         let route = Set(model.route)
-        for (a, b) in model.edges where a < frames.count && b < frames.count {
+        for (a, b) in model.edges where a < live.count && b < live.count {
             let state: FDTarot.BranchState = b == hot ? .hot
                 : (route.contains(a) && route.contains(b) ? .route : .dim)
-            FDTarot.drawBranch(from: NSPoint(x: frames[a].maxX - 1, y: frames[a].midY),
-                               to: NSPoint(x: frames[b].minX + 1, y: frames[b].midY), state: state)
+            FDTarot.drawBranch(from: NSPoint(x: live[a].maxX - 1, y: live[a].midY),
+                               to: NSPoint(x: live[b].minX + 1, y: live[b].midY), state: state)
         }
 
-        // 画牌顺序：普通 → 推荐 → 路线上 → 悬停 → 拖入
+        // 画牌顺序：普通 → 推荐 → 路线上 → 悬停 → 拖入；同一层里小的先画，大的压在上面
         func rank(_ i: Int) -> Int {
             if i == hot { return 4 }
             if i == hover { return 3 }
@@ -846,21 +963,37 @@ final class FDMapView: NSView {
             if model.nodes[i].recommended { return 1 }
             return 0
         }
-        for i in model.nodes.indices.sorted(by: { rank($0) < rank($1) }) {
+        for i in model.nodes.indices.sorted(by: {
+            rank($0) != rank($1) ? rank($0) < rank($1) : scales[$0] < scales[$1]
+        }) {
             let n = model.nodes[i]
-            var f = frames[i]
-            if i == hot { f.origin.y += Self.lift }
+            let f = live[i]
+            let s = scales[i]
+            // 按原尺寸画，再整体缩放：画出来的正好占满 f
+            let base = NSRect(x: f.midX - frames[i].width / 2, y: f.midY - frames[i].height / 2,
+                              width: frames[i].width, height: frames[i].height)
+            let zoomed = abs(s - 1) > 0.002
+            if zoomed {
+                // 整张牌连同文字一起按比例缩放：以牌心为基准
+                NSGraphicsContext.saveGraphicsState()
+                let t = NSAffineTransform()
+                t.translateX(by: f.midX, yBy: f.midY)
+                t.scale(by: s)
+                t.translateX(by: -f.midX, yBy: -f.midY)
+                t.concat()
+            }
             if n.kind == .root {
                 let (t, sz) = FDTarot.fitted(n.title, sizes: [11.5, 10.5, 10, 9.5], bold: true,
                                              width: Self.rootW - 28, maxLines: 2)
-                FDTarot.drawFace(in: f, index: 0, title: t,
+                FDTarot.drawFace(in: base, index: 0, title: t,
                                  caption: i == hot ? "松手放这里" : n.caption,
                                  recommended: false, hot: i == hot, lifted: i == hover, tint: n.tint,
                                  titleSize: sz)
             } else {
-                FDTarot.drawPlaque(in: f, title: n.title, recommended: n.recommended,
+                FDTarot.drawPlaque(in: base, title: n.title, recommended: n.recommended,
                                    hot: i == hot, onRoute: route.contains(i), tint: n.tint)
             }
+            if zoomed { NSGraphicsContext.restoreGraphicsState() }
         }
 
         // 底部：当前路线 + 判断依据
@@ -894,11 +1027,14 @@ final class FDMapView: NSView {
     private func track(_ p: NSPoint, dragging: Bool) {
         lastPoint = p
         pointerInside = bounds.contains(p)
+        updateLive()                 // 指针挪了：牌的放大缩小跟着变
         let i = index(at: p)
-        if dragging { hot = i }
+        if dragging, hot != i {
+            hot = i
+            updateLive()             // 拖入的那张抬起来
+        }
         guard i != hover else { return }
         hover = i
-        needsDisplay = true
         onHover?(i, pointerInside)
     }
 
@@ -906,12 +1042,16 @@ final class FDMapView: NSView {
         track(convert(event.locationInWindow, from: nil), dragging: false)
     }
 
+    override func mouseDragged(with event: NSEvent) {
+        track(convert(event.locationInWindow, from: nil), dragging: false)
+    }
+
     override func mouseExited(with event: NSEvent) {
         pointerInside = false
         hot = nil
+        updateLive()
         guard hover != nil else { return }
         hover = nil
-        needsDisplay = true
         onHover?(nil, false)
     }
 
@@ -921,15 +1061,23 @@ final class FDMapView: NSView {
         lastPoint = nil
         hover = nil
         hot = nil
-        needsDisplay = true
+        updateLive()
     }
 
-    /// 自检截图用：直接指定悬停的节点
+    /// 自检截图用：直接指定悬停的节点（指针就压在这张牌上）
     func debugHover(_ i: Int?) {
         pointerInside = true
+        if let i, i < frames.count { lastPoint = NSPoint(x: frames[i].midX, y: frames[i].midY) }
+        updateLive()
         hover = i
-        needsDisplay = true
         onHover?(i, true)
+    }
+
+    /// 自检截图用：把指针摆在牌桌上的某个位置（不触发悬停）
+    func debugPointer(_ p: NSPoint) {
+        pointerInside = bounds.contains(p)
+        lastPoint = p
+        updateLive()
     }
 
     // MARK: 拖放
@@ -947,9 +1095,9 @@ final class FDMapView: NSView {
     override func draggingExited(_ sender: NSDraggingInfo?) {
         pointerInside = false
         hot = nil
+        updateLive()
         guard hover != nil else { return }
         hover = nil
-        needsDisplay = true
         onHover?(nil, false)
     }
 
@@ -1135,6 +1283,9 @@ final class FDController {
     private var mapModel = FDMapModel()
     private var pending: [URL] = []
     private var hideAt: Date?
+    /// 豆包（办公模式）· 2026-12-11：拖拽还没松手。指针离开猫不代表拖拽结束，等鼠标真正松开再收牌
+    private var dragInFlight = false
+    private var releaseWatch: Timer?
     /// 豆包（办公模式）· 2026-12-11：归宿没把握、牌摆出来等用户补充；此时松手后的自动收牌要停住
     private var awaitingChoice = false
     private var awaitingAt: Date?
@@ -1175,9 +1326,10 @@ final class FDController {
 
     func present(for fileName: String?, pending urls: [URL] = []) {
         let key = (fileName ?? "") + "|" + urls.map { $0.lastPathComponent }.joined()
-        // draggingUpdated 每秒会调几十次，同一个文件不重复摆面板
+        // draggingUpdated 每秒会调几十次，同一个文件不重复摆面板；
+        // 拖拽还在进行中时更不能重摆，免得把用户刚选的路线冲掉
         if key == lastKey, let p = panel, p.isVisible,
-           Date().timeIntervalSince(lastPresent) < 20 { return }
+           dragInFlight || Date().timeIntervalSince(lastPresent) < 20 { return }
         lastKey = key
         lastPresent = Date()
         pending = urls
@@ -1205,6 +1357,9 @@ final class FDController {
         hoverCat = nil; hoverSub = nil; hoverIdx = nil
         awaitingChoice = false
         awaitingAt = nil
+        dragInFlight = false
+        releaseWatch?.invalidate()
+        releaseWatch = nil
     }
 
     /// 豆包（办公模式）· 2026-12-11：右键牌桌 = 先不归了
@@ -1507,7 +1662,8 @@ final class FDController {
     }
 
     /// 自检截图：把导图摆出来（不碰真实文件）
-    func debugMap(to path: String, focus: String?, hoverKey: String?, hotKey: String?) {
+    func debugMap(to path: String, focus: String?, hoverKey: String?, hotKey: String?,
+                  near: NSPoint? = nil) {
         if panel == nil { buildPanel() }
         guard let view = mapView, let panel else { return }
         lastFileName = "SC139_低温起振失败分析.pdf"
@@ -1527,9 +1683,33 @@ final class FDController {
             view.hot = find(k) ?? i
             refreshMap()
         }
+        if let near { view.debugPointer(near) }
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         snapshotMap(to: path)
         print("导图：\(mapModel.nodes.count) 个节点，\(mapModel.edges.count) 条连线")
+    }
+
+    /// 自检：指针在牌桌上乱走，每次都重画整张牌桌，量一量一次重绘要多久
+    func benchMap(iterations: Int) {
+        if panel == nil { buildPanel() }
+        guard let view = mapView, let panel else { return }
+        lastFileName = "SC139_低温起振失败分析.pdf"
+        refreshMap()
+        placePanel()
+        panel.orderFrontRegardless()
+        var total = 0.0, worst = 0.0
+        for k in 0..<max(1, iterations) {
+            let p = NSPoint(x: 150 + CGFloat((k * 37) % 480), y: 90 + CGFloat((k * 53) % 240))
+            let t0 = CFAbsoluteTimeGetCurrent()
+            view.debugPointer(p)
+            view.needsDisplay = true
+            view.displayIfNeeded()
+            let ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000
+            total += ms
+            worst = max(worst, ms)
+        }
+        print(String(format: "重绘 %d 次：平均 %.2f ms，最慢 %.2f ms（%d 个节点）",
+                     max(1, iterations), total / Double(max(1, iterations)), worst, mapModel.nodes.count))
     }
 
     func snapshotMap(to path: String) {
@@ -1733,6 +1913,7 @@ final class FDController {
         let files = urls.filter { !FD.isSkin($0) }
         guard let first = files.first else { return }
         physics?.fdMouthHold = 1.0
+        dragInFlight = true
 
         let key = files.map { $0.lastPathComponent }.joined(separator: "|")
         chosenCat = nil; chosenSub = nil
@@ -1835,12 +2016,42 @@ final class FDController {
         physics?.fdMouthHold = 0
         lastTraceKey = ""
         ensureCatVisible?()
+        watchForRelease()
+    }
+
+    /// 指针离开猫 ≠ 拖拽结束（用户可能正把文件往牌桌上拖）。
+    /// 盯着鼠标左键：还按着就等着，真正松开后再收牌；最多等 10 分钟兜底。
+    private func watchForRelease() {
+        if releaseWatch != nil { return }
         let stamp = lastPresent
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            // 豆包（办公模式）· 2026-12-11：正在等用户补充归宿时不收牌；期间又摆了新牌也不收
-            guard let self, !self.awaitingChoice, self.lastPresent == stamp else { return }
-            self.dismiss()
+        var waited: TimeInterval = 0
+        var saidHolding = false
+        FD.log("拖拽收尾：等鼠标真正松开再收牌")
+        let t = Timer(timeInterval: 0.15, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            waited += 0.15
+            // 两路取或：NSEvent 的按键状态 + CoreGraphics 的硬件状态，拖拽会话里也能认
+            let holding = (NSEvent.pressedMouseButtons & 1) != 0
+                || CGEventSource.buttonState(.combinedSessionState, button: .left)
+            guard !holding || waited >= 600 else {
+                if !saidHolding {
+                    saidHolding = true
+                    FD.log("鼠标还按着：牌桌先不收")
+                }
+                return
+            }
+            timer.invalidate()
+            self.releaseWatch = nil
+            self.dragInFlight = false
+            FD.log(waited >= 600 ? "等了 10 分钟还没松开：强制收牌" : "鼠标已松开：0.6 秒后收牌")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                // 正在等用户补充归宿时不收牌；期间又摆了新牌也不收
+                guard let self, !self.awaitingChoice, self.lastPresent == stamp else { return }
+                self.dismiss()
+            }
         }
+        releaseWatch = t
+        RunLoop.main.add(t, forMode: .common)
     }
 
     // MARK: 拖拽靠近时强制现身

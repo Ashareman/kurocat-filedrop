@@ -545,6 +545,20 @@ enum FDTarot {
         }
     }
 
+
+    /// 水滴：指针周围一圈很淡的凸透镜高光 + 细亮边，标出放大区的中心
+    static func drawLens(at c: NSPoint, radius: CGFloat) {
+        let r = NSRect(x: c.x - radius, y: c.y - radius, width: radius * 2, height: radius * 2)
+        let oval = NSBezierPath(ovalIn: r)
+        if let g = NSGradient(colors: [NSColor(white: 1, alpha: 0.15), NSColor(white: 1, alpha: 0.05),
+                                       NSColor(white: 1, alpha: 0)],
+                              atLocations: [0, 0.72, 1], colorSpace: .deviceRGB) {
+            g.draw(in: oval, relativeCenterPosition: .zero)
+        }
+        goldHi.withAlphaComponent(0.3).setStroke()
+        oval.lineWidth = 1
+        oval.stroke()
+    }
     // MARK: - 导图连线
 
     enum BranchState { case dim, route, hot }

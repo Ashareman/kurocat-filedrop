@@ -81,7 +81,7 @@ if let idx = CommandLine.arguments.firstIndex(of: "--palace-shot"),
 
 // 豆包（办公模式）· 2026-12-10：拖到猫头上之后落位卡牌
 // 豆包（办公模式）· 2026-12-11：落位卡牌改成归类推演导图，命令行跟着换
-//   KuroCat --map-shot <png> [聚焦类别|-] [悬停节点|-] [拖入节点|-]   把猫下面的归类导图摆出来截图（不碰真实文件）
+//   KuroCat --map-shot <png> [聚焦类别|-] [悬停节点|-] [拖入节点|-] [指针x,y|-]   把猫下面的归类导图摆出来截图（不碰真实文件）
 //   节点写成路径：类别名 / 类别/二级 / 类别/客户/文档类型
 if let idx = CommandLine.arguments.firstIndex(of: "--map-shot"),
    idx + 1 < CommandLine.arguments.count {
@@ -93,8 +93,23 @@ if let idx = CommandLine.arguments.firstIndex(of: "--map-shot"),
     }
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
-    FDController.shared.debugMap(to: path, focus: arg(2), hoverKey: arg(3), hotKey: arg(4))
+    var near: NSPoint?
+    if let s = arg(5) {
+        let parts = s.split(separator: ",").compactMap { Double($0) }
+        if parts.count == 2 { near = NSPoint(x: parts[0], y: parts[1]) }
+    }
+    FDController.shared.debugMap(to: path, focus: arg(2), hoverKey: arg(3), hotKey: arg(4), near: near)
     print("snapshot: \(path)")
+    exit(0)
+}
+
+// 豆包（办公模式）· 2026-12-11：导图重绘耗时自检（指针在牌桌上乱走，每次都重画整张牌桌）
+//   KuroCat --map-bench [次数]
+if let idx = CommandLine.arguments.firstIndex(of: "--map-bench") {
+    let n = idx + 1 < CommandLine.arguments.count ? Int(CommandLine.arguments[idx + 1]) ?? 300 : 300
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    FDController.shared.benchMap(iterations: n)
     exit(0)
 }
 
