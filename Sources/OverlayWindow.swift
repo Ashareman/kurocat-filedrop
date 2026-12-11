@@ -2675,9 +2675,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
                 // 豆包（办公模式）· 2026-12-10：飞书入口
                 let r9 = 3 + rh * 9
-                card.addSubview(makeLabel(tr("飞书（登录 / 待办 / 吸收 / FAQ / MAOWCHAT）",
-                                             "Feishu (login / to-dos / absorb / FAQ / MAOWCHAT)",
-                                             "Feishu (вход / задачи / поглощение / FAQ / MAOWCHAT)"), yPos: r9, width: 400))
+                card.addSubview(makeLabel(tr("飞书（登录 / 待办 / 吸收 / FAQ）",
+                                             "Feishu (login / to-dos / absorb / FAQ)",
+                                             "Feishu (вход / задачи / поглощение / FAQ)"), yPos: r9, width: 400))
                 let pfBtn = makeBtn(tr("打开…", "Open…", "Открыть…"),
                                     variant: .secondary,
                                     action: #selector(onTapLark),

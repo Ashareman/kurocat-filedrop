@@ -584,7 +584,7 @@ if CommandLine.arguments.contains("--profile-print") {
 //   KuroCat --lark-absorb             扫一遍飞书群消息，打印新候选
 //   KuroCat --lark-absorb-accept-all  把全部候选收进知识库（00_收件箱/飞书吸收-<日期>.md）
 //   KuroCat --lark-faq                生成一期 FAQ 并发布到飞书
-//   KuroCat --lark-shot <页> <png>    截一张飞书面板（页：0 身份 / 1 待办 / 2 吸收 / 3 FAQ / 4 MAOWCHAT）
+//   KuroCat --lark-shot <页> <png>    截一张飞书面板（页：0 身份 / 1 待办 / 2 吸收 / 3 FAQ）
 //   状态与多维表格可用 KUROCAT_LARK_STATE / KUROCAT_LARK_TODO_BASE / KUROCAT_LARK_TODO_TABLE 指向别处
 if CommandLine.arguments.contains("--lark-login") {
     _ = NSApplication.shared

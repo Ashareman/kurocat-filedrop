@@ -1,9 +1,10 @@
 //
 //  FDLarkWindow.swift
-//  飞书面板：身份 / 待办 / 吸收 / FAQ / MAOWCHAT。
+//  飞书面板：身份 / 待办 / 吸收 / FAQ。
 //  「个人画像」入口已取消，画像由这里的「登录飞书并识别岗位」生成。
 //
 //  豆包（办公模式）· 2026-12-10 新增
+//  豆包（办公模式）· 2026-12-11 去掉 MAOWCHAT 页签
 //
 
 import AppKit
@@ -68,7 +69,7 @@ final class FDLarkWindowController: NSWindowController, NSWindowDelegate {
         root.wantsLayer = true
         root.layer?.backgroundColor = FDTheme.bg.cgColor
 
-        seg = NSSegmentedControl(labels: ["身份", "待办", "吸收", "FAQ", "MAOWCHAT"],
+        seg = NSSegmentedControl(labels: ["身份", "待办", "吸收", "FAQ"],
                                  trackingMode: .selectOne, target: self, action: #selector(tabChanged))
         seg.selectedSegment = 0
         seg.translatesAutoresizingMaskIntoConstraints = false
@@ -127,8 +128,9 @@ final class FDLarkWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func present(tab: Int = 0) {
-        self.tab = tab
-        seg.selectedSegment = tab
+        // 豆包（办公模式）· 2026-12-11：页签从五个减到四个，越界的一律落到 FAQ
+        self.tab = min(max(tab, 0), 3)
+        seg.selectedSegment = self.tab
         rebuild()
         NSApp.activate(ignoringOtherApps: true)
         showWindow(nil)
@@ -165,8 +167,7 @@ final class FDLarkWindowController: NSWindowController, NSWindowDelegate {
         case 0: buildIdentity()
         case 1: buildTodos()
         case 2: buildAbsorb()
-        case 3: buildFAQ()
-        default: buildMaow()
+        default: buildFAQ()
         }
     }
 
@@ -653,48 +654,5 @@ final class FDLarkWindowController: NSWindowController, NSWindowDelegate {
     @objc private func saveFAQNotify() {
         FDLarkFAQ.notifyChatID = fieldControls["notify_chat_id"]?.stringValue ?? ""
         onToast?("通知设置已保存")
-    }
-
-    // MARK: MAOWCHAT
-
-    private func buildMaow() {
-        header("MAOWCHAT 匿名聊天室")
-        addText("公司内部的匿名聊天室：免登录、随机猫猫马甲、不记录任何身份。数据层（多维表格五张表）和妙搭搭建规格已经建好；妙搭应用本身要在妙搭里搭，搭好把网址填在下面。")
-        fieldRow("聊天室网址", "maowchat_url", FDMaowChat.url)
-        row([button("保存网址", #selector(saveMaowURL)),
-             button("打开聊天室", #selector(openMaow))])
-        if !FDMaowChat.isReady {
-            addText("还没填网址：猫端入口会先打开多维表格。", 12, FDTheme.warn)
-        }
-        row([button("打开多维表格", #selector(openMaowBase)),
-             button("打开搭建规格", #selector(openMaowSpec)),
-             button("复制妙搭提示词", #selector(copyMaowPrompt))])
-        header("隐私规则（会写进应用首页）")
-        addText("1. 不登录、不记身份：任何表里都没有姓名、工号、部门、邮箱。")
-        addText("2. 马甲随机生成，只存在浏览器里；删掉浏览器数据就失去这个马甲。")
-        addText("3. 管理员看得到消息内容和马甲，看不到马甲背后是谁。")
-        addText("4. 不要发真实姓名、客户名、公司名、序列号和未公开信息；命中敏感词的消息先进「待审核」。")
-        addText("5. 每条消息都能举报；被屏蔽的消息所有人看不到。")
-    }
-
-    @objc private func saveMaowURL() {
-        FDMaowChat.url = fieldControls["maowchat_url"]?.stringValue ?? ""
-        onToast?(FDMaowChat.isReady ? "网址已保存" : "网址已清空")
-        rebuild()
-    }
-
-    @objc private func openMaow() {
-        if !FDMaowChat.open() {
-            onToast?("还没填聊天室网址，先打开多维表格看看")
-            FDMaowChat.openBase()
-        }
-    }
-
-    @objc private func openMaowBase() { FDMaowChat.openBase() }
-    @objc private func openMaowSpec() { FDMaowChat.openSpec() }
-
-    @objc private func copyMaowPrompt() {
-        FDMaowChat.copyPrompt()
-        onToast?("妙搭提示词已复制")
     }
 }

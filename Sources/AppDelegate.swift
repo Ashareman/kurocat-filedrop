@@ -1288,15 +1288,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         findItem.target = self
         menu.addItem(findItem)
 
-        // 豆包（办公模式）· 2026-12-10：飞书入口（个人画像入口已取消）
+        // 豆包（办公模式）· 2026-12-10：飞书入口（个人画像入口已取消）；2026-12-11：去掉 MAOWCHAT 入口
         let me = FDLarkAccount.me()
         let larkItem = NSMenuItem(title: me.isLoggedIn ? "🐱 飞书 · \(me.name)" : "🐱 飞书（登录 / 待办 / 吸收 / FAQ）",
                                   action: #selector(openLark), keyEquivalent: "")
         larkItem.target = self
         menu.addItem(larkItem)
-        let maowItem = NSMenuItem(title: "💬 MAOWCHAT 匿名聊天室", action: #selector(openMaowChat), keyEquivalent: "")
-        maowItem.target = self
-        menu.addItem(maowItem)
 
         // 豆包（办公模式）· 2026-12-11：飞书里 @我 / 私聊我的消息自动存成待办（只存本地，不进多维表格）
         let inboxN = FDLarkInbox.todos().count
@@ -1861,10 +1858,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func openLark() { openLarkPanel(tab: 0) }
 
     func openLarkPanel(tab: Int) { FDLarkWindowController.shared.present(tab: tab) }
-
-    @objc func openMaowChat() {
-        if !FDMaowChat.open() { openLarkPanel(tab: 4) }
-    }
 
     @objc func generateWeekly() {
         guard let f = FDWeekly.generate() else {

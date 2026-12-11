@@ -5,6 +5,15 @@
 
 最后更新：2026-12-11（当前最新线上版本：`v1.7.3`）
 
+## 2026-12-11 · 去掉 MAOWCHAT 匿名聊天室
+
+- 豆包（办公模式）：用户要求「去掉maowchat 功能」。
+- **删掉的文件**：`Sources/FDMaowChat.swift`（猫端入口：网址存取、打开多维表格 / 搭建规格、复制妙搭提示词）、`docs/MAOWCHAT-妙搭搭建规格.md`（备份在 git 历史 `29a1e8c`）。
+- **删掉的入口**：状态栏菜单「💬 MAOWCHAT 匿名聊天室」；飞书面板的第 5 个页签「MAOWCHAT」（面板变成四个页签：身份 / 待办 / 吸收 / FAQ；越界的页码一律落到 FAQ）；设置卡片里「飞书（登录 / 待办 / 吸收 / FAQ / MAOWCHAT）」的文案（三语）；`build.sh` 的登记。
+- **没动**：飞书侧的「MAOWCHAT 匿名聊天室」多维表格和搭建规格云文档没有删（那是飞书上的数据，删不删由你定）；`~/.filedrop/lark.json` 里本来就没有 `maowchat` 段。
+- 自检：40 个源文件类型检查、`./build.sh`（exit 0，二进制 sha256 `3555e495…`）；`check-rig.sh`（582 cases match）/ `check-skins.sh` / `check-eye-closure.sh` / `parse_test` / `update_verify_test` 全过；`--lark-inbox-test` 18 项、`--todo-test` 38 项、`--tag-e2e` 全过；`--lark-shot 4` 截图确认面板只剩四个页签、页码 4 落到 FAQ；装好的二进制里搜不到 `maowchat`。已替换并重启 `~/Applications/KuroCat-FileDrop.app`（上一版备份 `~/Library/Application Support/KuroCat/backup/KuroCat-FileDrop-20261211-nomaow-before.app`）。
+- 未做 / 待定：没有在真实屏幕上点过菜单和面板；飞书多维表格与云文档保留；Windows 端未移植；未推送远端。
+
 ## 2026-12-11 · 飞书群里 @我 的消息、别人私聊我的消息，自动收成待办
 
 - 豆包（办公模式）：用户要求「自动识别 飞书中群@我 的信息保存进代办 或者私聊我的」。
@@ -288,7 +297,7 @@
 |---|---|---|---|---|
 | **P2** | 🟡 macOS 已做，Windows / Linux 未移植 | **拖放归档的开放标签层**：拖入文件后系统分析文件名与正文自动起标签（本地候选 + 模型挑补，可自创，不受「客户 / 个人 / 广和通」等既有框架限制），归档后弹标签条供手动增删；标签写进文件名尾部 `原名 [#标签一][#标签二].ext`（跨平台，Windows / Linux 打开就能看见；在资源管理器里改名字里的 `[#…]` 段等于改标签），`~/.filedrop/tags.json` 只做索引；归位页流水行显示标签、单击记录可改；删过的标签不再自动加回；宫殿「标签」视图按标签浏览所有文件。 | macOS / Windows / Linux | macOS：`Sources/FDTags.swift`（豆包（办公模式）· 2026-12-10）；规格见 `../交互规范.md` §2.5；Windows 移植时沿用同一套文件名标签段、`tags.json` 结构与合并顺序 |
 | **P2** | 🟡 macOS 入口已取消（改为飞书登录识别），Windows / Linux 未移植 | **个人画像入口**：~~首次启动弹一次画像面板~~（2026-12-10 起取消，见下一行「与飞书结合」）；保存后写 `~/.filedrop/profile.json` 与知识库笔记 `<vault>/95_管理/用户画像/笔记-用户画像.md`，并把「个人风格」块拼进检索问答提示词。部门为可搜索下拉 + 可手打，候选表在 `~/.filedrop/org.json`（飞书通讯录权限读不到部门名称，层级未核实）。 | macOS / Windows / Linux | macOS：`Sources/FDProfile.swift`（豆包（办公模式）· 2026-12-09）；规格见 `../交互规范.md` §5.6；**2026-12-10 起不再有独立画像入口**：画像由「飞书登录 → 识别岗位」生成并写同一份 `profile.json` 与画像笔记，手改在飞书面板里做，手改过的字段不再被识别覆盖 |
-| **P2** | 🟡 macOS 已做，Windows / Linux 未移植 | **与飞书深度结合（四个方向）**：① 飞书登录 → 识别岗位并给建议（不再有画像入口）；② 待办与「KuroCat 待办」多维表格双向同步（工作记录、便于转办、多端同步）；③ 主动吸收飞书群消息补充本地知识库，每周反哺一期 FAQ 到飞书云文档；④ MAOWCHAT 匿名聊天室（多维表格做数据层 + 妙搭做前端，不存任何身份字段）。 | macOS / Windows / Linux | macOS：`Sources/FDLark*.swift` / `FDMaowChat.swift`（豆包（办公模式）· 2026-12-10）；妙搭搭建规格见 `docs/MAOWCHAT-妙搭搭建规格.md`；状态在 `~/.filedrop/lark.json`；Windows 移植时沿用同一套本地ID算法、多维表格字段名与状态结构 |
+| **P2** | 🟡 macOS 已做，Windows / Linux 未移植 | **与飞书深度结合（三个方向）**：① 飞书登录 → 识别岗位并给建议（不再有画像入口）；② 待办与「KuroCat 待办」多维表格双向同步（工作记录、便于转办、多端同步）；③ 主动吸收飞书群消息补充本地知识库，每周反哺一期 FAQ 到飞书云文档。 | macOS / Windows / Linux | macOS：`Sources/FDLark*.swift`（豆包（办公模式）· 2026-12-10）；状态在 `~/.filedrop/lark.json`；Windows 移植时沿用同一套本地ID算法、多维表格字段名与状态结构；原第 ④ 项 MAOWCHAT 匿名聊天室已于 2026-12-11 去掉（豆包（办公模式）） |
 | **P2** | 🟡 macOS 已做，Windows / Linux 未移植 | **知识库按客户项目归纳 + 左侧客户信息面板**：思维宫殿「知识库」页以客户档案页（`04_客户项目/客户-*.md`）为枢纽，把双链互指、枢纽 `related`、frontmatter `customer`、标题或路径含客户名/别名的笔记归为「强相关」，正文提及的归为「提及」；力学布局加入客户项目边（强 1.8 / 提及 0.45），不与主网络相连的分量（孤岛、小对子、独立客户项目簇）统一摆到外圈（布局缓存版本 4）；点客户枢纽节点或顶栏「客户项目」按钮后，左侧面板按 MCS / MTC / MBB 归口罗列该客户已收集的信息（范围对齐广和通《客户项目导入需求评估表》），待办（橙）与风险（红）高亮置顶，未收集项标「未收集」。 | macOS / Windows / Linux | macOS：`Sources/MPCustomer.swift`（豆包（办公模式）· 2026-12-09）；规格见 `../交互规范.md` §5.7；库内 SOC 按 MCS 归口为自行判定，可用 `~/.filedrop/product-lines.json` 覆盖；**2026-12-09 起客户信息改由知识库页右侧抽屉承载**（顶栏「客户项目」按钮与左侧浮层已删除，见上方「知识库页按 Event Horizon 风格原生重画」）；**未收集项可在抽屉里点击补录并写回客户档案**（见上方「客户信息补录卡片」） |
 | **P0** | 🟢 已纳入 v1.7.2 | **Linux/Wayland 全屏检测崩溃（#111）**：`isOtherWindowFullscreen()` 两次 `XGetWindowProperty` 调用加上 `gdk_x11_display_error_trap_push/pop` 并释放失败时的属性缓存，避免 XWayland 瞬态窗口触发 `BadWindow` SIGTRAP。 | Linux | 待原环境复测 |
 | **P1** | 🟢 已纳入 v1.7.2 | **Wayland 桌面光标冻结与 Windows 布局重键（#110 / #112）**：Linux `XQueryPointer` 无子窗口（`child == 0`）时仍采纳变化的根坐标；Windows `pollAsyncFallback` 按前台线程 `HKL` 解析主键区 VK，避免 Colemak 等自定义布局出现重复键与持键提前释放。 | Linux / Windows | 已添加键盘回归，待原环境复测 |
@@ -557,3 +566,4 @@
 - 2026-12-11｜豆包（办公模式）｜新增本轮条目（4 个 bug + 7 项优化），更新「最后更新」日期
 - 2026-12-11｜豆包（办公模式）｜新增条目：多个文件 / 文件夹拖进来逐个识别归宿（牌桌左侧一列带状态的文件牌）
 - 2026-12-11｜豆包（办公模式）｜新增条目：飞书群里 @我 的消息与别人私聊我的消息自动收成待办（只存本地，菜单「📨 飞书 @我 / 私聊 → 待办」可开关 / 改间隔 / 立即查）
+- 2026-12-11｜豆包（办公模式）｜新增条目：去掉 MAOWCHAT 匿名聊天室（删源文件、规格文档、菜单入口、面板页签；Backlog 由「四个方向」改为「三个方向」）；飞书侧多维表格与云文档保留
