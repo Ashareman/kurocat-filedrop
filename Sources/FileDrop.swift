@@ -149,6 +149,19 @@ enum FDText {
     }
 
     /// zip：列条目，挑第一个文本类文件读
+    /// 文件夹抽不出正文：把里面装的文件名当线索（最多 60 个）
+    static func folderOutline(_ url: URL, maxNames: Int = 60) -> String {
+        guard let en = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil,
+                                                      options: [.skipsHiddenFiles, .skipsPackageDescendants])
+        else { return "" }
+        var out: [String] = []
+        for case let u as URL in en {
+            out.append(u.lastPathComponent)
+            if out.count >= maxNames { break }
+        }
+        return out.joined(separator: "\n")
+    }
+
     private static func extractZipText(_ url: URL, _ maxChars: Int) -> String {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
@@ -722,7 +735,7 @@ enum FDClipboard {
 
 /// 导图上的一个节点
 struct FDMapNode {
-    enum Kind { case root, category, sub, doc }
+    enum Kind { case root, category, sub, doc, all }
     var kind: Kind
     /// 唯一路径：类别名 / 类别/二级 / 类别/客户/文档类型；根牌为空
     var key: String
@@ -731,6 +744,9 @@ struct FDMapNode {
     var tint: NSColor
     var recommended: Bool
     var parent: Int?
+    /// 豆包（办公模式）· 2026-12-11：多文件时，这张文件牌是批次里的第几个；徽记画什么（？待定 / ✓按推荐 / ✎手动）
+    var fileIndex: Int?
+    var emblem: String?
 }
 
 /// 一张完整的导图：节点、分列、连线、当前高亮路线、底部两行说明
@@ -741,6 +757,12 @@ struct FDMapModel {
     var route: [Int] = []
     var routeText = ""
     var reasonText = ""
+    /// 豆包（办公模式）· 2026-12-11：一次拖了多个：左侧是一列文件牌，逐个定归宿
+    var multi = false
+    /// 正看的那个文件牌
+    var focusRoot: Int?
+    /// 批次里还有几个没定归宿
+    var pending = 0
 }
 
 /// 猫下面的牌桌：把「文件 → 类别 → 二级 → 文档类型」的推演画成一张思维导图。
@@ -750,8 +772,11 @@ final class FDMapView: NSView {
     private(set) var hover: Int?
     var hot: Int? { didSet { needsDisplay = true } }
     var onHover: ((Int?, Bool) -> Void)?
-    var onPick: ((Int) -> Void)?
+    /// 豆包（办公模式）· 2026-12-11：第二个参数 = 按着 ⌥（剩下的都放这儿）
+    var onPick: ((Int, Bool) -> Void)?
     var onDropPick: (([URL], Int) -> Void)?
+    /// 多文件时滚轮翻页
+    var onScroll: ((CGFloat) -> Void)?
     /// 豆包（办公模式）· 2026-12-11：右键整张牌桌 = 取消
     var onCancel: (() -> Void)?
 
@@ -760,6 +785,9 @@ final class FDMapView: NSView {
     static let rowGap: CGFloat = 7
     static let rootW: CGFloat = 92
     static let rootH: CGFloat = 150
+    /// 豆包（办公模式）· 2026-12-11：多文件时左侧文件牌更宽，一次看 6 张
+    static let rootWMulti: CGFloat = 172
+    static let rootRows = 6
     static let colGap: CGFloat = 46
     static let padX: CGFloat = 26
     static let headerH: CGFloat = 38
@@ -770,10 +798,10 @@ final class FDMapView: NSView {
     static let lift: CGFloat = 4
 
     /// 牌桌大小固定：四列（文件 / 类别 / 二级 / 文档类型），拖动途中换了类别也不会跳
-    static func panelSize() -> NSSize {
+    static func panelSize(multi: Bool = false) -> NSSize {
         let rowsH = nodeH * CGFloat(maxRows) + rowGap * CGFloat(maxRows - 1)
         let contentH = max(rowsH, rootH)
-        return NSSize(width: padX * 2 + rootW + nodeW * 3 + colGap * 3,
+        return NSSize(width: padX * 2 + (multi ? rootWMulti : rootW) + nodeW * 3 + colGap * 3,
                       height: headerH + liftRoom + contentH + bottomH)
     }
 
@@ -787,6 +815,7 @@ final class FDMapView: NSView {
     private var pointerInside = false
     private var lastPoint: NSPoint?
     private var tableCache: NSImage?
+    private var tableCacheKey = ""
     private var relaying = false
 
     /// 水滴的半径：离水滴中心这么远的牌完全不受影响
@@ -809,22 +838,26 @@ final class FDMapView: NSView {
 
     // MARK: 摆位
 
-    private func relayout() {
+    func relayout() {
         let rowsH = Self.nodeH * CGFloat(Self.maxRows) + Self.rowGap * CGFloat(Self.maxRows - 1)
         let contentH = max(rowsH, Self.rootH)
+        // 单个文件：左侧是一张竖牌；多个文件：左侧是一列横放的文件牌
+        let rootW = model.multi ? Self.rootWMulti : Self.rootW
         frames = Array(repeating: .zero, count: model.nodes.count)
         for (c, col) in model.columns.enumerated() {
             let n = col.count
             guard n > 0 else { continue }
-            let total = CGFloat(n) * Self.nodeH + CGFloat(n - 1) * Self.rowGap
+            let tall = c == 0 && !model.multi
+            let h = tall ? Self.rootH : Self.nodeH
+            let total = CGFloat(n) * h + CGFloat(n - 1) * Self.rowGap
             let top = Self.bottomH + (contentH + total) / 2
             let x = c == 0 ? Self.padX
-                : Self.padX + Self.rootW + Self.colGap + CGFloat(c - 1) * (Self.nodeW + Self.colGap)
+                : Self.padX + rootW + Self.colGap + CGFloat(c - 1) * (Self.nodeW + Self.colGap)
             for (i, idx) in col.enumerated() where idx < frames.count {
-                let y = top - Self.nodeH - CGFloat(i) * (Self.nodeH + Self.rowGap)
+                let y = top - h - CGFloat(i) * (h + Self.rowGap)
                 frames[idx] = NSRect(x: x.rounded(), y: y.rounded(),
-                                     width: c == 0 ? Self.rootW : Self.nodeW,
-                                     height: c == 0 ? Self.rootH : Self.nodeH)
+                                     width: c == 0 ? rootW : Self.nodeW,
+                                     height: h)
             }
         }
         updateLive()
@@ -896,16 +929,16 @@ final class FDMapView: NSView {
         for col in model.columns where col.count == 1 {
             // 只有一张牌的列：原地按比例放大 / 缩小
             let i = col[0]
-            let w = Self.nodeW * sc[i], h = Self.nodeH * sc[i]
+            let w = frames[i].width * sc[i], h = frames[i].height * sc[i]
             rects[i] = NSRect(x: frames[i].midX - w / 2, y: frames[i].midY - h / 2, width: w, height: h)
         }
         for col in model.columns where col.count > 1 {
-            let hs = col.map { Self.nodeH * sc[$0] }
+            let hs = col.map { frames[$0].height * sc[$0] }
             let total = hs.reduce(0, +) + Self.rowGap * CGFloat(col.count - 1)
             let midY = (frames[col[0]].maxY + frames[col[col.count - 1]].minY) / 2
             var y = midY + total / 2
             for (k, i) in col.enumerated() {
-                let h = hs[k], w = Self.nodeW * sc[i]
+                let h = hs[k], w = frames[i].width * sc[i]
                 y -= h
                 rects[i] = NSRect(x: frames[i].midX - w / 2, y: y, width: w, height: h)
                 y -= Self.rowGap
@@ -943,10 +976,14 @@ final class FDMapView: NSView {
     // MARK: 画
 
     override func draw(_ dirtyRect: NSRect) {
-        if tableCache == nil {
-            tableCache = FDTarot.tableImage(size: bounds.size,
-                                            title: "推演归类 · 顺着牌走，可以改走别的路",
-                                            hint: "拖到一张牌上 · 右键取消")
+        let tableTitle = model.multi ? "逐个归类 · 每个文件 / 文件夹各走各的路"
+                                      : "推演归类 · 顺着牌走，可以改走别的路"
+        let tableHint = model.multi ? "拖到牌上定这一个 · 点文件牌换看 · 滚轮翻页 · 右键取消"
+                                    : "拖到一张牌上 · 右键取消"
+        let key = tableTitle + "@\(Int(bounds.width))x\(Int(bounds.height))"
+        if tableCache == nil || tableCacheKey != key {
+            tableCache = FDTarot.tableImage(size: bounds.size, title: tableTitle, hint: tableHint)
+            tableCacheKey = key
         }
         tableCache?.draw(in: bounds)
         guard live.count == model.nodes.count, scales.count == model.nodes.count else { return }
@@ -990,13 +1027,21 @@ final class FDMapView: NSView {
                 t.translateX(by: -f.midX, yBy: -f.midY)
                 t.concat()
             }
-            if n.kind == .root {
+            if n.kind == .root, !model.multi {
                 let (t, sz) = FDTarot.fitted(n.title, sizes: [11.5, 10.5, 10, 9.5], bold: true,
                                              width: Self.rootW - 28, maxLines: 2)
                 FDTarot.drawFace(in: base, index: 0, title: t,
                                  caption: i == hot ? "松手放这里" : n.caption,
                                  recommended: false, hot: i == hot, lifted: i == hover, tint: n.tint,
                                  titleSize: sz)
+            } else if n.kind == .root {
+                // 多文件：文件牌。徽记 = ？待定 / ✓按推荐 / ✎手动；正看的这张亮金边
+                FDTarot.drawPlaque(in: base, title: n.title, recommended: false,
+                                   hot: i == hot, onRoute: i == model.focusRoot, tint: n.tint,
+                                   emblem: n.emblem)
+            } else if n.kind == .all {
+                FDTarot.drawPlaque(in: base, title: n.title, recommended: true,
+                                   hot: i == hot, onRoute: false, tint: n.tint, emblem: "✓")
             } else {
                 FDTarot.drawPlaque(in: base, title: n.title, recommended: n.recommended,
                                    hot: i == hot, onRoute: route.contains(i), tint: n.tint)
@@ -1072,6 +1117,20 @@ final class FDMapView: NSView {
         updateLive()
     }
 
+    /// 牌桌换尺寸（单个文件 ↔ 多个文件）：重建桌布并重新摆牌
+    func resize(multi: Bool) {
+        let s = Self.panelSize(multi: multi)
+        guard bounds.size != s else { return }
+        frame = NSRect(origin: .zero, size: s)
+        tableCache = nil
+        relayout()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard model.multi else { return }
+        onScroll?(event.scrollingDeltaY)
+    }
+
     /// 自检截图用：直接指定悬停的节点（指针就压在这张牌上）
     func debugHover(_ i: Int?) {
         pointerInside = true
@@ -1122,7 +1181,9 @@ final class FDMapView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if let i = index(at: convert(event.locationInWindow, from: nil)) { onPick?(i) }
+        if let i = index(at: convert(event.locationInWindow, from: nil)) {
+            onPick?(i, event.modifierFlags.contains(.option))
+        }
     }
 }
 
@@ -1303,6 +1364,26 @@ final class FDController {
     private var dragged: [URL] = []
     private var lastVerdict: FDLLM.Verdict?
     private var lastPlanLabel: String = ""
+
+    /// 豆包（办公模式）· 2026-12-11：批次 —— 一次拖进来的每个文件 / 文件夹各有一份推演，各定各的归宿
+    private struct BatchItem {
+        let url: URL
+        var name: String
+        var isFolder: Bool
+        var content: String?
+        var verdict: FDLLM.Verdict?
+        var planLabel = ""
+        var route = Route()
+        var assigned: String?      // 归宿「类别/二级[/文档类型]」；nil = 还没定
+        var byUser = false         // 用户亲手选的（否则是按推荐自动定的）
+    }
+    private var batch: [BatchItem] = []
+    /// 正看第几个
+    private var focus = 0
+    /// 左侧文件牌窗口的起点
+    private var rootStart = 0
+    private var batchStamp = 0
+    private var lastBatchKey = ""
     let thought = FDThoughtPanel()
 
     /// 豆包（办公模式）· 2026-12-10：开放标签层。每个文件一个打标签过程，归档后才落盘
@@ -1341,6 +1422,7 @@ final class FDController {
         lastKey = key
         lastPresent = Date()
         pending = urls
+        batch = []
 
         if panel == nil { buildPanel() }
         guard let panel else { return }
@@ -1359,6 +1441,11 @@ final class FDController {
         panel?.orderOut(nil)
         pending = []
         dragged = []
+        batch = []
+        focus = 0
+        rootStart = 0
+        batchStamp += 1
+        lastBatchKey = ""
         hideAt = nil
         lastKey = ""
         chosenCat = nil; chosenSub = nil
@@ -1393,7 +1480,8 @@ final class FDController {
         v.wantsLayer = true
         v.registerForDraggedTypes([.fileURL])
         v.onHover = { [weak self] i, inside in self?.mapHover(i, inside: inside) }
-        v.onPick = { [weak self] i in self?.choose(i) }
+        v.onPick = { [weak self] i, opt in self?.choose(i, option: opt) }
+        v.onScroll = { [weak self] dy in self?.scrollFiles(dy) }
         v.onDropPick = { [weak self] urls, i in self?.choose(i, urls: urls) }
         v.onCancel = { [weak self] in self?.cancelChoice() }
         p.contentView = v
@@ -1404,7 +1492,7 @@ final class FDController {
     /// 牌桌摆在猫正下方，放不下就翻到猫上面
     private func placePanel() {
         guard let panel else { return }
-        let size = FDMapView.panelSize()
+        let size = mapView?.bounds.size ?? FDMapView.panelSize()
         let anchor = anchorProvider?() ?? NSRect(x: 400, y: 400, width: 200, height: 200)
         var x = anchor.midX - size.width / 2
         var y = anchor.minY - size.height - 12
@@ -1415,12 +1503,15 @@ final class FDController {
             y = min(y, vf.maxY - size.height - 8)
         }
         panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
+        mapView?.relayout()
     }
 
     private func refreshMap() {
         guard let v = mapView else { return }
+        normalizeWindow()
         let m = buildMap()
         mapModel = m
+        v.resize(multi: m.multi)
         v.model = m
     }
 
@@ -1441,10 +1532,11 @@ final class FDController {
         var contentHits: [String] = []
     }
 
-    private func currentRoute(name: String) -> Route {
-        let decision = FDMatcher.shared.decide(name, content: lastContent)
-        let plan = FDOrganize.plan(fileName: name, content: lastContent, clientMatched: decision.client)
-        let ai = lastVerdict.flatMap { v -> FDLLM.Verdict? in
+    /// 给一个文件 / 文件夹算路线：规则 + AI 复核
+    private func route(name: String, content: String?, verdict: FDLLM.Verdict?) -> Route {
+        let decision = FDMatcher.shared.decide(name, content: content)
+        let plan = FDOrganize.plan(fileName: name, content: content, clientMatched: decision.client)
+        let ai = verdict.flatMap { v -> FDLLM.Verdict? in
             (FDLayout.dir(for: v.category) != nil && !v.target.isEmpty && v.confidence != "low") ? v : nil
         }
         var r = Route()
@@ -1452,7 +1544,7 @@ final class FDController {
         r.subFull = plan.sub
         r.planSub = plan.sub
         r.reason = plan.reason
-        r.doc = FDOrganize.docType(name, content: lastContent)
+        r.doc = FDOrganize.docType(name, content: content)
         r.aliasKey = decision.aliasKey
         r.nameHits = decision.nameHits
         r.contentHits = decision.contentHits
@@ -1477,22 +1569,63 @@ final class FDController {
     }
 
     /// 把推演摆成一张导图：文件 → 类别 → 二级 →（客户资料）文档类型
+    /// 多个文件时：左侧是一列文件牌（带状态），右边三列是「正看的那个」的路线
     private func buildMap() -> FDMapModel {
         var m = FDMapModel()
-        let name = lastFileName ?? ""
-        let r = currentRoute(name: name)
+        let item = focusItem()
+        let name = item?.name ?? lastFileName ?? ""
+        let content = item?.content ?? lastContent
+        let verdict = item?.verdict ?? lastVerdict
+        let r = route(name: name, content: content, verdict: verdict)
         let tints = FDTheme.folders
         func isClient(_ cat: String) -> Bool { cat == "客户资料" }
+        let multi = batch.count > 1
+        m.multi = multi
+        m.pending = batch.filter { $0.assigned == nil }.count
 
-        // 根牌：文件本身，带上文件名里找到的线索
-        let clue: String
-        if let k = r.aliasKey { clue = "别名「\(k)」" }
-        else if let k = r.nameHits.first { clue = "命中「\(k)」" }
-        else if let k = r.contentHits.first { clue = "正文「\(k)」" }
-        else { clue = "没有线索" }
-        let stem = (name as NSString).deletingPathExtension
-        m.nodes.append(FDMapNode(kind: .root, key: "", title: name.isEmpty ? "文件" : (stem.isEmpty ? name : stem),
-                                 caption: clue, tint: tints[0], recommended: false, parent: nil))
+        // 根：单个文件是一张竖牌；多个文件是一列文件牌（一次看 6 张，围绕正看的那个开窗）
+        var rootCol: [Int] = []
+        let rootIdx: Int
+        if multi {
+            let rows = FDMapView.rootRows
+            let lo = min(rootStart, max(0, batch.count - rows))
+            let hi = min(lo + rows, batch.count)
+            var fileIdx: [Int: Int] = [:]
+            for i in lo..<hi {
+                let it = batch[i]
+                fileIdx[i] = m.nodes.count
+                rootCol.append(m.nodes.count)
+                // 徽记底色 = 状态：朱红还没定 / 青绿按推荐定了 / 金色你亲手改过
+                let statusTint: NSColor
+                if it.assigned == nil { statusTint = NSColor(calibratedRed: 0.86, green: 0.33, blue: 0.20, alpha: 1) }
+                else if it.byUser { statusTint = NSColor(calibratedRed: 0.93, green: 0.72, blue: 0.28, alpha: 1) }
+                else { statusTint = NSColor(calibratedRed: 0.24, green: 0.64, blue: 0.47, alpha: 1) }
+                m.nodes.append(FDMapNode(kind: .root, key: "file:\(i)", title: it.name,
+                                         caption: it.assigned ?? "", tint: statusTint,
+                                         recommended: false, parent: nil, fileIndex: i,
+                                         emblem: it.assigned == nil ? "？" : (it.byUser ? "✎" : "✓")))
+            }
+            rootIdx = fileIdx[focus] ?? rootCol.first ?? 0
+            if m.pending > 0 {
+                // 还有没把握的：留一张「全部按推荐」，一次收掉
+                rootCol.append(m.nodes.count)
+                m.nodes.append(FDMapNode(kind: .all, key: "__all__", title: "全部按推荐", caption: "",
+                                         tint: tints[1], recommended: true, parent: nil))
+            }
+        } else {
+            // 根牌：文件本身，带上文件名里找到的线索
+            let clue: String
+            if let k = r.aliasKey { clue = "别名「\(k)」" }
+            else if let k = r.nameHits.first { clue = "命中「\(k)」" }
+            else if let k = r.contentHits.first { clue = "正文「\(k)」" }
+            else { clue = "没有线索" }
+            let stem = (name as NSString).deletingPathExtension
+            rootIdx = 0
+            rootCol = [0]
+            m.nodes.append(FDMapNode(kind: .root, key: "", title: name.isEmpty ? "文件" : (stem.isEmpty ? name : stem),
+                                     caption: clue, tint: tints[0], recommended: false, parent: nil))
+        }
+        m.focusRoot = rootIdx
 
         // 第一层：五大类
         var catIdx: [String: Int] = [:]
@@ -1502,7 +1635,7 @@ final class FDController {
             catCol.append(m.nodes.count)
             m.nodes.append(FDMapNode(kind: .category, key: c.name, title: c.name, caption: "",
                                      tint: tints[i % tints.count], recommended: c.name == r.category,
-                                     parent: 0))
+                                     parent: rootIdx))
         }
 
         // 第二层：只看「正聚焦」的那一类。悬停 / 点选别的类别，导图就从那一类继续往下长
@@ -1510,8 +1643,8 @@ final class FDController {
         if catIdx[focusCat] == nil { focusCat = r.category }
         if catIdx[focusCat] == nil { focusCat = FDLayout.categories.first?.name ?? "" }
         let fci = catIdx[focusCat] ?? 0
-        let subs = Array(FDOrganize.subCandidates(category: focusCat, fileName: lastFileName,
-                                                  content: lastContent).prefix(FDMapView.maxRows))
+        let subs = Array(FDOrganize.subCandidates(category: focusCat, fileName: name,
+                                                  content: content).prefix(FDMapView.maxRows))
         let recSub = (focusCat == r.category && subs.contains(r.sub)) ? r.sub : (subs.first ?? "")
         var subIdx: [String: Int] = [:]
         var subCol: [Int] = []
@@ -1539,7 +1672,7 @@ final class FDController {
             }
         }
 
-        m.columns = [[0], catCol, subCol, docCol]
+        m.columns = [rootCol, catCol, subCol, docCol]
         for (i, n) in m.nodes.enumerated() where n.parent != nil { m.edges.append((n.parent!, i)) }
 
         // 当前高亮路线：鼠标在哪张牌上就指到哪张；没悬停就按「已选 / 推荐」
@@ -1556,39 +1689,49 @@ final class FDController {
             hi = h
             m.route = path(h)
         } else if focusCat == r.category, let rs = subIdx[r.sub] {
-            m.route = [0, fci, rs] + (docIdx[r.doc].map { [$0] } ?? [])
+            m.route = [rootIdx, fci, rs] + (docIdx[r.doc].map { [$0] } ?? [])
         } else {
-            m.route = [0, fci] + (subCol.first.map { [$0] } ?? []) + (docIdx[r.doc].map { [$0] } ?? [])
+            m.route = [rootIdx, fci] + (subCol.first.map { [$0] } ?? []) + (docIdx[r.doc].map { [$0] } ?? [])
         }
 
         let dragging = mapView?.hot != nil
+        let who = multi ? "「\(short(name))」" : ""
         if let h = hi {
             let n = m.nodes[h]
             switch n.kind {
             case .root:
-                m.routeText = dragging ? "松手不处理 · 文件留在原处" : "推荐路线：" + label(m.route)
+                if multi {
+                    if dragging { m.routeText = "松手不处理 · 文件留在原处" }
+                    else if n.fileIndex == focus { m.routeText = "正看这个 · 点别的文件牌换看" }
+                    else { m.routeText = "点一下换看「\(short(n.title))」" }
+                } else {
+                    m.routeText = dragging ? "松手不处理 · 文件留在原处" : "推荐路线：" + label(m.route)
+                }
+            case .all:
+                m.routeText = (dragging ? "松手" : "点一下") + "：剩下的 \(m.pending) 个都按各自的推荐归档"
             case .category:
                 let verb = dragging ? "松手改走" : "改走"
                 m.routeText = n.key == r.category
-                    ? "推荐「\(n.title)」· 往右再选一层"
-                    : "\(verb)「\(n.title)」· 往右再选一层"
+                    ? who + "推荐「\(n.title)」· 往右再选一层"
+                    : who + "\(verb)「\(n.title)」· 往右再选一层"
             case .sub, .doc:
                 let parts = n.key.split(separator: "/").map(String.init)
                 var dest = parts.enumerated().map { i, s in
                     (i == 1 && isClient(parts[0])) ? FD.display(s) : s
                 }
                 if n.kind == .sub, parts.count == 2, isClient(parts[0]) { dest.append(r.doc) }
-                m.routeText = (dragging ? "松手归档 → " : "归档到 → ") + dest.joined(separator: "/")
+                m.routeText = who + (dragging ? "松手归档 → " : "归档到 → ") + dest.joined(separator: "/")
             }
         } else {
-            m.routeText = (focusCat == r.category ? "推荐路线：" : "改走：") + label(m.route)
+            m.routeText = who + (focusCat == r.category ? "推荐路线：" : "改走：") + label(m.route)
         }
 
         var why = "依据：\(r.reason)"
-        if r.viaAI, let v = lastVerdict {
+        if r.viaAI, let v = verdict {
             why += " · AI 复核 \(v.category)/\(v.target)（\(v.confidence)）"
         }
         if !r.clear { why += " · 没把握：落在猫身上会先问你" }
+        if multi { why += " · 第 \(focus + 1)/\(batch.count) 个" }
         m.reasonText = why
         return m
     }
@@ -1607,14 +1750,47 @@ final class FDController {
         refreshMap()
     }
 
-    /// 点一张牌 / 把文件拖到一张牌上
-    private func choose(_ i: Int, urls: [URL]? = nil) {
+    /// 点一张牌 / 把文件拖到一张牌上。⌥ 点：剩下的都放这儿
+    private func choose(_ i: Int, urls: [URL]? = nil, option: Bool = false) {
         guard i < mapModel.nodes.count else { return }
-        if let urls { dragged = urls.filter { !FD.isSkin($0) } }
+        if let urls {
+            let dropped = urls.filter { !FD.isSkin($0) }
+            if !dropped.isEmpty, batch.isEmpty || !sameFiles(dropped, dragged) {
+                // 牌桌开着时又拖来另一批：按新的一批重新逐个识别
+                if panel == nil { buildPanel() }
+                startBatch(dropped)
+                presentBatch()
+                analyzeBatch()
+            }
+            if !dropped.isEmpty { dragged = dropped }
+        }
         let files = dragged.isEmpty ? pending : dragged
         let n = mapModel.nodes[i]
+        let multi = batch.count > 1
+
+        if multi, n.kind == .root, let fi = n.fileIndex, fi < batch.count {
+            // 点另一张文件牌：换看那一个
+            focus = fi
+            normalizeWindow()
+            chosenCat = nil; chosenSub = nil
+            hoverCat = nil; hoverSub = nil; hoverIdx = nil
+            mapView?.resetPointer()
+            refreshMap()
+            toast?("换看第 \(fi + 1) 个：\(short(batch[fi].name))")
+            FD.log("换看第 \(fi + 1) 个：\(batch[fi].name)")
+            return
+        }
+        if n.kind == .all {
+            // 剩下的都按各自的推荐归档
+            for k in batch.indices where batch[k].assigned == nil {
+                batch[k].assigned = batchLabel(batch[k].route)
+            }
+            FD.log("全部按推荐：\(batch.count) 个")
+            commitBatch()
+            return
+        }
         switch n.kind {
-        case .root:
+        case .root, .all:
             return
         case .category:
             // 上游节点：整条路线改从这一类往下走，文件先不落盘
@@ -1623,20 +1799,59 @@ final class FDController {
             hoverCat = nil; hoverSub = nil; hoverIdx = nil
             if !files.isEmpty { beginAwait() }
             refreshMap()
-            toast?("改走「\(n.key)」· 往右再选一层")
+            toast?(multi ? "第 \(focus + 1) 个改走「\(n.key)」· 往右再选一层" : "改走「\(n.key)」· 往右再选一层")
             FD.log("改走类别 \(n.key)")
         case .sub:
             let parts = n.key.split(separator: "/").map(String.init)
             guard parts.count == 2 else { return }
             // 客户牌：文档类型按推荐的那张走
-            fileAlongRoute(files, cat: parts[0], sub: parts[1],
-                           doc: parts[0] == "客户资料"
-                               ? FDOrganize.docType(lastFileName ?? "", content: lastContent) : nil)
+            let it = focusItem()
+            let doc = parts[0] == "客户资料"
+                ? FDOrganize.docType(it?.name ?? lastFileName ?? "", content: it?.content ?? lastContent) : nil
+            if multi { assign(cat: parts[0], sub: parts[1], doc: doc, all: option) }
+            else { fileAlongRoute(files, cat: parts[0], sub: parts[1], doc: doc) }
         case .doc:
             let parts = n.key.split(separator: "/").map(String.init)
             guard parts.count == 3 else { return }
-            fileAlongRoute(files, cat: parts[0], sub: parts[1], doc: parts[2])
+            if multi { assign(cat: parts[0], sub: parts[1], doc: parts[2], all: option) }
+            else { fileAlongRoute(files, cat: parts[0], sub: parts[1], doc: parts[2]) }
         }
+    }
+
+    /// 多个文件：给正看的那个定下归宿，然后自动跳到下一个还没定的；都定完就按归宿分组归档
+    private func assign(cat: String, sub: String, doc: String?, all: Bool) {
+        guard FDLayout.dir(for: cat) != nil else { return }
+        var label = "\(cat)/\(sub)"
+        if let doc, !doc.isEmpty { label += "/\(doc)" }
+        autoAssignClear()
+        var targets: [Int] = []
+        if all {
+            targets = batch.indices.filter { batch[$0].assigned == nil }
+        } else if focus < batch.count {
+            // 正看的这个就算已经按推荐定过，再选一次就是改
+            targets = [focus]
+        }
+        guard !targets.isEmpty else { return }
+        for k in targets { batch[k].assigned = label; batch[k].byUser = true }
+        let left = batch.indices.filter { batch[$0].assigned == nil }
+        FD.log("第 \(targets.map { $0 + 1 }) 个 → \(label)（还剩 \(left.count) 个没定）")
+        if left.isEmpty {
+            commitBatch()
+            return
+        }
+        if all {
+            focus = left[0]
+        } else {
+            focus = left.first { $0 > focus } ?? left[0]
+        }
+        normalizeWindow()
+        chosenCat = nil; chosenSub = nil
+        hoverCat = nil; hoverSub = nil; hoverIdx = nil
+        mapView?.resetPointer()
+        beginAwait()
+        refreshMap()
+        let who = all ? "剩下的都放 \(label)" : "第 \(targets[0] + 1) 个 → \(label)"
+        toast?("\(who) · 还剩 \(left.count) 个要选")
     }
 
     /// 路线走到底：归档
@@ -1649,20 +1864,24 @@ final class FDController {
             label += "/\(doc)"
         }
         if let f = files.first(where: { !FD.isSkin($0) }) {
+            let it = focusItem()
+            let suggested = it?.verdict.map { "\($0.category)/\($0.target)" }
+                ?? (it?.planLabel.isEmpty == false ? it!.planLabel : lastPlanLabel)
             FDLearn.record(fileName: FDTags.plainName(f.lastPathComponent),
-                           suggested: lastVerdict.map { "\($0.category)/\($0.target)" } ?? lastPlanLabel,
-                           chosen: label, via: "manual")
+                           suggested: suggested, chosen: label, via: "manual")
         }
         dismiss()
         commit(files, to: dir, label: label, source: "手动")
     }
 
-    /// 正在等用户把路线走完：两分钟没动静就当没发生，文件留在原处
+    /// 正在等用户把路线走完：两分钟没动静就当没发生，文件留在原处（文件多时每个多给 15 秒）
     private func beginAwait() {
         awaitingChoice = true
         let stamp = Date()
         awaitingAt = stamp
-        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in
+        // 一次要逐个选好几个：每个多给 15 秒
+        let wait: TimeInterval = batch.count > 1 ? 120 + 15 * Double(batch.count) : 120
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
             guard let self, self.awaitingChoice, self.awaitingAt == stamp else { return }
             self.dismiss()
             self.toast?("没选就先不归了，文件还在原处")
@@ -1671,12 +1890,13 @@ final class FDController {
 
     /// 自检截图：把导图摆出来（不碰真实文件）
     func debugMap(to path: String, focus: String?, hoverKey: String?, hotKey: String?,
-                  near: NSPoint? = nil) {
+                  near: NSPoint? = nil, files: Int = 1) {
         if panel == nil { buildPanel() }
         guard let view = mapView, let panel else { return }
         lastFileName = "SC139_低温起振失败分析.pdf"
         lastContent = nil
         chosenCat = focus
+        if files > 1 { debugBatch(files) } else { batch = [] }
         refreshMap()
         placePanel()
         panel.orderFrontRegardless()
@@ -1743,36 +1963,282 @@ final class FDController {
         }
     }
 
-    /// 落在猫身上：直接用 AI 给的完整方案
+    /// 落在猫身上：每个文件 / 文件夹各按自己的推演走 —— 有把握的直接归档，没把握的摆牌桌逐个补充
     func commitToTop(_ urls: [URL]) {
         let files = urls.filter { !FD.isSkin($0) }
-        guard let first = files.first else { return }
-        let firstName = FDTags.plainName(first.lastPathComponent)
-        let r = currentRoute(name: firstName)
-        guard let base = FDLayout.dir(for: r.category) else { return }
-        guard r.clear else {
-            askWhere(files, name: firstName, guess: "\(r.category)/\(r.subFull)", reason: r.reason)
+        guard !files.isEmpty else { return }
+        if batch.isEmpty || !sameFiles(files, dragged) {
+            if panel == nil { buildPanel() }
+            startBatch(files)
+            presentBatch()
+            analyzeBatch()
+        }
+        autoAssignClear()
+        let left = batch.indices.filter { batch[$0].assigned == nil }
+        guard !left.isEmpty else {
+            commitBatch()
             return
         }
-
-        let dir = base.appendingPathComponent(r.subFull)
-        FDLearn.record(fileName: firstName,
-                       suggested: lastPlanLabel.isEmpty ? r.planSub : lastPlanLabel,
-                       chosen: "\(r.category)/\(r.subFull)",
-                       via: lastVerdict == nil ? "rule" : "llm")
-        dismiss()
-        commit(files, to: dir, label: "\(r.category)/\(r.subFull)",
-               source: lastVerdict == nil ? "规则" : "AI")
+        // 有没把握的：不无脑存放，摆出牌桌逐个问
+        focus = left[0]
+        normalizeWindow()
+        beginAwait()
+        refreshMap()
+        placePanel()
+        panel?.orderFrontRegardless()
+        thought.enqueue(["→ \(left.count) 个没把握，先不归档：顺着牌逐个选（右键取消）"])
+        toast?("\(left.count) 个没把握 · 逐个帮我选一下放哪（右键取消）")
+        FD.log("归宿不明确 \(left.count) 个，改为逐个询问：\(left.map { batch[$0].name })")
     }
 
-    /// 归宿没把握：把导图摆出来，等用户把路线走完；两分钟没动静就当没发生，文件留在原处
-    private func askWhere(_ files: [URL], name: String, guess: String, reason: String) {
+    /// 有把握的（学过 / 命中关键词 / 客户认得很准 / AI 很确定）按推荐定下
+    private func autoAssignClear() {
+        for i in batch.indices where batch[i].assigned == nil && batch[i].route.clear {
+            batch[i].assigned = batchLabel(batch[i].route)
+        }
+    }
+
+    /// 都定完了：按归宿分组，一组一次归档
+    private func commitBatch() {
+        let groups = Dictionary(grouping: batch.indices.filter { batch[$0].assigned != nil },
+                               by: { batch[$0].assigned! })
+        guard !groups.isEmpty else { return }
+        for i in batch.indices where batch[i].assigned != nil {
+            let it = batch[i]
+            FDLearn.record(fileName: it.name,
+                           suggested: it.planLabel.isEmpty ? lastPlanLabel : it.planLabel,
+                           chosen: it.assigned!,
+                           via: it.byUser ? "manual" : (it.verdict == nil ? "rule" : "llm"))
+        }
+        let plan: [(String, [URL], String)] = groups.keys.sorted().map { label in
+            let idxs = groups[label]!
+            let source = idxs.allSatisfy { batch[$0].byUser } ? "手动"
+                : (idxs.contains { batch[$0].verdict != nil } ? "AI" : "规则")
+            return (label, idxs.map { batch[$0].url }, source)
+        }
+        FD.log("批次归档：\(plan.map { "\($0.1.count) 个 → \($0.0)" }.joined(separator: "；"))")
+        dismiss()
+        for (label, files, source) in plan {
+            let parts = label.split(separator: "/").map(String.init)
+            guard let base = FDLayout.dir(for: parts.first ?? "") else { continue }
+            var dir = base
+            for c in parts.dropFirst() { dir = dir.appendingPathComponent(c) }
+            commit(files, to: dir, label: label, source: source)
+        }
+    }
+
+    /// 牌桌开着等补充时：看是不是都定完了
+    private func maybeFinish() {
+        guard awaitingChoice else { return }
+        if batch.allSatisfy({ $0.assigned != nil }) { commitBatch() }
+    }
+
+    /// 跳到下一个还没定归宿的；都定完了返回 false
+    @discardableResult
+    private func advanceFocus() -> Bool {
+        let left = batch.indices.filter { batch[$0].assigned == nil }
+        guard !left.isEmpty else { return false }
+        focus = left.first { $0 > focus } ?? left[0]
+        normalizeWindow()
+        chosenCat = nil; chosenSub = nil
+        hoverCat = nil; hoverSub = nil; hoverIdx = nil
+        mapView?.resetPointer()
+        return true
+    }
+
+    /// 多文件时滚轮翻看文件牌
+    private func scrollFiles(_ dy: CGFloat) {
+        guard batch.count > 1, abs(dy) > 0.01 else { return }
+        let next = min(max(focus + (dy > 0 ? -1 : 1), 0), batch.count - 1)
+        guard next != focus else { return }
+        focus = next
+        normalizeWindow()
+        chosenCat = nil; chosenSub = nil
+        hoverCat = nil; hoverSub = nil; hoverIdx = nil
+        mapView?.resetPointer()
+        refreshMap()
+    }
+
+    // MARK: 批次：逐个识别（豆包（办公模式）· 2026-12-11）
+
+    private static func isFolder(_ u: URL) -> Bool {
+        var d: ObjCBool = false
+        return FileManager.default.fileExists(atPath: u.path, isDirectory: &d) && d.boolValue
+    }
+
+    private func sameFiles(_ a: [URL], _ b: [URL]) -> Bool {
+        guard a.count == b.count else { return false }
+        return Set(a.map { $0.path }) == Set(b.map { $0.path })
+    }
+
+    private func focusItem() -> BatchItem? { focus < batch.count ? batch[focus] : nil }
+
+    private func batchLabel(_ r: Route) -> String { "\(r.category)/\(r.subFull)" }
+
+    private func short(_ s: String, _ n: Int = 14) -> String {
+        s.count > n ? String(s.prefix(n)) + "…" : s
+    }
+
+    /// 左侧文件牌一次只看 6 张：保证正看的那个在窗口里
+    private func normalizeWindow() {
+        let rows = FDMapView.rootRows
+        let maxStart = max(0, batch.count - rows)
+        if focus < rootStart { rootStart = focus }
+        if focus >= rootStart + rows { rootStart = focus - rows + 1 }
+        rootStart = min(max(rootStart, 0), maxStart)
+    }
+
+    /// 给这批文件各起一份推演（先按文件名），之后后台逐个读正文、逐个问 AI
+    private func startBatch(_ files: [URL], tags: Bool = true) {
+        batchStamp += 1
+        batch = files.map { u in
+            var it = BatchItem(url: u, name: FDTags.plainName(u.lastPathComponent),
+                               isFolder: FDController.isFolder(u))
+            it.route = route(name: it.name, content: nil, verdict: nil)
+            return it
+        }
+        focus = 0
+        rootStart = 0
+        chosenCat = nil; chosenSub = nil
+        hoverCat = nil; hoverSub = nil; hoverIdx = nil
+        lastFileName = batch.first?.name
+        lastContent = nil
+        lastVerdict = nil
+        lastPlanLabel = ""
         dragged = files
-        beginAwait()
-        present(for: name, pending: files)
-        thought.enqueue(["→ 没把握（\(reason)），先不归档，顺着导图选一条路"])
-        toast?("没把握 · 帮我选一下放哪（右键取消）")
-        FD.log("归宿不明确，改为询问：\(name) → 候选 \(guess)｜\(reason)")
+        llmBudget = 6
+        if tags { startTagJobs(files) }
+    }
+
+    private func presentBatch() {
+        if panel == nil { buildPanel() }
+        guard let panel else { return }
+        mapView?.resetPointer()
+        refreshMap()
+        placePanel()
+        panel.orderFrontRegardless()
+        hideAt = Date().addingTimeInterval(25)
+        lastPresent = Date()
+        FD.log("展示归类导图（\(batch.count) 个）：\(mapModel.routeText)")
+    }
+
+    /// 后台逐个识别：文件夹看里面装了什么，文件读正文；规则没把握的再各问一次 AI
+    private func analyzeBatch() {
+        let stamp = batchStamp
+        let items = batch
+        guard let first = items.first else { return }
+        var e = FDMatcher.shared.explain(first.name)
+        if items.count > 1 {
+            e.lines.insert("▸ 这次拖了 \(items.count) 个，每个文件 / 文件夹单独识别归宿", at: 1)
+        }
+        e.lines.append(items.count > 1 ? "▸ 先按文件名各判一遍，再逐个读正文"
+                                       : "→ 先按文件名判一遍，正在读正文")
+        let anchor = panel?.frame ?? (NSScreen.main?.visibleFrame ?? .zero)
+        thought.reset(lines: e.lines, beside: anchor)
+        ensureCatVisible?()
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var budget = 6          // 每次拖拽最多问 6 次模型，别一次拖一堆就把模型打满
+            for (i, it) in items.enumerated() {
+                guard let self, self.batchStamp == stamp else { return }
+                let text = it.isFolder ? FDText.folderOutline(it.url) : (i < 20 ? FDText.extract(it.url) : "")
+                var verdict: FDLLM.Verdict?
+                var planLabel = ""
+                if text.count > 20 {
+                    let decision = FDMatcher.shared.decide(it.name, content: text)
+                    let plan = FDOrganize.plan(fileName: it.name, content: text, clientMatched: decision.client)
+                    planLabel = "\(plan.category)/\(plan.sub)"
+                    let r0 = self.route(name: it.name, content: text, verdict: nil)
+                    if !r0.clear, decision.confidence != "强", FDLLM.available, budget > 0 {
+                        budget -= 1
+                        let clients = FDMatcher.shared.slots(for: it.name, content: text)
+                        let allowed = Array(Set(FDLayout.categories.flatMap {
+                            FDOrganize.allowedTargets(category: $0.name)
+                        }))
+                        verdict = FDLLM.classify(fileName: it.name, content: text, clients: clients,
+                                                 allowed: allowed, hint: planLabel)
+                    }
+                }
+                DispatchQueue.main.async { [weak self] in
+                    self?.applyAnalysis(i, text: text, verdict: verdict, planLabel: planLabel, stamp: stamp)
+                }
+            }
+        }
+    }
+
+    private func applyAnalysis(_ i: Int, text: String, verdict: FDLLM.Verdict?, planLabel: String, stamp: Int) {
+        guard batchStamp == stamp, i < batch.count else { return }
+        batch[i].content = text.isEmpty ? nil : text
+        batch[i].verdict = verdict
+        batch[i].planLabel = planLabel
+        batch[i].route = route(name: batch[i].name, content: batch[i].content, verdict: verdict)
+        let r = batch[i].route
+        if let v = verdict {
+            FD.log("AI \(batch[i].name) | 规则 \(planLabel) | AI \(v.category)/\(v.target) [\(v.confidence)]")
+        }
+        if i < 12 {
+            var line = "→ \(i + 1). \(short(batch[i].name)) → \(batchLabel(r))（\(r.reason)）"
+            if let v = verdict {
+                line += " · AI：\(v.category)\(v.target.isEmpty ? "" : "/\(v.target)")（\(v.confidence)）"
+            }
+            thought.enqueue([line])
+        }
+        guard awaitingChoice, batch[i].assigned == nil, r.clear else {
+            if i == focus { refreshMap() }
+            return
+        }
+        // 牌桌已经摆出来等补充：这一条后来读清了，直接按推荐定下
+        batch[i].assigned = batchLabel(r)
+        if i == focus {
+            if advanceFocus() {
+                refreshMap()
+                let left = batch.filter { $0.assigned == nil }.count
+                toast?("第 \(i + 1) 个读清了，按推荐定了 · 还剩 \(left) 个要选")
+            } else {
+                commitBatch()
+            }
+        } else {
+            refreshMap()
+            maybeFinish()
+        }
+    }
+
+    /// 自检截图用：摆一批假文件（不碰真实文件），看多文件时的牌桌
+    private func debugBatch(_ n: Int) {
+        let names = ["SC139_低温起振失败分析.pdf", "BBPOS_硬件原理图_v2.pdf", "2026-12-08_周会纪要.md",
+                     "SX126_驱动移植笔记.md", "体检报告_2026.pdf", "Quectel_对比测试.xlsx",
+                     "认证_射频测试报告.pdf", "合同_2026年度.pdf", "教程_射频入门.pdf", "会议纪要_12月.md",
+                     "个人_身份证扫描.pdf", "加急_客户问题.txt"]
+        batch = names.prefix(n).map { nm in
+            var it = BatchItem(url: URL(fileURLWithPath: "/tmp/" + nm), name: nm, isFolder: false)
+            it.route = route(name: nm, content: nil, verdict: nil)
+            return it
+        }
+        focus = n > FDMapView.rootRows ? n - 1 : 0
+        rootStart = 0
+        // 模拟：有把握的已按推荐定下，第 3 个是手动改过的，第 1 个还没定
+        for i in batch.indices where i != 0 && batch[i].route.clear {
+            batch[i].assigned = batchLabel(batch[i].route)
+        }
+        if batch.count > 2 { batch[2].byUser = true }
+        chosenCat = nil; chosenSub = nil
+        hoverCat = nil; hoverSub = nil; hoverIdx = nil
+    }
+
+    /// 自检：给一批文件 / 文件夹各推一遍归宿并打印（只推演，不归档、不动文件）
+    func debugPlan(_ files: [URL]) {
+        startBatch(files, tags: false)
+        for (i, it) in batch.enumerated() {
+            let text = it.isFolder ? FDText.folderOutline(it.url) : FDText.extract(it.url)
+            let r = route(name: it.name, content: text.isEmpty ? nil : text, verdict: nil)
+            print(String(format: "%2d. %@%@ → %@｜%@｜%@",
+                         i + 1, (it.isFolder ? "📁 " : "") as NSString, it.name as NSString,
+                         batchLabel(r) as NSString, r.reason as NSString,
+                         (r.clear ? "有把握" : "没把握") as NSString))
+        }
+        let dests = Set(batch.map { batchLabel($0.route) })
+        print("共 \(batch.count) 个文件 / 文件夹，\(dests.count) 种归宿：\(dests.sorted().joined(separator: "；"))")
+        batch = []
     }
 
     func commit(_ urls: [URL], to dir: URL, label: String, source: String = "规则") {
@@ -1919,100 +2385,25 @@ final class FDController {
 
     func draggingChanged(_ urls: [URL], physics: CatPhysics?) {
         let files = urls.filter { !FD.isSkin($0) }
-        guard let first = files.first else { return }
+        guard !files.isEmpty else { return }
         physics?.fdMouthHold = 1.0
         dragInFlight = true
 
+        if panel == nil { buildPanel() }
         let key = files.map { $0.lastPathComponent }.joined(separator: "|")
-        chosenCat = nil; chosenSub = nil
-        hoverCat = nil; hoverSub = nil; hoverIdx = nil
-        lastContent = nil
-        lastVerdict = nil
-        dragged = files
-        llmBudget = 6
-        startTagJobs(files)
-        present(for: FDTags.plainName(first.lastPathComponent))
-        if panel?.isVisible == true { refreshMap() }
-        guard key != lastTraceKey else { return }
-        lastTraceKey = key
-
-        // 先按文件名给一版结论
-        var e = FDMatcher.shared.explain(FDTags.plainName(first.lastPathComponent))
-        if files.count > 1 {
-            e.lines.insert("▸ 这次拖了 \(files.count) 个，按第一个判断", at: 1)
+        // draggingUpdated 每秒会调几十次：还是这一批就只重摆牌桌，不重新起推演（免得把用户刚选的路线冲掉）
+        let fresh = key != lastBatchKey || batch.isEmpty
+        if fresh {
+            lastBatchKey = key
+            lastTraceKey = key
+            startBatch(files)
+        } else {
+            dragged = files
+            chosenCat = nil; chosenSub = nil
+            hoverCat = nil; hoverSub = nil; hoverIdx = nil
         }
-        let anchor = panel?.frame ?? (NSScreen.main?.visibleFrame ?? .zero)
-        let firstName = e.candidates.first?.0
-        e.lines.append(firstName.map { "→ 先按文件名放进 \(FD.display($0))" } ?? "→ 文件名看不出，正在读正文")
-        thought.reset(lines: e.lines, beside: anchor)
-        ensureCatVisible?()
-
-        // 后台读正文，读完再修正结论
-        let name = FDTags.plainName(first.lastPathComponent)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let text = FDText.extract(first)
-            guard let self, text.count > 20 else { return }
-            let e2 = FDMatcher.shared.explain(name, content: text)
-            DispatchQueue.main.async {
-                guard self.lastTraceKey == key else { return }
-                self.lastContent = text
-                var add: [String] = ["▸ 扫了正文 \(text.count) 字"]
-                if !e2.contentHits.isEmpty {
-                    add.append("▸ 正文线索 \(e2.contentHits.prefix(3).joined(separator: " · "))")
-                }
-                if let newTop = e2.candidates.first?.0 {
-                    if let old = firstName, old != newTop {
-                        add.append("→ 正文改判 → \(FD.display(newTop))")
-                    } else if firstName == nil {
-                        add.append("→ 正文定案 → \(FD.display(newTop))")
-                    } else {
-                        add.append("→ 正文确认 \(FD.display(newTop))")
-                    }
-                }
-                let matched = FDMatcher.shared.decide(name, content: text).client
-                let plan = FDOrganize.plan(fileName: name, content: text, clientMatched: matched)
-                self.lastPlanLabel = "\(plan.category)/\(plan.sub)"
-                add.append("→ 规则方案：\(plan.category)/\(plan.sub)（\(plan.reason)）")
-                self.thought.enqueue(add)
-
-                // 只在规则没把握、且本地模型可用时问第二次
-                let conf = FDMatcher.shared.decide(name, content: text).confidence
-                guard conf != "强", FDLLM.available else {
-                    self.thought.enqueue(["▸ AI 复核：\(conf == "强" ? "规则已很确定，不需要" : "本地没有可用模型，跳过")"])
-                    return
-                }
-                DispatchQueue.global(qos: .userInitiated).async {
-                    let clients = FDMatcher.shared.slots(for: name, content: text)
-                    let allowed = Array(Set(FDLayout.categories.flatMap {
-                        FDOrganize.allowedTargets(category: $0.name)
-                    }))
-                    let v = FDLLM.classify(fileName: name, content: text,
-                                           clients: clients, allowed: allowed,
-                                           hint: "\(plan.category)/\(plan.sub)")
-                    DispatchQueue.main.async {
-                        guard let v else {
-                            self.thought.enqueue(["▸ AI 复核：调用失败，按规则走"])
-                            return
-                        }
-                        self.lastVerdict = v
-                        FD.log("AI \(name) | 规则 \(plan.category)/\(plan.sub) | AI \(v.category)/\(v.target) [\(v.confidence)]")
-                        var line = "▸ AI 复核：\(v.category)"
-                        if !v.target.isEmpty { line += "/\(v.target)" }
-                        line += "（\(v.confidence)）"
-                        if !v.reason.isEmpty { line += " · \(v.reason)" }
-                        var out = [line]
-                        let aiLabel = v.category + (v.target.isEmpty ? "" : "/\(v.target)")
-                        if aiLabel != "\(plan.category)/\(plan.sub)" {
-                            out.append("→ AI 与规则不一致，松手时按 AI 走")
-                        } else {
-                            out.append("→ AI 与规则一致")
-                        }
-                        self.thought.enqueue(out)
-                    }
-                }
-                self.refreshMap()   // 正文 / AI 的结论到了，导图跟着更新
-            }
-        }
+        presentBatch()
+        if fresh { analyzeBatch() }
     }
 
     /// 归档后在思考面板末尾补结果
@@ -2082,13 +2473,19 @@ final class FDController {
 
     func pasteFromClipboard() {
         let urls = FDClipboard.read()
-        guard !urls.isEmpty else {
+        let files = urls.filter { !FD.isSkin($0) }
+        guard !files.isEmpty else {
             toast?("剪贴板里没有文件")
             return
         }
         anchorProvider?()
-        llmBudget = 6
-        present(for: FDTags.plainName(urls[0].lastPathComponent), pending: urls)
-        toast?("已读取 \(urls.count) 个文件 · 顺着导图选一张牌")
+        if panel == nil { buildPanel() }
+        lastBatchKey = files.map { $0.lastPathComponent }.joined(separator: "|")
+        startBatch(files)
+        presentBatch()
+        analyzeBatch()
+        toast?(files.count > 1 ? "已读取 \(files.count) 个文件 · 逐个识别，顺着导图选牌"
+                               : "已读取 1 个文件 · 顺着导图选一张牌")
     }
+
 }

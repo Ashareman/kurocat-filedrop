@@ -404,7 +404,7 @@ enum FDTarot {
 
     /// 导图上的一个节点：一张横放的小塔罗牌。左边太阳纹章 + 首字，右边一行标题
     static func drawPlaque(in r: NSRect, title: String, recommended: Bool,
-                           hot: Bool, onRoute: Bool, tint: NSColor) {
+                           hot: Bool, onRoute: Bool, tint: NSColor, emblem: String? = nil) {
         let rad: CGFloat = 7
         let body = NSBezierPath(roundedRect: r, xRadius: rad, yRadius: rad)
 
@@ -482,7 +482,8 @@ enum FDTarot {
         ring.lineWidth = 1
         ring.stroke()
 
-        let first = String(title.prefix(1))
+        // 豆包（办公模式）· 2026-12-11：徽记可以指定（文件牌用 ？待定 / ✓按推荐 / ✎手动）
+        let first = emblem ?? String(title.prefix(1))
         let ff = serif(9.5, bold: true)
         let fw = (first as NSString).size(withAttributes: [.font: ff]).width
         NSAttributedString(string: first, attributes: [

@@ -87,7 +87,8 @@ if let idx = CommandLine.arguments.firstIndex(of: "--palace-shot"),
 
 // 豆包（办公模式）· 2026-12-10：拖到猫头上之后落位卡牌
 // 豆包（办公模式）· 2026-12-11：落位卡牌改成归类推演导图，命令行跟着换
-//   KuroCat --map-shot <png> [聚焦类别|-] [悬停节点|-] [拖入节点|-] [指针x,y|-]   把猫下面的归类导图摆出来截图（不碰真实文件）
+//   KuroCat --map-shot <png> [聚焦类别|-] [悬停节点|-] [拖入节点|-] [指针x,y|-] [文件数|-]   把猫下面的归类导图摆出来截图（不碰真实文件）
+//   文件数 > 1 时摆一批假文件，看「每个文件各走各的路」的牌桌
 //   节点写成路径：类别名 / 类别/二级 / 类别/客户/文档类型
 if let idx = CommandLine.arguments.firstIndex(of: "--map-shot"),
    idx + 1 < CommandLine.arguments.count {
@@ -104,8 +105,21 @@ if let idx = CommandLine.arguments.firstIndex(of: "--map-shot"),
         let parts = s.split(separator: ",").compactMap { Double($0) }
         if parts.count == 2 { near = NSPoint(x: parts[0], y: parts[1]) }
     }
-    FDController.shared.debugMap(to: path, focus: arg(2), hoverKey: arg(3), hotKey: arg(4), near: near)
+    FDController.shared.debugMap(to: path, focus: arg(2), hoverKey: arg(3), hotKey: arg(4), near: near,
+                                 files: arg(6).flatMap { Int($0) } ?? 1)
     print("snapshot: \(path)")
+    exit(0)
+}
+
+// 豆包（办公模式）· 2026-12-11：多个文件 / 文件夹逐个识别归宿（只推演，不归档、不动文件）
+//   KuroCat --batch-plan <文件或文件夹...>
+if let idx = CommandLine.arguments.firstIndex(of: "--batch-plan") {
+    let files = CommandLine.arguments[(idx + 1)...]
+        .map { URL(fileURLWithPath: $0) }
+        .filter { !FD.isSkin($0) }
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    FDController.shared.debugPlan(files)
     exit(0)
 }
 
