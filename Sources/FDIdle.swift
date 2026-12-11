@@ -23,10 +23,7 @@ struct FDTodo {
 // MARK: - 完成记录
 
 enum FDDone {
-    static var file: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".filedrop/done.jsonl")
-    }
+    static var file: URL { FD.stateFile("done.jsonl") }
 
     static func key(_ t: FDTodo) -> String {
         "\(t.source)|\(t.text)|\(t.noteRel)|\(t.noteTitle)"
@@ -67,34 +64,26 @@ enum FDDone {
         loadedAt = Date()
         FDIdle.shared.invalidateCaches()
         FDTodoClock.shared.cancel(key: key(t))
+        FDTodoCleaner.shared.cancel(key: key(t))       // 做了就不清了
     }
 
     /// 顺手把源头也勾掉：知识库笔记 / 生活清单
     static func closeSource(_ t: FDTodo) {
-        let fm = FileManager.default
-        var path: String?
-        if t.source == "生活" {
-            path = FDIdle.lifeFile.path
-        } else if !t.noteRel.isEmpty {
-            path = MPIndex.vault.appendingPathComponent(t.noteRel).path
-        }
-        guard let p = path, let text = try? String(contentsOfFile: p, encoding: .utf8) else { return }
+        guard let p = FDTodoSource.path(t),
+              let text = try? String(contentsOfFile: p, encoding: .utf8) else { return }
 
         let probe = String(t.text.prefix(18))
         var lines = text.components(separatedBy: "\n")
-        for (i, l) in lines.enumerated() {
-            guard l.contains("- [ ]"), l.contains(probe) else { continue }
-            // 记完成日期，周报才能只统计本周干的
-            let df = DateFormatter()
-            df.dateFormat = "yyyy-MM-dd"
-            df.locale = Locale(identifier: "en_US_POSIX")
-            let stamp = " ✅" + df.string(from: Date())
-            lines[i] = l.replacingOccurrences(of: "- [ ]", with: "- [x]") + stamp
-            let out = lines.joined(separator: "\n")
-            try? out.write(toFile: p, atomically: true, encoding: .utf8)
-            FD.log("已勾掉源头：\(t.noteTitle.isEmpty ? p : t.noteTitle)")
-            return
-        }
+        guard let i = FDTodoSource.line(in: text, probe: probe, open: true) else { return }
+        // 记完成日期，周报才能只统计本周干的
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd"
+        df.locale = Locale(identifier: "en_US_POSIX")
+        let stamp = " ✅" + df.string(from: Date())
+        lines[i] = lines[i].replacingOccurrences(of: "- [ ]", with: "- [x]") + stamp
+        let out = lines.joined(separator: "\n")
+        try? out.write(toFile: p, atomically: true, encoding: .utf8)
+        FD.log("已勾掉源头：\(t.noteTitle.isEmpty ? p : t.noteTitle)")
     }
 }
 
@@ -342,6 +331,7 @@ final class FDTodoPanel: NSObject {
     private var rowViews: [FDTodoRow] = []
     private var hideWork: DispatchWorkItem?
     private var lastRowRefresh = Date.distantPast
+    private var shownTitle: String?
 
     static let w: CGFloat = 400
 
@@ -353,6 +343,7 @@ final class FDTodoPanel: NSObject {
     func show(_ todos: [FDTodo], near anchor: NSRect, keepTimer: Bool = false, title: String? = nil) {
         hideWork?.cancel()
         rows = todos
+        shownTitle = title
         lastAnchor = anchor
         if panel == nil { build() }
         guard let panel, let root = panel.contentView else { return }
@@ -408,7 +399,10 @@ final class FDTodoPanel: NSObject {
         closeBtn.action = #selector(closeTapped)
         root.addSubview(closeBtn)
 
-        let foot = NSTextField(labelWithString: "点方框＝做完了 · 点文字＝跳过去 · 点 ⏱＝25 分钟倒计时（再点取消）")
+        let cleaning = todos.contains { FDTodoCleaner.shared.remaining(FDDone.key($0)) != nil }
+        let foot = NSTextField(labelWithString: cleaning
+            ? "🔴 到点没处理，倒计时走完就自动清理 · 点方框＝做完了"
+            : "点方框＝做完了 · 点文字＝跳过去 · 点 ⏱＝25 分钟倒计时（再点取消）")
         foot.font = NSFont.systemFont(ofSize: 10)
         foot.textColor = NSColor(white: 1, alpha: 0.32)
         foot.frame = NSRect(x: 16, y: 8, width: FDTodoPanel.w - 32, height: 14)
@@ -437,7 +431,8 @@ final class FDTodoPanel: NSObject {
             lastAnchor = a
             place(anchor: a)
         }
-        if FDTodoClock.shared.hasActive, Date().timeIntervalSince(lastRowRefresh) >= 1 {
+        if (FDTodoClock.shared.hasActive || FDTodoCleaner.shared.hasPending),
+           Date().timeIntervalSince(lastRowRefresh) >= 1 {
             lastRowRefresh = Date()
             rowViews.forEach { $0.needsDisplay = true }
         }
@@ -466,7 +461,7 @@ final class FDTodoPanel: NSObject {
     private var followTimer: Timer?
     private var panelH: CGFloat = 0
 
-    /// 勾掉：记进已完成 + 把源头也勾上 + 从卡里去掉
+    /// 勾掉：记进已完成 + 把源头也勾上 + 从卡里去掉，再问一句「要不要写处理结论」
     func complete(_ t: FDTodo) {
         FDDone.mark(t)
         FDDone.closeSource(t)
@@ -475,7 +470,22 @@ final class FDTodoPanel: NSObject {
         if rows.isEmpty {
             hide()
         } else {
-            show(rows, near: lastAnchor, keepTimer: true)
+            show(rows, near: lastAnchor, keepTimer: true, title: shownTitle)
+        }
+        FDConclusionPanel.shared.ask(t)
+    }
+
+    /// 外面（到点自动清理）把列表改了：把还在的留下重新摆一遍
+    func refresh() {
+        guard visible else { return }
+        let open = FDIdle.scanClips()
+        let keep = rows.filter { r in open.contains { FDDone.key($0) == FDDone.key(r) } }
+        if keep.count == rows.count {
+            rowViews.forEach { $0.needsDisplay = true }
+        } else if keep.isEmpty {
+            hide()
+        } else {
+            show(keep, near: lastAnchor, keepTimer: true, title: shownTitle)
         }
     }
 
@@ -582,6 +592,12 @@ final class FDTodoRow: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        let key = FDDone.key(todo)
+        let cleanLeft = FDTodoCleaner.shared.remaining(key)
+        if cleanLeft != nil {
+            NSColor.systemRed.withAlphaComponent(0.09).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
+        }
         if hover {
             NSColor(white: 1, alpha: 0.07).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
@@ -674,7 +690,6 @@ final class FDTodoRow: NSView {
 
         // 右下角：倒计时
         let cr = clockRect()
-        let key = FDDone.key(todo)
         if let rem = FDTodoClock.shared.remaining(key) {
             let pill = NSBezierPath(roundedRect: cr, xRadius: 6, yRadius: 6)
             NSColor.systemOrange.withAlphaComponent(overClock ? 0.32 : 0.2).setFill()
@@ -683,6 +698,18 @@ final class FDTodoRow: NSView {
                                        attributes: [
                                         .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold),
                                         .foregroundColor: NSColor.systemOrange
+                                       ])
+            let bb = s.boundingRect(with: cr.size, options: .usesLineFragmentOrigin)
+            s.draw(at: NSPoint(x: cr.midX - bb.width / 2, y: cr.midY - bb.height / 2))
+        } else if let rem = cleanLeft {
+            // 到点没处理：宽限期倒计时，走完自动清理
+            let pill = NSBezierPath(roundedRect: cr, xRadius: 6, yRadius: 6)
+            NSColor.systemRed.withAlphaComponent(overClock ? 0.34 : 0.22).setFill()
+            pill.fill()
+            let s = NSAttributedString(string: "🧹 " + FDTodoClock.fmt(rem),
+                                       attributes: [
+                                        .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold),
+                                        .foregroundColor: NSColor.systemRed
                                        ])
             let bb = s.boundingRect(with: cr.size, options: .usesLineFragmentOrigin)
             s.draw(at: NSPoint(x: cr.midX - bb.width / 2, y: cr.midY - bb.height / 2))

@@ -148,6 +148,7 @@ final class MPTodoRow: NSView {
     func setRemaining(_ s: TimeInterval?) {
         if let s {
             remain.stringValue = FDTodoClock.fmt(s)
+            remain.textColor = MPG.amber
             remain.isHidden = false
             clockBtn.setTitle("取消")
         } else {
@@ -155,6 +156,14 @@ final class MPTodoRow: NSView {
             remain.isHidden = true
             clockBtn.setTitle("⏱ 25′")
         }
+    }
+
+    /// 到点没处理：宽限期倒计时（走完自动清理）
+    func setCleanup(_ s: TimeInterval?) {
+        guard let s else { return }
+        remain.stringValue = "🧹 " + FDTodoClock.fmt(s)
+        remain.textColor = .systemRed
+        remain.isHidden = false
     }
 }
 
@@ -315,6 +324,7 @@ final class MPTodoPage: NSView {
                 FDDone.closeSource(t)
                 FDIdle.shared.invalidateCaches()
                 self?.reload()
+                FDConclusionPanel.shared.ask(t)          // 豆包（办公模式）· 2026-12-11：问一句要不要写处理结论
             }
             r.onOpen = { [weak self] in self?.openRel(t.noteRel) }
             r.onSelect = { [weak self] in self?.select(k) }
@@ -388,12 +398,20 @@ final class MPTodoPage: NSView {
             cdLabel.stringValue = FDTodoClock.fmt(rem)
             cdLabel.textColor = rem < 60 ? MPG.amber : green
             cdTitle.stringValue = "倒计时 · " + e.text
+        } else if let k = selectedKey, let left = FDTodoCleaner.shared.remaining(k) {
+            // 豆包（办公模式）· 2026-12-11：到点没处理，宽限期走完自动清理
+            cdLabel.stringValue = FDTodoClock.fmt(left)
+            cdLabel.textColor = .systemRed
+            cdTitle.stringValue = "到点没处理 · \(FDTodoClock.fmt(left)) 后自动清理"
         } else {
             cdLabel.stringValue = "--:--"
             cdLabel.textColor = MPG.text3
             cdTitle.stringValue = todos.isEmpty ? "倒计时 · 先记一条待办" : "倒计时 · 点一条待办，再点下面的分钟数"
         }
-        for (k, r) in rows { r.setRemaining(FDTodoClock.shared.remaining(k)) }
+        for (k, r) in rows {
+            r.setRemaining(FDTodoClock.shared.remaining(k))
+            r.setCleanup(FDTodoCleaner.shared.remaining(k))
+        }
     }
 
     // MARK: - 打开笔记

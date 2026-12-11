@@ -30,6 +30,8 @@ enum FDLarkTodos {
         var delegated = 0
         var external = 0
         var pruned = 0
+        var cleaned = 0
+        var conclusions = 0
         var duplicates = 0
         var at = ""
 
@@ -37,6 +39,8 @@ enum FDLarkTodos {
             var t = "本地 \(local) 条 · 飞书 \(remote) 条 · 新增 \(created) · 更新 \(updated) · " +
             "飞书勾掉 \(completed) · 转办 \(delegated)"
             if pruned > 0 { t += " · 清掉非剪藏 \(pruned) 条" }
+            if cleaned > 0 { t += " · 到点自动清理 \(cleaned) 条" }
+            if conclusions > 0 { t += " · 写入处理结论 \(conclusions) 条" }
             if duplicates > 0 { t += " · 飞书里有 \(duplicates) 组重复的本地ID（建议在多维表格里删掉旧的那条）" }
             return t
         }
@@ -162,29 +166,7 @@ enum FDLarkTodos {
         // 删之前把原样记录备份到 ~/.filedrop/backup/，删错还能找回来。
         let drop = remote.filter { !(FDLark.str($0["本地ID"]) ?? "").hasPrefix("clip-") }
         if !drop.isEmpty {
-            let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".filedrop/backup")
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let name = now.replacingOccurrences(of: ":", with: "").replacingOccurrences(of: " ", with: "-")
-            let file = dir.appendingPathComponent("lark-todos-prune-\(name).json")
-            var backedUp = false
-            if let d = try? JSONSerialization.data(withJSONObject: drop, options: [.prettyPrinted]) {
-                do { try d.write(to: file); backedUp = true } catch { FD.log("备份非剪藏记录失败：\(error.localizedDescription)") }
-            }
-            // 备份没落盘就不删，宁可留着也不让记录凭空消失
-            var ids = backedUp ? drop.compactMap { FDLark.str($0["_id"]) }.filter { !$0.isEmpty } : []
-            while !ids.isEmpty {
-                let chunk = Array(ids.prefix(50))
-                var args = ["base", "+record-delete", "--base-token", base, "--table-id", table]
-                for id in chunk { args += ["--record-id", id] }
-                args.append("--yes")
-                let r = FDLark.run(args, timeout: 120)
-                guard r.ok else {
-                    FD.log("清理非剪藏记录失败：\(r.error.isEmpty ? "删除失败" : r.error)")
-                    break
-                }
-                s.pruned += chunk.count
-                ids.removeFirst(chunk.count)
-            }
+            s.pruned += deleteWithBackup(drop, base: base, table: table, tag: "prune").count
             remote = remote.filter { (FDLark.str($0["本地ID"]) ?? "").hasPrefix("clip-") }
             map = map.filter { $0.key.hasPrefix("clip-") }
             delegated = delegated.filter { $0.key.hasPrefix("剪藏|") }
@@ -219,6 +201,29 @@ enum FDLarkTodos {
                       "noteRel": t?.noteRel ?? "",
                       "noteTitle": t?.noteTitle ?? (FDLark.str(r["来源笔记"]) ?? ""),
                       "source": t?.source ?? (FDLark.select(r["来源"]) ?? "知识库")]
+        }
+
+        // 2.2 豆包（办公模式）· 2026-12-11：到点没处理被自动清理的 → 飞书里的记录也删掉（先备份）
+        var cleaned = (sec["cleaned"] as? [String: Any]) ?? [:]
+        if !cleaned.isEmpty {
+            cleaned = cleaned.filter { localByKey[$0.key] == nil }        // 又回到清单里的不算
+            let stale = remote.filter { r in
+                guard let k = FDLark.str(r["本地ID"]), cleaned[k] != nil else { return false }
+                return true
+            }
+            if !stale.isEmpty {
+                let deleted = Set(deleteWithBackup(stale, base: base, table: table, tag: "cleaned"))
+                s.cleaned += deleted.count
+                // 只把真正删掉的划掉；没删掉的留到下次同步再试
+                let gone = Set(stale.compactMap { r -> String? in
+                    guard let id = FDLark.str(r["_id"]), deleted.contains(id) else { return nil }
+                    return FDLark.str(r["本地ID"])
+                })
+                remote = remote.filter { !gone.contains(FDLark.str($0["本地ID"]) ?? "") }
+                remoteByKey = remoteByKey.filter { !gone.contains($0.key) }
+                map = map.filter { !gone.contains($0.key) }
+                for k in gone { cleaned.removeValue(forKey: k) }
+            }
         }
 
         // 3. 拉：飞书里勾掉的 → 本地也勾；转办给别人的 → 本地不再提醒
@@ -303,6 +308,17 @@ enum FDLarkTodos {
             }
         }
 
+        // 本地写了处理结论的（todo-conclusions.jsonl）→ 写进多维表格的「处理结论」列
+        if allRemote.contains(where: { $0.keys.contains("处理结论") }) {
+            for c in FDTodoConclusion.all() {
+                let k = FDLark.stableKey(source: c.source, text: c.text, noteRel: c.noteRel)
+                guard let m = map[k], let rid = m["record_id"] as? String, !rid.isEmpty else { continue }
+                guard (FDLark.str(remoteByKey[k]?["处理结论"]) ?? "") != c.conclusion else { continue }
+                merge(rid, ["处理结论": c.conclusion, "更新时间": now])
+                s.conclusions += 1
+            }
+        }
+
         // 6. 写远端（串行，每批 200）
         var writeError = ""
         var idx = 0
@@ -353,6 +369,7 @@ enum FDLarkTodos {
         sec["map"] = map
         sec["delegated"] = delegated
         sec["external"] = external
+        sec["cleaned"] = cleaned
         sec["last_sync"] = FDLark.isoNow()
         sec["last_summary"] = s.text
         FDLark.setSection("todo", sec)
@@ -366,6 +383,48 @@ enum FDLarkTodos {
     }
 
     // MARK: 字段
+
+    /// 豆包（办公模式）· 2026-12-11：这条被自动清理了 —— 下次同步把飞书里的记录也删掉（先备份）
+    static func noteCleaned(_ t: FDTodo) {
+        let k = FDLark.stableKey(source: t.source, text: t.text, noteRel: t.noteRel)
+        FDLark.updateState { st in
+            var sec = (st["todo"] as? [String: Any]) ?? [:]
+            var cleaned = (sec["cleaned"] as? [String: Any]) ?? [:]
+            cleaned[k] = ["text": t.text, "at": FDLark.isoNow()]
+            sec["cleaned"] = cleaned
+            st["todo"] = sec
+        }
+    }
+
+    /// 删远端记录：先把原样记录备份到 ~/.filedrop/backup/；备份没落盘就不删。返回真正删掉的 record_id
+    private static func deleteWithBackup(_ records: [[String: Any]], base: String, table: String, tag: String) -> [String] {
+        guard !records.isEmpty else { return [] }
+        let dir = FD.stateFile("backup")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let name = FDLark.now().replacingOccurrences(of: ":", with: "").replacingOccurrences(of: " ", with: "-")
+        let file = dir.appendingPathComponent("lark-todos-\(tag)-\(name).json")
+        var backedUp = false
+        if let d = try? JSONSerialization.data(withJSONObject: records, options: [.prettyPrinted]) {
+            do { try d.write(to: file); backedUp = true } catch { FD.log("备份待删记录失败：\(error.localizedDescription)") }
+        }
+        // 备份没落盘就不删，宁可留着也不让记录凭空消失
+        var ids = backedUp ? records.compactMap { FDLark.str($0["_id"]) }.filter { !$0.isEmpty } : []
+        var deleted: [String] = []
+        while !ids.isEmpty {
+            let chunk = Array(ids.prefix(50))
+            var args = ["base", "+record-delete", "--base-token", base, "--table-id", table]
+            for id in chunk { args += ["--record-id", id] }
+            args.append("--yes")
+            let r = FDLark.run(args, timeout: 120)
+            guard r.ok else {
+                FD.log("删除多维表格记录失败（\(tag)）：\(r.error.isEmpty ? "删除失败" : r.error)")
+                break
+            }
+            deleted += chunk
+            ids.removeFirst(chunk.count)
+        }
+        return deleted
+    }
 
     private static func fields(for t: FDTodo, key: String, me: FDLarkIdentity, now: String) -> [String: Any] {
         let prio = ["high": "高", "low": "低"][t.urgency] ?? "中"

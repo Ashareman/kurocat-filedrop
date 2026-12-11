@@ -113,6 +113,17 @@ if let idx = CommandLine.arguments.firstIndex(of: "--map-bench") {
     exit(0)
 }
 
+// 豆包（办公模式）· 2026-12-11：待办收尾自检（临时知识库 + 临时状态目录，不动真实数据）
+//   FILEDROP_VAULT=<临时库> FILEDROP_STATE=<临时状态> KUROCAT_LARK_STATE=<临时状态>/lark.json \
+//   KuroCat --todo-test <截图前缀>
+if let idx = CommandLine.arguments.firstIndex(of: "--todo-test"),
+   idx + 1 < CommandLine.arguments.count {
+    let prefix = CommandLine.arguments[idx + 1]
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    exit(FDTodoSelfTest.run(prefix: prefix) ? 0 : 1)
+}
+
 // 豆包（办公模式）· 2026-12-10：开放标签
 //   KuroCat --tag-test <文件> [--llm]        只看会打什么标签，不写盘
 //   KuroCat --tag-selftest                   标签库 / 分词 / 文件名标签自检（临时目录，不动真实数据）

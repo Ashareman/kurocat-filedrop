@@ -33,6 +33,14 @@ enum FD {
     static var inbox: URL { vault.appendingPathComponent("00_收件箱") }
     static var state: URL { home.appendingPathComponent(".filedrop") }
 
+    /// 状态文件：默认在 ~/.filedrop；`FILEDROP_STATE` 只给命令行测试用，指向临时目录，不动真实数据
+    static func stateFile(_ name: String) -> URL {
+        if let p = ProcessInfo.processInfo.environment["FILEDROP_STATE"], !p.isEmpty {
+            return URL(fileURLWithPath: p).appendingPathComponent(name)
+        }
+        return state.appendingPathComponent(name)
+    }
+
     static let skipDirs: Set<String> = ["9-本地文件", "C", "高 频"]
 
     /// 别名表来自 `~/.filedrop/alias.json`（{ "型号或代号": "客户目录名" }）。

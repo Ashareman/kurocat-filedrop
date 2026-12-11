@@ -1,0 +1,778 @@
+//
+//  FDTodoDone.swift
+//  待办的两种收尾：
+//  · 做完了 → 问一句「要不要写处理结论」，写了就记在源头那一行 + 本地记录里（同步时推到飞书多维表格）
+//  · 倒计时到点没处理 → 先提醒，宽限期（可设）一过自动清理：这一行挪到「已清理待办」，猫和飞书都不再留它
+//
+//  豆包（办公模式）· 2026-12-11 新增
+//
+
+import AppKit
+
+// MARK: - 源头在哪
+
+enum FDTodoSource {
+    /// 这条待办的源头文件（剪藏待办 / 生活清单 / 知识库笔记）
+    static func path(_ t: FDTodo) -> String? {
+        if t.source == "生活" { return FDIdle.lifeFile.path }
+        if !t.noteRel.isEmpty { return MPIndex.vault.appendingPathComponent(t.noteRel).path }
+        return nil
+    }
+
+    /// 源头文件里对应的那个复选框行（`- [ ]` / `- [x]`）
+    static func line(in text: String, probe: String, open: Bool) -> Int? {
+        let mark = open ? "- [ ]" : "- [x]"
+        let lines = text.components(separatedBy: "\n")
+        return lines.firstIndex { $0.contains(mark) && $0.contains(probe) }
+    }
+}
+
+// MARK: - 处理结论
+
+enum FDTodoConclusion {
+    struct Entry {
+        let at: Date
+        let key: String
+        let text: String
+        let noteRel: String
+        let noteTitle: String
+        let source: String
+        let conclusion: String
+    }
+
+    static var file: URL { FD.stateFile("todo-conclusions.jsonl") }
+
+    private static var cache: [Entry]?
+    private static var loadedAt = Date.distantPast
+
+    static func all() -> [Entry] {
+        if let c = cache, Date().timeIntervalSince(loadedAt) < 30 { return c }
+        var out: [Entry] = []
+        let iso = ISO8601DateFormatter()
+        if let text = try? String(contentsOf: file, encoding: .utf8) {
+            for line in text.split(separator: "\n") {
+                guard let d = line.data(using: .utf8),
+                      let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                      let c = o["c"] as? String, !c.isEmpty else { continue }
+                out.append(Entry(at: (o["t"] as? String).flatMap { iso.date(from: $0) } ?? Date(),
+                                 key: o["key"] as? String ?? "",
+                                 text: o["text"] as? String ?? "",
+                                 noteRel: o["noteRel"] as? String ?? "",
+                                 noteTitle: o["noteTitle"] as? String ?? "",
+                                 source: o["source"] as? String ?? "剪藏",
+                                 conclusion: c))
+            }
+        }
+        cache = out
+        loadedAt = Date()
+        return out
+    }
+
+    /// 记下结论：本地记录 + 源头那一行后面追加「 · 结论：xxx」
+    @discardableResult
+    static func save(_ t: FDTodo, _ conclusion: String) -> Bool {
+        let c = oneLine(conclusion)
+        guard !c.isEmpty else { return false }
+        let row: [String: Any] = [
+            "t": ISO8601DateFormatter().string(from: Date()),
+            "key": FDDone.key(t),
+            "text": t.text,
+            "noteRel": t.noteRel,
+            "noteTitle": t.noteTitle,
+            "source": t.source,
+            "c": c
+        ]
+        append(row, to: file)
+        writeBack(t, c)
+        cache = nil
+        loadedAt = .distantPast
+        FD.log("处理结论已记：\(t.text.prefix(18)) → \(c.prefix(40))")
+        return true
+    }
+
+    /// 压成一行（结论里换行会破坏 Markdown 列表）
+    static func oneLine(_ s: String) -> String {
+        s.replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func writeBack(_ t: FDTodo, _ c: String) {
+        guard let p = FDTodoSource.path(t),
+              let text = try? String(contentsOfFile: p, encoding: .utf8) else { return }
+        var lines = text.components(separatedBy: "\n")
+        guard let i = FDTodoSource.line(in: text, probe: String(t.text.prefix(18)), open: false) else { return }
+        guard !lines[i].contains(" · 结论：") else { return }     // 同一行只记一次
+        lines[i] += " · 结论：" + c
+        try? lines.joined(separator: "\n").write(toFile: p, atomically: true, encoding: .utf8)
+    }
+
+    private static func append(_ row: [String: Any], to url: URL) {
+        guard let d = try? JSONSerialization.data(withJSONObject: row),
+              var s = String(data: d, encoding: .utf8) else { return }
+        s += "\n"
+        let fm = FileManager.default
+        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let h = try? FileHandle(forWritingTo: url) {
+            h.seekToEndOfFile(); h.write(s.data(using: .utf8)!); try? h.close()
+        } else {
+            try? s.write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+}
+
+// MARK: - 清理记录与归档
+
+enum FDTodoClean {
+    /// 清理流水（被清掉的每一行都留一条）
+    static var file: URL { FD.stateFile("cleaned.jsonl") }
+    /// 归档笔记：到点没处理的待办都挪到这里
+    static let archiveRel = "00_收件箱/已清理待办.md"
+    static var archiveURL: URL { MPIndex.vault.appendingPathComponent(archiveRel) }
+
+    private static func fmt(_ d: Date, _ f: String) -> String {
+        let df = DateFormatter()
+        df.dateFormat = f
+        df.locale = Locale(identifier: "en_US_POSIX")
+        return df.string(from: d)
+    }
+
+    static func log(_ t: FDTodo, dueAt: Date) {
+        let row: [String: Any] = [
+            "t": ISO8601DateFormatter().string(from: Date()),
+            "due": ISO8601DateFormatter().string(from: dueAt),
+            "key": FDDone.key(t),
+            "text": t.text,
+            "noteRel": t.noteRel,
+            "noteTitle": t.noteTitle,
+            "source": t.source,
+            "reason": "到点未处理"
+        ]
+        guard let d = try? JSONSerialization.data(withJSONObject: row),
+              var s = String(data: d, encoding: .utf8) else { return }
+        s += "\n"
+        let fm = FileManager.default
+        try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let h = try? FileHandle(forWritingTo: file) {
+            h.seekToEndOfFile(); h.write(s.data(using: .utf8)!); try? h.close()
+        } else {
+            try? s.write(to: file, atomically: true, encoding: .utf8)
+        }
+    }
+
+    /// 把源头那一行 `- [ ] 文本` 挪进归档笔记；挪成功返回 true（源头行已经不在就返回 false）
+    @discardableResult
+    static func move(_ t: FDTodo, dueAt: Date) -> Bool {
+        guard let p = FDTodoSource.path(t),
+              let text = try? String(contentsOfFile: p, encoding: .utf8) else { return false }
+        var lines = text.components(separatedBy: "\n")
+        guard let i = FDTodoSource.line(in: text, probe: String(t.text.prefix(18)), open: true) else { return false }
+        let raw = lines[i]
+        lines.remove(at: i)
+        try? lines.joined(separator: "\n").write(toFile: p, atomically: true, encoding: .utf8)
+        archive(line: raw, dueAt: dueAt)
+        return true
+    }
+
+    /// 归档笔记里的一行：`- [-] 文本 （⏰ 12-11 17:20 到点未处理，自动清理）`
+    private static func archive(line: String, dueAt: Date) {
+        let fm = FileManager.default
+        let url = archiveURL
+        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let body = line.replacingOccurrences(of: "- [ ]", with: "- [-]")
+            + " （⏰ \(fmt(dueAt, "MM-dd HH:mm")) 到点未处理，自动清理）"
+        let day = fmt(dueAt, "yyyy-MM-dd")
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            let head = """
+            ---
+            title: 已清理待办
+            type: 收件箱
+            tags:
+              - 类型/待办
+            status: 生效
+            author: KuroCat（豆包（办公模式）开发）
+            updated_by: KuroCat
+            updated: \(day)
+            ---
+
+            # 已清理待办
+
+            倒计时到点没处理的剪藏待办会自动挪到这里，猫和飞书都不再留它。
+            想接着做：把这一行搬回「剪藏待办.md」，并把 `[-]` 改回 `[ ]`。
+
+            ## \(day)
+
+            \(body)
+
+            """
+            try? head.write(to: url, atomically: true, encoding: .utf8)
+            return
+        }
+        var lines = text.components(separatedBy: "\n")
+        // frontmatter 的 updated 跟着走（署名规则：谁改谁署名）
+        for (i, l) in lines.enumerated() where i < 14 && l.hasPrefix("updated:") {
+            lines[i] = "updated: \(fmt(Date(), "yyyy-MM-dd"))"
+            break
+        }
+        var out = lines.joined(separator: "\n")
+        if !out.hasSuffix("\n") { out += "\n" }
+        if out.contains("\n## \(day)\n") {
+            out += body + "\n"
+        } else {
+            out += "\n## \(day)\n\n" + body + "\n"
+        }
+        try? out.write(to: url, atomically: true, encoding: .utf8)
+    }
+}
+
+// MARK: - 到点未处理 → 自动清理
+
+final class FDTodoCleaner {
+    static let shared = FDTodoCleaner()
+
+    struct Pending: Codable {
+        var key: String
+        var text: String
+        var noteRel: String
+        var noteTitle: String
+        var source: String
+        var dueAt: Date
+        var cleanAt: Date
+    }
+
+    private(set) var pending: [String: Pending] = [:]
+    /// 真正清理了（主线程）：待办、源头行有没有挪成功
+    var onClean: ((FDTodo, Bool) -> Void)?
+    /// 列表有变化（排上 / 取消 / 清完）
+    var onChange: (() -> Void)?
+
+    private var timer: Timer?
+
+    static var file: URL { FD.stateFile("todo-cleanup.json") }
+
+    /// 宽限期（分钟）：0 = 到点立刻清；-1 = 不自动清；默认 10 分钟
+    static var graceMinutes: Int {
+        get {
+            guard UserDefaults.standard.object(forKey: "FD.todoCleanGrace") != nil else { return 10 }
+            return UserDefaults.standard.integer(forKey: "FD.todoCleanGrace")
+        }
+        set { UserDefaults.standard.set(newValue, forKey: "FD.todoCleanGrace") }
+    }
+
+    private init() { load() }
+
+    func start() {
+        guard timer == nil else { return }
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+        tick()
+    }
+
+    /// 到点了：排上宽限期。宽限期关了（-1）就什么都不做
+    func schedule(_ t: FDTodo, dueAt: Date, graceMinutes: Int? = nil) {
+        let g = graceMinutes ?? FDTodoCleaner.graceMinutes
+        guard g >= 0 else { return }
+        let k = FDDone.key(t)
+        pending[k] = Pending(key: k, text: t.text, noteRel: t.noteRel, noteTitle: t.noteTitle,
+                             source: t.source, dueAt: dueAt,
+                             cleanAt: Date().addingTimeInterval(Double(g) * 60))
+        save()
+        onChange?()
+    }
+
+    /// 做完了 / 又起了新的倒计时：不清了
+    func cancel(key: String) {
+        guard pending.removeValue(forKey: key) != nil else { return }
+        save()
+        onChange?()
+    }
+
+    /// 关掉自动清理：排上的也一并撤掉
+    func cancelAll() {
+        guard !pending.isEmpty else { return }
+        pending.removeAll()
+        save()
+        onChange?()
+    }
+
+    func remaining(_ key: String) -> TimeInterval? {
+        pending[key].map { max(0, $0.cleanAt.timeIntervalSinceNow) }
+    }
+
+    var hasPending: Bool { !pending.isEmpty }
+
+    func tick() {
+        guard !pending.isEmpty else { return }
+        let now = Date()
+        let due = pending.values.filter { $0.cleanAt <= now }.sorted { $0.cleanAt < $1.cleanAt }
+        guard !due.isEmpty else { return }
+        let open = FDIdle.scanClips()
+        var byKey: [String: FDTodo] = [:]
+        for t in open { byKey[FDDone.key(t)] = t }
+        for p in due {
+            pending.removeValue(forKey: p.key)
+            // 宽限期内可能已经勾掉了，或者源头那一行已经不在了
+            guard !FDDone.all().contains(p.key), let t = byKey[p.key] else { continue }
+            clean(t, dueAt: p.dueAt)
+        }
+        save()
+    }
+
+    /// 清理一条：留痕 → 源头行挪到归档 → 猫和飞书都不再留它
+    func clean(_ t: FDTodo, dueAt: Date = Date()) {
+        let k = FDDone.key(t)
+        FDTodoClock.shared.cancel(key: k)
+        FDTodoClean.log(t, dueAt: dueAt)
+        let moved = FDTodoClean.move(t, dueAt: dueAt)
+        FDIdle.shared.invalidateCaches()
+        FDLarkTodos.noteCleaned(t)
+        FD.log("到点未处理，已自动清理：\(t.text.prefix(24))（\(moved ? "已挪到已清理待办" : "源头行没找到")）")
+        onClean?(t, moved)
+        onChange?()
+    }
+
+    private func load() {
+        guard let d = try? Data(contentsOf: FDTodoCleaner.file),
+              let arr = try? JSONDecoder().decode([Pending].self, from: d) else { return }
+        for p in arr { pending[p.key] = p }
+    }
+
+    private func save() {
+        let url = FDTodoCleaner.file
+        let fm = FileManager.default
+        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard let d = try? JSONEncoder().encode(pending.values.sorted { $0.cleanAt < $1.cleanAt }) else { return }
+        try? d.write(to: url, options: .atomic)
+    }
+}
+
+// MARK: - 完成时的「要不要写处理结论」
+
+private final class FDPillButton: NSButton {
+    enum Kind { case primary, plain }
+
+    private let kind: Kind
+
+    init(title: String, kind: Kind) {
+        self.kind = kind
+        super.init(frame: .zero)
+        self.title = title
+        isBordered = false
+        wantsLayer = true
+        focusRingType = .none
+        font = .systemFont(ofSize: 12.5, weight: .medium)
+        layer?.cornerRadius = 8
+        switch kind {
+        case .primary:
+            layer?.backgroundColor = FDTheme.accent.cgColor
+            contentTintColor = NSColor(white: 0.07, alpha: 1)
+        case .plain:
+            layer?.backgroundColor = NSColor(white: 1, alpha: 0.10).cgColor
+            contentTintColor = NSColor(white: 1, alpha: 0.86)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isHighlighted: Bool { didSet { alphaValue = isHighlighted ? 0.7 : 1 } }
+}
+
+private final class FDCountdownBar: NSView {
+    var fraction: CGFloat = 1 { didSet { needsDisplay = true } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let w = bounds.width * max(0, min(1, fraction))
+        FDTheme.accent.withAlphaComponent(0.85).setFill()
+        NSBezierPath(rect: NSRect(x: 0, y: 0, width: w, height: bounds.height)).fill()
+    }
+}
+
+private final class FDNoteTextView: NSTextView {
+    var onCancel: (() -> Void)?
+    var onSubmit: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { onCancel?(); return }                      // Esc
+        if event.modifierFlags.contains(.command), event.keyCode == 36 || event.keyCode == 76 {
+            onSubmit?(); return                                               // ⌘↵
+        }
+        super.keyDown(with: event)
+    }
+}
+
+final class FDConclusionPanel: NSObject, NSTextViewDelegate {
+    static let shared = FDConclusionPanel()
+
+    private var panel: FDKeyPanel?
+    private var todo: FDTodo?
+    private var timer: Timer?
+    private var deadline = Date.distantFuture
+    private var writing = false
+    private var panelH: CGFloat = 0
+    private var anchor: NSRect = .zero
+    private var textView: FDNoteTextView?
+    private var placeholder: NSTextField?
+    private var countLabel: NSTextField?
+    private var bar: FDCountdownBar?
+
+    /// 猫在哪，浮窗就靠在哪（由 AppDelegate 注入）
+    var anchorProvider: (() -> NSRect)?
+    /// 结论存好了
+    var onSaved: ((FDTodo, String) -> Void)?
+
+    static let w: CGFloat = 400
+
+    /// 问一句之后多久自动收起（秒）；默认 20
+    static var askSeconds: TimeInterval {
+        if let o = askSecondsOverride { return o }
+        let v = UserDefaults.standard.double(forKey: "FD.todoDoneAskSeconds")
+        return v > 0 ? v : 20
+    }
+    /// 只给命令行自检用：改这个就不碰真实设置
+    static var askSecondsOverride: TimeInterval?
+
+    var visible: Bool { panel?.isVisible ?? false }
+
+    /// 做完了，问一句。`rect` 不传就靠猫
+    func ask(_ t: FDTodo, near rect: NSRect? = nil) {
+        todo = t
+        writing = false
+        if let rect { anchor = rect }
+        else if let a = anchorProvider?(), a != .zero { anchor = a }
+        if anchor == .zero {
+            let f = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            anchor = NSRect(x: f.midX - 80, y: f.midY - 80, width: 160, height: 160)
+        }
+        rebuild()
+        deadline = Date().addingTimeInterval(FDConclusionPanel.askSeconds)
+        timer?.invalidate()
+        let tm = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(tm, forMode: .common)
+        timer = tm
+        tick()
+    }
+
+    func hide() {
+        timer?.invalidate()
+        timer = nil
+        todo = nil
+        panel?.orderOut(nil)
+    }
+
+    /// 自检用：直接进「写结论」这一面
+    func debugWrite(_ t: FDTodo, near rect: NSRect? = nil) {
+        ask(t, near: rect)
+        writing = true
+        rebuild()
+    }
+
+    func snapshot(to path: String) {
+        guard let v = panel?.contentView,
+              let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        if let d = rep.representation(using: .png, properties: [:]) {
+            try? d.write(to: URL(fileURLWithPath: path))
+        }
+    }
+
+    // MARK: 搭建
+
+    private func rebuild() {
+        if panel == nil { build() }
+        guard let p = panel, let root = p.contentView, let t = todo else { return }
+        root.subviews.forEach { $0.removeFromSuperview() }
+        textView = nil; placeholder = nil; countLabel = nil; bar = nil
+
+        let w = FDConclusionPanel.w
+        let h: CGFloat = writing ? 226 : 132
+        panelH = h
+
+        let title = NSTextField(labelWithString: writing ? "写处理结论" : "做完了")
+        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        title.textColor = FDTheme.text
+        title.frame = NSRect(x: 16, y: h - 34, width: 160, height: 18)
+        root.addSubview(title)
+
+        let todoLabel = NSTextField(labelWithString: t.text)
+        todoLabel.font = .systemFont(ofSize: 12)
+        todoLabel.textColor = FDTheme.text2
+        todoLabel.lineBreakMode = writing ? .byTruncatingTail : .byWordWrapping
+        todoLabel.maximumNumberOfLines = writing ? 1 : 2
+        todoLabel.frame = writing
+            ? NSRect(x: 16, y: h - 58, width: w - 32, height: 16)
+            : NSRect(x: 16, y: h - 72, width: w - 32, height: 34)
+        root.addSubview(todoLabel)
+
+        let closeBtn = NSButton(frame: NSRect(x: w - 32, y: h - 34, width: 22, height: 22))
+        closeBtn.title = ""
+        closeBtn.isBordered = false
+        closeBtn.bezelStyle = .inline
+        closeBtn.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "关闭")
+        closeBtn.contentTintColor = NSColor(white: 1, alpha: 0.45)
+        closeBtn.target = self
+        closeBtn.action = #selector(onSkip)
+        root.addSubview(closeBtn)
+
+        if writing {
+            let hint = NSTextField(labelWithString: "⌘↵ 保存 · Esc 取消")
+            hint.font = .systemFont(ofSize: 10.5)
+            hint.textColor = FDTheme.text3
+            hint.alignment = .right
+            hint.frame = NSRect(x: w - 200, y: h - 33, width: 160, height: 14)
+            root.addSubview(hint)
+
+            let well = NSView(frame: NSRect(x: 16, y: 54, width: w - 32, height: 100))
+            well.wantsLayer = true
+            well.layer?.backgroundColor = NSColor(white: 1, alpha: 0.06).cgColor
+            well.layer?.cornerRadius = 8
+            well.layer?.borderWidth = 1
+            well.layer?.borderColor = NSColor(white: 1, alpha: 0.10).cgColor
+            root.addSubview(well)
+
+            let sv = NSScrollView(frame: NSRect(x: 4, y: 4, width: well.frame.width - 8, height: well.frame.height - 8))
+            sv.drawsBackground = false
+            sv.hasVerticalScroller = true
+            sv.borderType = .noBorder
+            well.addSubview(sv)
+
+            let tv = FDNoteTextView(frame: NSRect(x: 0, y: 0, width: sv.frame.width, height: sv.frame.height))
+            tv.isRichText = false
+            tv.font = .systemFont(ofSize: 13)
+            tv.textColor = FDTheme.text
+            tv.insertionPointColor = FDTheme.accent
+            tv.drawsBackground = false
+            tv.isVerticallyResizable = true
+            tv.isHorizontallyResizable = false
+            tv.autoresizingMask = [.width]
+            tv.textContainerInset = NSSize(width: 4, height: 4)
+            tv.textContainer?.widthTracksTextView = true
+            tv.delegate = self
+            tv.onCancel = { [weak self] in self?.hide() }
+            tv.onSubmit = { [weak self] in self?.onSave() }
+            sv.documentView = tv
+            textView = tv
+
+            let ph = NSTextField(labelWithString: "怎么处理的？一句话也行")
+            ph.font = .systemFont(ofSize: 13)
+            ph.textColor = NSColor(white: 1, alpha: 0.28)
+            ph.frame = NSRect(x: 8, y: well.frame.height - 26, width: well.frame.width - 16, height: 18)
+            well.addSubview(ph)
+            placeholder = ph
+
+            let cancel = FDPillButton(title: "取消", kind: .plain)
+            cancel.frame = NSRect(x: w - 16 - 76 - 8 - 104, y: 14, width: 76, height: 30)
+            cancel.target = self
+            cancel.action = #selector(onSkip)
+            root.addSubview(cancel)
+
+            let save = FDPillButton(title: "保存结论", kind: .primary)
+            save.frame = NSRect(x: w - 16 - 104, y: 14, width: 104, height: 30)
+            save.target = self
+            save.action = #selector(onSave)
+            root.addSubview(save)
+        } else {
+            let ask = NSTextField(labelWithString: "要不要写处理结论？")
+            ask.font = .systemFont(ofSize: 12.5, weight: .medium)
+            ask.textColor = FDTheme.text
+            ask.frame = NSRect(x: 16, y: 22, width: 190, height: 18)
+            root.addSubview(ask)
+
+            let count = NSTextField(labelWithString: "")
+            count.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+            count.textColor = FDTheme.text3
+            count.alignment = .left
+            count.frame = NSRect(x: 16, y: 44, width: 190, height: 14)
+            root.addSubview(count)
+            countLabel = count
+
+            let skip = FDPillButton(title: "不用了", kind: .plain)
+            skip.frame = NSRect(x: w - 16 - 80 - 8 - 92, y: 18, width: 80, height: 30)
+            skip.target = self
+            skip.action = #selector(onSkip)
+            root.addSubview(skip)
+
+            let write = FDPillButton(title: "写结论", kind: .primary)
+            write.frame = NSRect(x: w - 16 - 92, y: 18, width: 92, height: 30)
+            write.target = self
+            write.action = #selector(onWrite)
+            root.addSubview(write)
+
+            let b = FDCountdownBar(frame: NSRect(x: 0, y: 0, width: w, height: 2))
+            root.addSubview(b)
+            bar = b
+        }
+
+        place()
+        p.orderFrontRegardless()
+        if writing {
+            NSApp.activate(ignoringOtherApps: true)
+            p.makeKeyAndOrderFront(nil)
+            if let tv = textView { p.makeFirstResponder(tv) }
+        }
+    }
+
+    private func build() {
+        let p = FDKeyPanel(contentRect: NSRect(x: 0, y: 0, width: FDConclusionPanel.w, height: 132),
+                           styleMask: [.borderless],
+                           backing: .buffered, defer: false)
+        p.level = .floating
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.isReleasedWhenClosed = false
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.hidesOnDeactivate = false
+
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: FDConclusionPanel.w, height: 132))
+        host.wantsLayer = true
+        host.layer?.backgroundColor = FDTheme.panel.withAlphaComponent(0.98).cgColor
+        host.layer?.cornerRadius = 13
+        host.layer?.borderWidth = 1
+        host.layer?.borderColor = NSColor(white: 1, alpha: 0.10).cgColor
+        host.layer?.masksToBounds = true
+        p.contentView = host
+        panel = p
+    }
+
+    /// 靠在猫的右边（放不下就左边），不压住猫身上的待办卡片
+    private func place() {
+        guard let p = panel else { return }
+        let w = FDConclusionPanel.w, h = panelH
+        var x = anchor.maxX + 14
+        var y = anchor.midY - h / 2
+        if let sc = NSScreen.screens.first(where: { $0.frame.intersects(anchor) }) ?? NSScreen.main {
+            let vf = sc.visibleFrame
+            if x + w > vf.maxX - 8 { x = anchor.minX - w - 14 }
+            if x < vf.minX + 8 { x = min(max(vf.midX - w / 2, vf.minX + 8), vf.maxX - w - 8) }
+            y = min(max(y, vf.minY + 8), vf.maxY - h - 8)
+        }
+        let target = NSRect(x: x, y: y, width: w, height: h)
+        if !p.frame.equalTo(target) { p.setFrame(target, display: true) }
+    }
+
+    private func tick() {
+        guard let p = panel, p.isVisible else {
+            timer?.invalidate(); timer = nil
+            return
+        }
+        if let a = anchorProvider?(), a != .zero { anchor = a }
+        place()
+        guard !writing else { return }
+        let left = deadline.timeIntervalSinceNow
+        if left <= 0 { hide(); return }                    // 到时间没理它，自己收起
+        countLabel?.stringValue = "\(Int(ceil(left))) 秒后自动关闭"
+        bar?.fraction = CGFloat(left / FDConclusionPanel.askSeconds)
+    }
+
+    // MARK: 动作
+
+    @objc private func onSkip() { hide() }
+
+    @objc private func onWrite() {
+        writing = true
+        rebuild()
+    }
+
+    @objc private func onSave() {
+        guard let t = todo, let tv = textView else { return }
+        let text = FDTodoConclusion.oneLine(tv.string)
+        guard !text.isEmpty else { NSSound.beep(); return }
+        guard FDTodoConclusion.save(t, text) else { NSSound.beep(); return }
+        hide()
+        onSaved?(t, text)
+    }
+
+    func textDidChange(_ notification: Notification) {
+        placeholder?.isHidden = !(textView?.string.isEmpty ?? true)
+    }
+}
+
+// MARK: - 命令行自检
+
+/// 豆包（办公模式）· 2026-12-11：跑一遍「完成 → 问结论 → 写结论」「到点没处理 → 自动清理」。
+/// 全在临时知识库 + 临时状态目录里（FILEDROP_VAULT / FILEDROP_STATE / KUROCAT_LARK_STATE），不动真实数据。
+enum FDTodoSelfTest {
+    static func run(prefix: String) -> Bool {
+        var ok = true
+        func check(_ cond: Bool, _ what: String) {
+            print((cond ? "PASS  " : "FAIL  ") + what)
+            if !cond { ok = false }
+        }
+        let fm = FileManager.default
+        let inbox = FDClip.vaultInbox
+        try? fm.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let note = inbox.appendingPathComponent("剪藏待办.md")
+        try? "# 剪藏待办\n\n- [ ] 写周报：本周客户反馈\n- [ ] 回复客户邮件，确认 IMEI 规则\n- [ ] sip1221lr1n\n"
+            .write(to: note, atomically: true, encoding: .utf8)
+        FDIdle.shared.invalidateCaches()
+        let todos = FDIdle.scanClips()
+        check(todos.count == 3, "扫到 3 条剪藏待办")
+        guard todos.count == 3 else { return false }
+        let near = NSRect(x: 600, y: 400, width: 160, height: 160)
+
+        // 1. 做完了 → 问一句 → 写结论
+        let a = todos[0]
+        FDDone.mark(a)
+        FDDone.closeSource(a)
+        FDIdle.shared.invalidateCaches()
+        FDConclusionPanel.shared.ask(a, near: near)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        check(FDConclusionPanel.shared.visible, "完成时弹出「要不要写处理结论」")
+        FDConclusionPanel.shared.snapshot(to: prefix + "-ask.png")
+        FDConclusionPanel.shared.hide()
+        check(FDTodoConclusion.save(a, "已整理成周报\n并发出"), "保存处理结论")
+        let after = (try? String(contentsOf: note, encoding: .utf8)) ?? ""
+        check(after.contains("- [x] 写周报：本周客户反馈 ✅") && after.contains(" · 结论：已整理成周报 并发出"),
+              "结论写回源头那一行（换行压成一行）")
+        check(FDTodoConclusion.all().count == 1, "结论进了本地记录")
+
+        // 2. 写结论那一面
+        FDConclusionPanel.shared.debugWrite(todos[2], near: near)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        FDConclusionPanel.shared.snapshot(to: prefix + "-write.png")
+        check(FDConclusionPanel.shared.visible, "「写结论」这一面能打开")
+        FDConclusionPanel.shared.hide()
+
+        // 3. 没人理的弹窗到时间自己收起
+        FDConclusionPanel.askSecondsOverride = 1
+        FDConclusionPanel.shared.ask(todos[2], near: near)
+        RunLoop.current.run(until: Date().addingTimeInterval(1.6))
+        check(!FDConclusionPanel.shared.visible, "弹窗到时间没理它，自动收起")
+        FDConclusionPanel.askSecondsOverride = nil
+
+        // 4. 到点没处理 → 宽限期 → 自动清理
+        let b = todos[1]
+        FDTodoClock.shared.start(b, minutes: 25)
+        FDTodoCleaner.shared.schedule(b, dueAt: Date(), graceMinutes: 10)
+        check(FDTodoCleaner.shared.hasPending, "到点后排上自动清理（宽限 10 分钟）")
+        check((FDTodoCleaner.shared.remaining(FDDone.key(b)) ?? 0) > 9 * 60, "宽限期倒计时读得出来")
+        let card = FDTodoPanel()
+        card.show([b], near: near, keepTimer: true, title: "⏰ 到点了 · 10 分钟后自动清理")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        card.snapshot(to: prefix + "-due.png")
+        card.hide()
+        FDTodoCleaner.shared.schedule(b, dueAt: Date(), graceMinutes: 0)
+        FDTodoCleaner.shared.tick()
+        let after2 = (try? String(contentsOf: note, encoding: .utf8)) ?? ""
+        check(!after2.contains("- [ ] 回复客户邮件"), "到点没处理的已从剪藏待办里挪走")
+        let arch = (try? String(contentsOf: FDTodoClean.archiveURL, encoding: .utf8)) ?? ""
+        check(arch.contains("- [-] 回复客户邮件，确认 IMEI 规则 （⏰ ") && arch.contains("到点未处理，自动清理）"),
+              "已挪进「已清理待办」并留痕")
+        check(!FDTodoCleaner.shared.hasPending, "清理后宽限队列清空")
+        check(FDIdle.scanClips().count == 1, "清单里只剩 1 条")
+        check(FDTodoClock.shared.entry(FDDone.key(b)) == nil, "这条的倒计时也撤了")
+        let cleanedLog = (try? String(contentsOf: FDTodoClean.file, encoding: .utf8)) ?? ""
+        check(cleanedLog.contains("到点未处理"), "清理流水里有这一条")
+
+        // 5. 宽限期内做完了 → 不清
+        let c = todos[2]
+        FDTodoCleaner.shared.schedule(c, dueAt: Date(), graceMinutes: 10)
+        FDDone.mark(c)
+        check(!FDTodoCleaner.shared.hasPending, "宽限期内做完 → 不再清理")
+        FDIdle.shared.invalidateCaches()
+        check(FDIdle.scanClips().isEmpty, "三条都收尾了")
+        print(ok ? "TODO-TEST OK" : "TODO-TEST FAILED")
+        return ok
+    }
+}

@@ -26,10 +26,7 @@ final class FDTodoClock {
 
     private var timer: Timer?
 
-    static var file: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".filedrop/todo-timers.json")
-    }
+    static var file: URL { FD.stateFile("todo-timers.json") }
 
     private init() { load() }
 
@@ -57,6 +54,7 @@ final class FDTodoClock {
                            minutes: minutes,
                            noteRel: t.noteRel)
         save()
+        FDTodoCleaner.shared.cancel(key: k)      // 豆包（办公模式）· 2026-12-11：重新计时就不自动清理了
         onChange?()
     }
 
@@ -89,11 +87,11 @@ final class FDTodoClock {
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%02d:%02d", m, sec)
     }
 
+    /// 豆包（办公模式）· 2026-12-11：过期的也留着，重启后第一秒就补提醒（到点没处理的要走自动清理）
     private func load() {
         guard let d = try? Data(contentsOf: FDTodoClock.file),
               let arr = try? JSONDecoder().decode([Entry].self, from: d) else { return }
-        let now = Date()
-        for e in arr where e.endsAt > now { entries[e.key] = e }
+        for e in arr { entries[e.key] = e }
     }
 
     private func save() {

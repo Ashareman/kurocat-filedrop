@@ -253,12 +253,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             FD.log("倒计时到点：\(e.text.prefix(24))")
             (NSSound(named: "Glass") ?? NSSound(named: "Ping"))?.play()
-            self.overlayWindow.catView.showToast(text: "⏰ 到点了：\(e.text.prefix(18))")
-            if let t = FDIdle.shared.scanTodos().first(where: { FDDone.key($0) == e.key }) {
+            // 豆包（办公模式）· 2026-12-11：到点没处理 → 宽限期后自动清理
+            guard let t = FDIdle.shared.scanTodos().first(where: { FDDone.key($0) == e.key }) else { return }
+            let g = FDTodoCleaner.graceMinutes
+            if g == 0 {
+                FDTodoCleaner.shared.clean(t, dueAt: e.endsAt)       // 到点立刻清，提示在 onClean 里
+            } else if g > 0 {
+                FDTodoCleaner.shared.schedule(t, dueAt: e.endsAt)
+                self.overlayWindow.catView.showToast(text: "⏰ 到点了：\(t.text.prefix(14)) · \(g) 分钟内没处理就自动清理")
+                self.showTodos([t], title: "⏰ 到点了 · \(g) 分钟后自动清理")
+            } else {
+                self.overlayWindow.catView.showToast(text: "⏰ 到点了：\(e.text.prefix(18))")
                 self.showTodos([t], title: "⏰ 到点了")
             }
         }
         FDTodoClock.shared.start()
+        FDTodoCleaner.shared.start()
+
+        // 做完了问一句「要不要写处理结论」；写了就记下并顺手推到飞书
+        FDConclusionPanel.shared.anchorProvider = { [weak self] in
+            self?.overlayWindow.frame ?? .zero
+        }
+        FDConclusionPanel.shared.onSaved = { [weak self] _, _ in
+            self?.overlayWindow.catView.showToast(text: "处理结论已记下")
+            FDLarkTodos.sync { _ in }
+        }
+        FDTodoCleaner.shared.onClean = { [weak self] t, moved in
+            guard let self else { return }
+            self.overlayWindow.catView.showToast(text: "🧹 到点没处理，已自动清理：\(t.text.prefix(14))"
+                + (moved ? "（挪到「已清理待办」了）" : ""))
+            self.todoPanel.refresh()
+            MindPalace.shared.reloadTodos()
+            FDLarkTodos.sync { _ in }
+        }
         FDLLMConfig.saveSample()
 
         // 空闲提醒：抬出剪藏待办
@@ -1229,6 +1256,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         idleSub.addItem(nowItem)
         idleItem.submenu = idleSub
 
+        // 豆包（办公模式）· 2026-12-11：到点没处理的待办自动清理
+        let cleanItem = NSMenuItem(title: "🧹 到点没处理自动清理", action: nil, keyEquivalent: "")
+        let cleanSub = NSMenu()
+        for (tag, label) in [(0, "到点立刻清理"), (10, "宽限 10 分钟（默认）"), (30, "宽限 30 分钟"), (-1, "不自动清理")] {
+            let it = NSMenuItem(title: label, action: #selector(setCleanGrace(_:)), keyEquivalent: "")
+            it.target = self
+            it.tag = tag
+            it.state = FDTodoCleaner.graceMinutes == tag ? .on : .off
+            cleanSub.addItem(it)
+        }
+        cleanItem.submenu = cleanSub
+        menu.addItem(cleanItem)
+
         // 检索知识库
         let findItem = NSMenuItem(title: "🔍 检索知识库", action: #selector(openSearchPalace), keyEquivalent: "f")
         findItem.keyEquivalentModifierMask = [.command]
@@ -1758,6 +1798,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func showIdleNow() {
         showTodos()
+    }
+
+    /// 豆包（办公模式）· 2026-12-11：到点没处理的宽限期（分钟）；0 = 立刻清，-1 = 不清
+    @objc private func setCleanGrace(_ sender: NSMenuItem) {
+        FDTodoCleaner.graceMinutes = sender.tag
+        if sender.tag < 0 { FDTodoCleaner.shared.cancelAll() }
+        overlayWindow.catView.showToast(text: sender.tag < 0
+            ? "到点没处理：不再自动清理"
+            : (sender.tag == 0 ? "到点没处理：立刻清理" : "到点没处理：宽限 \(sender.tag) 分钟后清理"))
     }
 
     /// 豆包（办公模式）· 2026-12-11：全局热键

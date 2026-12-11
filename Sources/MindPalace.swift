@@ -2056,6 +2056,11 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         selectTab(4)
     }
 
+    /// 豆包（办公模式）· 2026-12-11：待办被自动清理后，待办页跟着重读
+    func reloadTodos() {
+        (todoBox as? MPTodoPage)?.reload()
+    }
+
     func debugMove(_ file: String, to nodePath: String) { moveTo(file, nodePath) }
 
     /// 自检用：切到知识库页（走真实的切页路径）

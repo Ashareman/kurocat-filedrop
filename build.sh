@@ -109,6 +109,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/FDClip.swift"
     "$ROOT/Sources/FDIdle.swift"
     "$ROOT/Sources/FDTodoClock.swift" # 豆包（办公模式）· 2026-12-11：待办倒计时
+    "$ROOT/Sources/FDTodoDone.swift"  # 豆包（办公模式）· 2026-12-11：完成时问处理结论 + 到点没处理自动清理
     "$ROOT/Sources/FDHotkeys.swift"   # 豆包（办公模式）· 2026-12-11：可配置全局热键 + 快速存入待办
     "$ROOT/Sources/FDTheme.swift"
     "$ROOT/Sources/FDWeekly.swift"
