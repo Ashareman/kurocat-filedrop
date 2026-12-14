@@ -188,7 +188,8 @@ final class MPThreadTip: NSView {
         self.done = done
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = MPG.pill.cgColor
+        // 豆包（办公模式）· 2026-12-14：待办预览改成不透明 —— 半透明时和背后的列叠在一起看不清
+        layer?.backgroundColor = MPSkin.active.panelSolid.cgColor
         layer?.borderWidth = 1
         layer?.borderColor = MPG.hair.cgColor
         layer?.cornerRadius = 12
@@ -202,6 +203,11 @@ final class MPThreadTip: NSView {
 
     /// 自检用：标题 · 说明 · 归了几条
     var debugText: String { thread.title + " · " + thread.summary + " · " + String(thread.members.count) }
+    /// 自检用：底色是不是完全不透明
+    var debugOpaque: Bool {
+        guard let c = layer?.backgroundColor, let n = NSColor(cgColor: c) else { return false }
+        return n.alphaComponent >= 0.999
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         let w = max(120, bounds.width - 28)

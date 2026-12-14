@@ -2425,6 +2425,7 @@ final class MPTodoBoard: NSView {
         return tipView != nil
     }
     func debugTipText() -> String { tipView?.debugText ?? "" }
+    func debugTipOpaque() -> Bool { tipView?.debugOpaque ?? false }
     func debugHideTip() { hideTip() }
     func debugPersonText(_ key: String) -> String? {
         columns.flatMap { $0.cardViews }.first { $0.issue.key == key }?.personText
@@ -2864,6 +2865,7 @@ extension FDTodoFlowSelfTest {
             board.reload(open: FDIdle.scanClips())
             let k1 = FDDone.key(tp1)
             check(board.debugShowTip(key: k1), "④ 鼠标移到聚合的待办上：弹出这条线索的说明")
+            check(board.debugTipOpaque(), "④ 线索说明的底色不透明（不透出背后的列）")
             let tip = board.debugTipText()
             check(tip.contains("悬停说明用") && tip.contains("2"), "④ 说明里写着线索名和条数：「\(tip)」")
             snap(holder, prefix + "-board-tip.png")

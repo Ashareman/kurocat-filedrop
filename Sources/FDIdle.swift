@@ -556,6 +556,12 @@ final class FDTodoPanel: NSObject {
     private(set) var scrolling = false
     /// 当前卡片高度（自检用）
     var height: CGFloat { panelH }
+    /// 自检用：底板底色的不透明度（1 = 完全不透明）
+    var debugFillAlpha: CGFloat {
+        guard let c = panel?.contentView?.layer?.backgroundColor,
+              let n = NSColor(cgColor: c) else { return -1 }
+        return n.alphaComponent
+    }
 
     /// 卡片最高能占多少：不超过所在屏幕的可见高度（留 24pt），也不超过 720
     static func maxHeight(near anchor: NSRect) -> CGFloat {
@@ -630,7 +636,8 @@ final class FDTodoPanel: NSObject {
         guard let panel, let host = panel.contentView else { return }
         let t = MPSkin.active
         panel.appearance = NSAppearance(named: t.isDark ? .darkAqua : .aqua)
-        host.layer?.backgroundColor = t.panelFill.cgColor
+        // 豆包（办公模式）· 2026-12-14：待办预览改成不透明 —— 半透明时和背后的东西叠在一起看不清
+        host.layer?.backgroundColor = t.panelSolid.cgColor
         host.layer?.cornerRadius = t.panelRadius
         host.layer?.borderWidth = 1
         host.layer?.borderColor = t.panelStroke.cgColor

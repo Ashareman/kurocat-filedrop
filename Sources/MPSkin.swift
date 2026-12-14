@@ -69,6 +69,9 @@ struct MPSTemplate {
 }
 
 extension MPSTemplate {
+    /// 豆包（办公模式）· 2026-12-14：待办预览用的不透明底色 —— 跟 panelFill 同一个颜色，只是不再透出背后的东西
+    var panelSolid: NSColor { panelFill.withAlphaComponent(1) }
+
     /// 液态玻璃 · 浅色（LiquidGlass-Vue 的默认观感，也是出厂设置）
     static let glassLight = MPSTemplate(
         id: "glass-light", name: "液态玻璃 · 浅色", isDark: false,

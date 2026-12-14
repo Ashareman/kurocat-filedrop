@@ -921,6 +921,7 @@ enum FDTodoSelfTest {
         card2.show(Array(longs.prefix(3)), near: near, keepTimer: true)
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         check(card2.height > 3 * 44 + 68, "三行长待办的卡片跟着变高（\(Int(card2.height))）")
+        check(card2.debugFillAlpha >= 0.999, "待办预览卡片的底板不透明（\(card2.debugFillAlpha)）")
         check(!card2.scrolling, "三行还不至于出滚动条")
         card2.snapshot(to: prefix + "-long.png")
         card2.show(longs, near: near, keepTimer: true)

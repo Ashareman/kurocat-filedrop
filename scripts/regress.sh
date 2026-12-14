@@ -11,9 +11,9 @@ set -u
 BIN="${1:-/tmp/kc_dev_bin}"
 [ -x "$BIN" ] || { echo "找不到可执行文件：$BIN（先跑 ./build.sh，或用快速开发版）"; exit 2; }
 S="$HOME/.filedrop"
-snap() { cksum "$S"/todo-flow.json "$S"/lark.json "$S"/todo-threads.json "$S"/done.jsonl "$S"/alias.json \
-                "$S"/ai-skills.json "$S"/archive.jsonl "$S"/clip-history.jsonl "$S"/todo-conclusions.jsonl \
-                "$S"/todo-timers.json 2>/dev/null | md5; }
+# 豆包（办公模式）· 2026-12-14：每个文件一行「文件名 校验值」—— 既用来比对，也能在不一致时直接指出是哪个文件变了
+FILES="todo-flow.json lark.json todo-threads.json done.jsonl alias.json ai-skills.json archive.jsonl clip-history.jsonl todo-conclusions.jsonl todo-timers.json"
+snap() { for f in $FILES; do printf '%s %s\n' "$f" "$(cksum "$S/$f" 2>/dev/null | cut -d' ' -f1)"; done; }
 B0="$(snap)"
 fail=0
 
@@ -44,5 +44,11 @@ one skills    "FILEDROP_SKILLS=@D/state/skills.json" -- --skills-test
 one watch     -- --watch-test
 
 B1="$(snap)"
-if [ "$B0" = "$B1" ]; then echo "真实状态文件未被触碰 ✓"; else echo "!!! 真实状态文件变了"; fail=1; fi
+if [ "$B0" = "$B1" ]; then
+  echo "真实状态文件未被触碰 ✓"
+else
+  echo "!!! 真实状态文件变了：$(diff <(echo "$B0") <(echo "$B1") | grep '^>' | cut -d' ' -f2 | tr '\n' ' ')"
+  echo "    （此刻猫若在后台同步飞书 / 自动清理到点待办，会往真实状态里写；对照 ~/.filedrop/filedrop.log 与文件修改时间确认不是自检写的）"
+  fail=1
+fi
 exit $fail
