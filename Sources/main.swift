@@ -161,11 +161,48 @@ if let idx = CommandLine.arguments.firstIndex(of: "--map-bench") {
     exit(0)
 }
 
+// 豆包（办公模式）· 2026-12-14：待办类自检的护栏。
+// 这两项自检会整篇覆盖收件箱里的「剪藏待办.md」，还会改写流程 / 线索 / 飞书状态；
+// 没指向临时目录就直接拒绝运行 —— 2026-12-14 回归时漏配环境变量，真实笔记被测试内容盖过一次。
+func requireSandbox(_ names: [String], _ flag: String) {
+    let env = ProcessInfo.processInfo.environment
+    let missing = names.filter { (env[$0] ?? "").isEmpty }
+    let home = NSHomeDirectory()
+    let realState = (home + "/.filedrop" as NSString).resolvingSymlinksInPath
+    var realVault = ""
+    if let d = try? Data(contentsOf: URL(fileURLWithPath: home + "/.filedrop/vault.json")),
+       let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+       let p = o["path"] as? String, !p.isEmpty {
+        realVault = (p as NSString).resolvingSymlinksInPath
+    }
+    let inbox = (FDClip.vaultInbox.path as NSString).resolvingSymlinksInPath
+    let state = (FD.stateFile("todo-flow.json").deletingLastPathComponent().path as NSString)
+        .resolvingSymlinksInPath
+    var why: [String] = []
+    if !missing.isEmpty { why.append("缺少 " + missing.joined(separator: " / ")) }
+    if !realVault.isEmpty, inbox == realVault + "/00_收件箱" || inbox.hasPrefix(realVault + "/") {
+        why.append("知识库落点还是真实库（\(inbox)）")
+    }
+    if state == realState { why.append("状态落点还是真实目录（\(state)）") }
+    guard why.isEmpty else {
+        FileHandle.standardError.write(Data("""
+        拒绝运行 \(flag)：\(why.joined(separator: "；"))。
+        这项自检会整篇覆盖「剪藏待办.md」并改写流程、线索、飞书状态，必须先指向临时目录（放家目录下，别放 /tmp）：
+          D=$(mktemp -d "$HOME/.kc_test.XXXXXX"); mkdir -p "$D/state" "$D/vault" "$D/shots"
+          FILEDROP_VAULT="$D/vault" FILEDROP_STATE="$D/state" KUROCAT_LARK_STATE="$D/state/lark.json" \
+          KuroCat \(flag) "$D/shots/x"
+
+        """.utf8))
+        exit(2)
+    }
+}
+
 // 豆包（办公模式）· 2026-12-11：待办收尾自检（临时知识库 + 临时状态目录，不动真实数据）
 //   FILEDROP_VAULT=<临时库> FILEDROP_STATE=<临时状态> KUROCAT_LARK_STATE=<临时状态>/lark.json \
 //   KuroCat --todo-test <截图前缀>
 if let idx = CommandLine.arguments.firstIndex(of: "--todo-test"),
    idx + 1 < CommandLine.arguments.count {
+    requireSandbox(["FILEDROP_VAULT", "FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--todo-test")
     let prefix = CommandLine.arguments[idx + 1]
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
@@ -177,6 +214,7 @@ if let idx = CommandLine.arguments.firstIndex(of: "--todo-test"),
 //   KuroCat --todo-flow-test <截图前缀>
 if let idx = CommandLine.arguments.firstIndex(of: "--todo-flow-test"),
    idx + 1 < CommandLine.arguments.count {
+    requireSandbox(["FILEDROP_VAULT", "FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--todo-flow-test")
     let prefix = CommandLine.arguments[idx + 1]
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
@@ -845,6 +883,32 @@ if CommandLine.arguments.contains("--filing-stats") {
     _ = NSApplication.shared
     print(FDArchiveLog.report(FDArchiveLog.stats()))
     exit(0)
+}
+
+// 豆包（办公模式）· 2026-12-14：监视目录
+//   KuroCat --watch        看当前配置与状态（只读，不触发归档）
+//   KuroCat --watch-test   离线自检（全部指向家目录下的临时目录，不碰真实数据）
+if CommandLine.arguments.contains("--watch") {
+    _ = NSApplication.shared
+    let w = FDWatchFolder.shared
+    let st = FDArchiveLog.stats()
+    print("监视目录：\(w.isEnabled ? "开" : "关")")
+    print("目录：\(w.path.isEmpty ? "（没选）" : w.path)\(w.dir == nil && !w.path.isEmpty ? "（不存在）" : "")")
+    print("已归档 \(st.watch) 个（自动 \(st.watch - st.watchManual) · 你选的 \(st.watchManual)）")
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--watch-test") {
+    _ = NSApplication.shared
+    exit(FDWatchSelfTest.run() ? 0 : 1)
+}
+
+//   KuroCat --watch-ui-shot <截图前缀>   设置「系统」页签离屏截图（数据写在临时目录）
+if let idx = CommandLine.arguments.firstIndex(of: "--watch-ui-shot"),
+   idx + 1 < CommandLine.arguments.count {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    exit(FDWatchUIShot.run(prefix: CommandLine.arguments[idx + 1]) ? 0 : 1)
 }
 
 if CommandLine.arguments.contains("--filing-test") {

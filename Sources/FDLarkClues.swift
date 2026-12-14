@@ -394,6 +394,8 @@ enum FDLarkClues {
     private static var avail: Bool?
     /// 飞书能不能查（装了 lark-cli 且已登录）；结果记下来，不每次扫盘
     static var available: Bool {
+        // 豆包（办公模式）· 2026-12-14：`KUROCAT_LARK_CLUES=off` 只给离线自检用，不查飞书
+        if ProcessInfo.processInfo.environment["KUROCAT_LARK_CLUES"] == "off" { return false }
         if let a = avail { return a }
         let a = FDLark.cliInstalled && FDLarkAccount.me().isLoggedIn
         avail = a

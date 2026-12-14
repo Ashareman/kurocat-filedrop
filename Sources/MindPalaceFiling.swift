@@ -23,6 +23,8 @@ struct FDChain {
     var doubt = ""
     /// 谁拍的板：规则 / 飞书 / AI / 手动 / 纠正（等于记录的 source）
     var decided = ""
+    /// 豆包（办公模式）· 2026-12-14：怎么进来的（拖放为空；监视目录为「监视目录」）
+    var via = ""
 }
 
 struct FDArchiveRecord {
@@ -69,6 +71,8 @@ struct FDArchiveStats {
     var suggestions: [FDAliasSuggestion] = []
     /// 近 recentWindow 个 / 更早的
     var recentFiles = 0, recentManual = 0, beforeFiles = 0, beforeManual = 0
+    /// 豆包（办公模式）· 2026-12-14：监视目录送进来的（其中你手动选的）
+    var watch = 0, watchManual = 0
 
     var auto: Int { rule + lark + ai }
     var hand: Int { manual + fixed }
@@ -100,6 +104,7 @@ enum FDArchiveLog {
             row["asked"] = c.asked
             row["changed"] = c.changed
             row["doubt"] = c.doubt
+            if !c.via.isEmpty { row["via"] = c.via }
         }
         guard let d = try? JSONSerialization.data(withJSONObject: row),
               var s = String(data: d, encoding: .utf8) else { return }
@@ -115,6 +120,8 @@ enum FDArchiveLog {
 
     /// 文件改名（标签写进文件名）后，把流水里的路径和文件名跟过去
     static func repath(from oldPath: String, to newPath: String) {
+        // 豆包（办公模式）· 2026-12-14：改完名的新路径如果落在监视目录里，记一笔别再认
+        FDWatchFolder.shared.noteFiled(URL(fileURLWithPath: newPath))
         guard oldPath != newPath,
               let text = try? String(contentsOf: file, encoding: .utf8) else { return }
         let newName = (newPath as NSString).lastPathComponent
@@ -151,6 +158,7 @@ enum FDArchiveLog {
             c.asked = (o["asked"] as? Bool) ?? false
             c.changed = (o["changed"] as? Bool) ?? false
             c.doubt = (o["doubt"] as? String) ?? ""
+            c.via = (o["via"] as? String) ?? ""
             r.chain = c
         }
         return r
@@ -190,6 +198,10 @@ enum FDArchiveLog {
         let finals = order.compactMap { last[$0] }.sorted { $0.time < $1.time }
         s.files = finals.count
         for r in finals {
+            if r.chain?.via == FDWatchFolder.viaName {
+                s.watch += 1
+                if r.source == "手动" || r.source == "纠正" { s.watchManual += 1 }
+            }
             switch r.source {
             case "手动": s.manual += 1
             case "纠正": s.fixed += 1
@@ -274,6 +286,9 @@ enum FDArchiveLog {
             out.append(String(format: "近 %d 个 %.0f%% · 更早的 %d 个 %.0f%%", s.recentFiles, s.recentRatio * 100, s.beforeFiles, s.beforeRatio * 100))
         }
         out.append("要你补充的 \(s.asked) 次：照推荐 \(s.confirmed) · 改道 \(s.rerouted)")
+        if s.watch > 0 {
+            out.append("监视目录送进来 \(s.watch) 个：自动 \(s.watch - s.watchManual) · 你选的 \(s.watchManual)")
+        }
         if !s.doubts.isEmpty {
             out.append("最常问的原因：" + s.doubts.prefix(4).map { "\($0.0) \($0.1) 次" }.joined(separator: " · "))
         }
@@ -300,6 +315,7 @@ enum FDArchiveLog {
             if !c.suggested.isEmpty { lines.append("系统推荐：\(c.suggested)") }
             if !c.doubt.isEmpty { lines.append("没把握的原因：\(c.doubt)") }
             lines.append("系统问过你：\(c.asked ? "是" : "否")　你改道：\(c.changed ? "是" : "否")")
+            if !c.via.isEmpty { lines.append("怎么进来的：\(c.via)") }
             if !c.steps.isEmpty {
                 lines.append("")
                 for (i, s) in c.steps.enumerated() { lines.append("\(i + 1). \(s)") }

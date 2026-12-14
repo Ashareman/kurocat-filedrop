@@ -8,8 +8,13 @@ import AppKit
 // MARK: - 目录布局
 
 struct FDLayout {
-    static let root: URL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Desktop")
+    /// 归档根目录。豆包（办公模式）· 2026-12-14：`FILEDROP_LAYOUT_ROOT` 只给命令行自检用，指向临时目录
+    static var root: URL {
+        if let p = ProcessInfo.processInfo.environment["FILEDROP_LAYOUT_ROOT"], !p.isEmpty {
+            return URL(fileURLWithPath: p, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")
+    }
 
     /// 五大类。客户资料直接复用已有的「客户项目」目录，不动任何现有文件。
     /// 五大类来自 `~/.filedrop/categories.json`（[{ "name": 显示名, "dir": 实际目录名 }]），

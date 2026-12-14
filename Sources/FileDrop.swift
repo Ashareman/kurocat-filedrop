@@ -14,7 +14,8 @@ import PDFKit
 enum FD {
     static let home = FileManager.default.homeDirectoryForCurrentUser
     static var desktop: URL { home.appendingPathComponent("Desktop") }
-    static var clientRoot: URL { desktop.appendingPathComponent("客户项目") }
+    /// 客户项目根目录。豆包（办公模式）· 2026-12-14：跟着归档根走（自检用 `FILEDROP_LAYOUT_ROOT` 换根）
+    static var clientRoot: URL { FDLayout.root.appendingPathComponent("客户项目") }
     /// 知识库路径来自 `~/.filedrop/vault.json` 的 path；没有就退回桌面的「知识库」
     /// 豆包（办公模式）· 2026-12-09：`FILEDROP_VAULT` 只给命令行测试用，指向临时库，不动真实知识库
     static var vault: URL {
@@ -315,7 +316,11 @@ final class FDMatcher {
     private let buildQueue = DispatchQueue(label: "fd.index.build", qos: .utility)
 
     private static var cacheFile: URL {
-        FileManager.default.homeDirectoryForCurrentUser
+        // 豆包（办公模式）· 2026-12-14：`FILEDROP_INDEX_FILE` 只给命令行自检用，不动真实索引
+        if let p = ProcessInfo.processInfo.environment["FILEDROP_INDEX_FILE"], !p.isEmpty {
+            return URL(fileURLWithPath: p)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".filedrop/index.json")
     }
 
@@ -2108,13 +2113,22 @@ final class FDController {
         }
     }
 
+    /// 归档管线正在忙：牌桌开着 / 正在拖拽 / 上一批还在识别。监视目录送新文件前先问一句
+    /// 豆包（办公模式）· 2026-12-14
+    var isBusy: Bool { !batch.isEmpty || awaitingChoice || dragInFlight || (panel?.isVisible ?? false) }
+
+    /// 豆包（办公模式）· 2026-12-14：这批是怎么进来的（拖放为空；监视目录为「监视目录」）
+    private var batchVia = ""
+
     /// 落在猫身上：每个文件 / 文件夹各按自己的推演走 —— 有把握的直接归档，没把握的摆牌桌逐个补充
-    func commitToTop(_ urls: [URL]) {
+    /// 豆包（办公模式）· 2026-12-14：`via` 记这批是怎么进来的（拖放为空，监视目录为「监视目录」）
+    func commitToTop(_ urls: [URL], via: String = "") {
         let files = urls.filter { !FD.isSkin($0) }
         guard !files.isEmpty else { return }
         if batch.isEmpty || !sameFiles(files, dragged) {
             if panel == nil { buildPanel() }
             startBatch(files)
+            batchVia = via
             presentBatch()
             analyzeBatch()
         }
@@ -2131,8 +2145,9 @@ final class FDController {
         refreshMap()
         placePanel()
         panel?.orderFrontRegardless()
-        thought.enqueue(["→ \(left.count) 个没把握，先不归档：顺着牌逐个选（右键取消）"])
-        toast?("\(left.count) 个没把握 · 逐个帮我选一下放哪（右键取消）")
+        let from = batchVia.isEmpty ? "" : "\(batchVia)里有 "
+        thought.enqueue(["→ \(from)\(left.count) 个没把握，先不归档：顺着牌逐个选（右键取消）"])
+        toast?("\(from)\(left.count) 个没把握 · 逐个帮我选一下放哪（右键取消）")
         FD.log("归宿不明确 \(left.count) 个，改为逐个询问：\(left.map { batch[$0].name })")
     }
 
@@ -2234,6 +2249,7 @@ final class FDController {
     private func chain(for it: BatchItem, chosen: String) -> FDChain {
         let r = it.route
         var c = FDChain()
+        c.via = batchVia
         if !r.ruleLine.isEmpty { c.steps.append(r.ruleLine) }
         if let cl = it.clues, !cl.queries.isEmpty {
             // 线索够硬并被采纳时，reason 本身就是「飞书线索：…」，不重复加前缀
@@ -2289,6 +2305,7 @@ final class FDController {
 
     /// 给这批文件各起一份推演（先按文件名），之后后台逐个读正文、逐个问 AI
     private func startBatch(_ files: [URL], tags: Bool = true) {
+        batchVia = ""
         batchStamp += 1
         batch = files.map { u in
             var it = BatchItem(url: u, name: FDTags.plainName(u.lastPathComponent),
@@ -2535,6 +2552,8 @@ final class FDController {
                 case .moved(let dest):
                     ok += 1
                     moved.append((u, dest))
+                    // 豆包（办公模式）· 2026-12-14：落地点如果就在监视目录里，记一笔别再认
+                    FDWatchFolder.shared.noteFiled(dest)
                     let chain = chains[u.path]
                     FDArchiveLog.append(FDArchiveRecord(file: dest.lastPathComponent,
                                                         from: u.lastPathComponent, to: label,

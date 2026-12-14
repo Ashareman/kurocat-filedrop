@@ -74,6 +74,8 @@ enum FDLLM {
 
     /// 不阻塞：ollama 的连通性检查丢到后台，先返回上次结果
     static var available: Bool {
+        // 豆包（办公模式）· 2026-12-14：`FILEDROP_LLM=off` 只给离线自检用，不调模型
+        if ProcessInfo.processInfo.environment["FILEDROP_LLM"] == "off" { return false }
         let c = FDLLMConfig.load()
         guard c.enabled else { return false }
         if c.provider != "ollama" { return !c.apiKey.isEmpty }
@@ -299,7 +301,11 @@ enum FDLLM {
 
 enum FDLearn {
     static var file: URL {
-        FileManager.default.homeDirectoryForCurrentUser
+        // 豆包（办公模式）· 2026-12-14：`FILEDROP_LEARN_FILE` 只给命令行自检用，不动真实学习记录
+        if let p = ProcessInfo.processInfo.environment["FILEDROP_LEARN_FILE"], !p.isEmpty {
+            return URL(fileURLWithPath: p)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".filedrop/feedback.jsonl")
     }
 

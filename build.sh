@@ -110,6 +110,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/FDThreadNaming.swift"   # 豆包（办公模式）· 2026-12-14：线索起名（本地兜底 + 模型，每次聚合都重新起）
     "$ROOT/Sources/MindPalaceThreads.swift"   # 豆包（办公模式）· 2026-12-14：线索总览页 + 并入待办的菜单
     "$ROOT/Sources/FDOrganize.swift"
+    "$ROOT/Sources/FDWatchFolder.swift"   # 豆包（办公模式）· 2026-12-14：监视目录自动归档（存进去就认，不用拖）
     "$ROOT/Sources/FDTags.swift"      # 豆包（办公模式）· 2026-12-10：开放标签层
     "$ROOT/Sources/FDLLM.swift"
     "$ROOT/Sources/FDAISkills.swift"   # 豆包（办公模式）· 2026-12-14：每个用到模型的功能一条技能（规范 AI 怎么做的说明，自动整理生成 + 逐步优化）

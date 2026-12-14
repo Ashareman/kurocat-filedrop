@@ -180,6 +180,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         fd.startPressWatch()
 
+        // 豆包（办公模式）· 2026-12-14：监视目录 —— 往里面存文件就自动识别归档，不用拖
+        let watch = FDWatchFolder.shared
+        watch.toast = { [weak self] msg in self?.overlayWindow.catView.showToast(text: msg) }
+        watch.start()
+
         // 气泡跟随猫
         clipBubble.anchorProvider = { [weak self] in
             self?.overlayWindow.frame ?? .zero
@@ -630,6 +635,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         // 豆包（办公模式）· 2026-12-14：把还在内存里攒着的调用次数落盘
         FDAISkills.flush()
+        // 豆包（办公模式）· 2026-12-14：监视目录的已处理记录落盘
+        FDWatchFolder.shared.stop()
         outsideClickMonitors.forEach(NSEvent.removeMonitor)
         outsideClickMonitors.removeAll()
         let dnc = DistributedNotificationCenter.default()
