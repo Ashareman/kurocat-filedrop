@@ -42,6 +42,8 @@ one larkclues -- --lark-clues-test
 one filing    "FILEDROP_ARCHIVE_FILE=@D/state/archive.jsonl" "FILEDROP_ALIAS_FILE=@D/state/alias.json" -- --filing-test
 one skills    "FILEDROP_SKILLS=@D/state/skills.json" -- --skills-test
 one watch     -- --watch-test
+# 豆包（办公模式）· 2026-12-14：思维宫殿窗口自检（不碰状态）
+one window    -- --window-test
 
 B1="$(snap)"
 if [ "$B0" = "$B1" ]; then

@@ -1203,16 +1203,56 @@ enum MDRender {
     }
 }
 
-// MARK: - 面板
+// MARK: - 窗口
 
-final class MPPanel: NSPanel {
+/// 豆包（办公模式）· 2026-12-14：思维宫殿是一个单独的普通窗口。
+/// 原来是 NSPanel —— NSPanel 默认 hidesOnDeactivate = true，一切到别的应用就自动隐藏（用户反馈「总是会自动消失」）。
+final class MPWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     var onEsc: (() -> Void)?
+    /// 点红色关闭按钮：走和 Esc 一样的收尾（停掉计时器等）
+    var onClose: (() -> Void)?
+
+    override init(contentRect: NSRect, styleMask: NSWindow.StyleMask, backing: NSWindow.BackingStoreType, defer flag: Bool) {
+        super.init(contentRect: contentRect, styleMask: styleMask, backing: backing, defer: flag)
+        // 切到别的应用不自动隐藏；关掉后窗口对象留在手里、不被系统释放（NSWindow 默认会释放，点红色按钮就崩）
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+    }
+
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { onEsc?(); return }
         super.keyDown(with: event)
     }
     override func cancelOperation(_ sender: Any?) { onEsc?() }
+    override func close() {
+        onClose?()
+        super.close()
+    }
+}
+
+/// 豆包（办公模式）· 2026-12-14：窗口自检（只建一个空窗口，不碰任何状态）
+enum MPWindowSelfTest {
+    static func run() -> Bool {
+        var ok = 0, bad = 0
+        func check(_ c: Bool, _ what: String) {
+            if c { ok += 1; print("PASS  \(what)") } else { bad += 1; print("FAIL  \(what)") }
+        }
+        let w = MPWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
+                         styleMask: [.titled, .fullSizeContentView, .closable, .resizable],
+                         backing: .buffered, defer: false)
+        check(!w.isKind(of: NSPanel.self), "思维宫殿是普通窗口（不是 NSPanel）")
+        check(!w.hidesOnDeactivate, "切到别的应用不会自动隐藏")
+        check(!w.isReleasedWhenClosed, "关掉后窗口对象不会被系统释放")
+        check(w.canBecomeKey, "能拿到键盘焦点")
+        check(w.styleMask.contains(.closable) && w.styleMask.contains(.resizable), "可关闭、可缩放")
+        var closed = 0
+        w.onClose = { closed += 1 }
+        w.close()
+        check(closed == 1, "点关闭按钮走统一的收尾")
+        print("窗口自检：\(ok) 项通过，\(bad) 项失败")
+        return bad == 0
+    }
 }
 
 // MARK: - 控制器
@@ -1220,15 +1260,30 @@ final class MPPanel: NSPanel {
 final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     static let shared = MindPalace()
 
-    private var panel: MPPanel?
+    private var panel: MPWindow?
     private var tagsObserver: NSObjectProtocol?
     private var skinObserver: NSObjectProtocol?
+    /// 豆包（办公模式）· 2026-12-14：应用是不是刚刚才被激活（点猫 / 按快捷键）—— 用来区分双击猫头是「收起」还是「拿到前面」
+    private var justActivated = false
+    private var activationSeq = 0
 
     override init() {
         super.init()
         // 豆包（办公模式）· 2026-12-11：皮肤模板换了 → 宫殿整个重搭一遍（token 都是搭建时读的）
         skinObserver = NotificationCenter.default.addObserver(forName: .mpSkinChanged, object: nil, queue: .main) { [weak self] _ in
             self?.applySkinChange()
+        }
+        // 豆包（办公模式）· 2026-12-14：宫殿现在是单独窗口，切到别的应用也不再消失。
+        // 刚被激活后的 2 秒内双击猫头 = 把已经开着的宫殿拿到前面，而不是关掉它。
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.activationSeq += 1
+            let seq = self.activationSeq
+            self.justActivated = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self, self.activationSeq == seq else { return }
+                self.justActivated = false
+            }
         }
     }
 
@@ -1270,13 +1325,28 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
 
     var isOpen: Bool { panel?.isVisible ?? false }
 
-    func toggle() { isOpen ? close() : open() }
+    /// 双击猫头 / 快捷键：没开就打开；开着但在后面（比如刚切去过别的应用）就拿到前面来；已经在最前面再点一次才收起
+    func toggle() {
+        let wasJustActivated = justActivated
+        justActivated = false
+        guard let panel, panel.isVisible else { open(); return }
+        let front = NSApp.isActive && (panel.isKeyWindow || panel.isMainWindow)
+        if front && !wasJustActivated { close() } else { raise() }
+    }
+
+    /// 已经开着：只拿到前面，不动当前页签
+    private func raise() {
+        guard let panel else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.isMiniaturized { panel.deminiaturize(nil) }
+        panel.makeKeyAndOrderFront(nil)
+    }
 
     func open() {
         if panel == nil { build() }
         guard let panel else { return }
         NSApp.activate(ignoringOtherApps: true)
-        panel.center()
+        if panel.isMiniaturized { panel.deminiaturize(nil) }
         panel.makeKeyAndOrderFront(nil)
         // 双击猫头就是要归类，默认落在「归位」这一页
         selectFiling()
@@ -1320,10 +1390,10 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
 
     private func build() {
         let w: CGFloat = 1320, h: CGFloat = 820
-        let p = MPPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: h),
-                        styleMask: [.titled, .fullSizeContentView, .closable, .resizable],
-                        backing: .buffered, defer: false)
-        p.title = ""
+        let p = MPWindow(contentRect: NSRect(x: 0, y: 0, width: w, height: h),
+                         styleMask: [.titled, .fullSizeContentView, .closable, .resizable],
+                         backing: .buffered, defer: false)
+        p.title = "思维宫殿"
         p.titlebarAppearsTransparent = true
         p.titleVisibility = .hidden
         p.isMovableByWindowBackground = true
@@ -1334,6 +1404,10 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         p.minSize = NSSize(width: 980, height: 620)
         // 豆包（办公模式）· 2026-12-11：外观跟着皮肤模板走（浅色玻璃 / 深色玻璃），系统控件按对应外观画
         p.appearance = NSAppearance(named: MPSkin.active.isDark ? .darkAqua : .aqua)
+        p.onClose = { [weak self] in self?.close() }
+        // 豆包（办公模式）· 2026-12-14：单独的窗口 —— 记住上次的位置和大小；第一次打开才居中
+        if !p.setFrameUsingName("KuroCat.MindPalace") { p.center() }
+        _ = p.setFrameAutosaveName("KuroCat.MindPalace")
 
         let root = MPGlassBackdrop(frame: NSRect(x: 0, y: 0, width: w, height: h))
         root.autoresizingMask = [.width, .height]

@@ -405,6 +405,12 @@ if CommandLine.arguments.contains("--threads-test") {
     _ = NSApplication.shared
     exit(FDTodoThreadsSelfTest.run() ? 0 : 1)
 }
+// 豆包（办公模式）· 2026-12-14：思维宫殿窗口自检（只建一个空窗口，不碰任何状态）
+//   KuroCat --window-test
+if CommandLine.arguments.contains("--window-test") {
+    _ = NSApplication.shared
+    exit(MPWindowSelfTest.run() ? 0 : 1)
+}
 if CommandLine.arguments.contains("--threads-rename") {
     let th = FDTodoThreads.shared
     let before = Dictionary(th.all().map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
