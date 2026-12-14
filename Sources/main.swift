@@ -210,6 +210,31 @@ if CommandLine.arguments.contains("--todo-flow") {
     exit(0)
 }
 
+// 豆包（办公模式）· 2026-12-14：线索（把同一件事的几条待办归到一起）
+//   KuroCat --threads            列出每条线索
+//   KuroCat --threads-test       离线自检（配合 KUROCAT_LARK_STATE / FILEDROP_STATE 指向临时目录）
+if CommandLine.arguments.contains("--threads-test") {
+    _ = NSApplication.shared
+    exit(FDTodoThreadsSelfTest.run() ? 0 : 1)
+}
+if CommandLine.arguments.contains("--threads") {
+    let th = FDTodoThreads.shared
+    let open = Set(FDIdle.openTodos().map { FDDone.key($0) })
+    for t in th.all() {
+        let live = t.members.filter { open.contains($0.key) }.count
+        print("[\(t.isAuto ? "自动" : "手动")] \(t.title)  · \(t.members.count) 条（未完成 \(live)）")
+        print("    \(t.summary)")
+        for m in t.members {
+            print("    · \(open.contains(m.key) ? " " : "✓") \(m.text)  — \(m.title)")
+        }
+        for n in t.notes where n.kind == "note" {
+            print("    备注（\(n.who)）：\(n.text)")
+        }
+    }
+    print("共 \(th.count()) 条线索")
+    exit(0)
+}
+
 // 豆包（办公模式）· 2026-12-10：开放标签
 //   KuroCat --tag-test <文件> [--llm]        只看会打什么标签，不写盘
 //   KuroCat --tag-selftest                   标签库 / 分词 / 文件名标签自检（临时目录，不动真实数据）

@@ -80,6 +80,8 @@ final class MPTodoRow: NSView {
     var onOpen: (() -> Void)?
     var onClock: (() -> Void)?
     var onSelect: (() -> Void)?
+    /// 豆包（办公模式）· 2026-12-14：点线索角标 → 跳到看板看这条线索
+    var onThread: (() -> Void)?
 
     private let box: NSButton
     /// 标题的点击区（透明的按钮），文字由本行自己画：整段折行，不截断
@@ -87,6 +89,9 @@ final class MPTodoRow: NSView {
     private var textRect: NSRect = .zero
     private let remain = NSTextField(labelWithString: "")
     private let clockBtn = MPTapButton(title: "⏱ 25′")
+    private let threadBtn = NSButton(title: "", target: nil, action: nil)
+    private var badgeText: String?
+    private var badgeRect: NSRect = .zero
 
     /// 正文可用宽度：左边让开勾选框，右边让开剩余时间与倒计时按钮
     static func textWidth(rowWidth: CGFloat) -> CGFloat { max(80, rowWidth - 202) }
@@ -118,10 +123,15 @@ final class MPTodoRow: NSView {
         mpFlowChips(FDTodoFlow.shared.issue(FDDone.key(todo)))
     }
 
+    /// 豆包（办公模式）· 2026-12-14：这条待办归在一条线索里（两条以上才显示）
+    static func threadBadge(for todo: FDTodo) -> String? {
+        FDTodoThreads.shared.badge(forKey: FDDone.key(todo))
+    }
+
     static func height2(for todo: FDTodo, width: CGFloat) -> CGFloat {
         height(for: todo, width: width)
             + (subtitle(for: todo) == nil ? 0 : 27)
-            + (chips(for: todo) == nil ? 0 : 20)
+            + ((chips(for: todo) ?? threadBadge(for: todo)) == nil ? 0 : 20)
     }
 
     init(todo: FDTodo) {
@@ -157,6 +167,12 @@ final class MPTodoRow: NSView {
 
         clockBtn.onTap = { [weak self] in self?.onClock?() }
         addSubview(clockBtn)
+
+        threadBtn.isBordered = false
+        threadBtn.isTransparent = true
+        threadBtn.target = self
+        threadBtn.action = #selector(tapThread)
+        addSubview(threadBtn)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -173,6 +189,18 @@ final class MPTodoRow: NSView {
         box.frame = NSRect(x: 10, y: bounds.height - 8 - 18, width: 18, height: 20)
         clockBtn.frame = NSRect(x: w - 10 - 66, y: (bounds.height - 26) / 2, width: 66, height: 26)
         remain.frame = NSRect(x: w - 10 - 66 - 8 - 74, y: (bounds.height - 18) / 2, width: 74, height: 18)
+        // 豆包（办公模式）· 2026-12-14：线索角标的位置（和流程徽标同一行）
+        let lineY: CGFloat = MPTodoRow.subtitle(for: todo) == nil ? 6 : 28
+        if let b = MPTodoRow.threadBadge(for: todo) {
+            let s = "🧵 " + b
+            let bw = EHDraw.size(s, MPG.font(10.5, .semibold)).width + 14
+            badgeText = s
+            badgeRect = NSRect(x: 36, y: lineY - 1, width: bw, height: 17)
+        } else {
+            badgeText = nil
+            badgeRect = .zero
+        }
+        threadBtn.frame = badgeRect
         needsDisplay = true
     }
 
@@ -188,12 +216,23 @@ final class MPTodoRow: NSView {
             ]).draw(with: NSRect(x: 36, y: 5, width: MPTodoRow.textWidth(rowWidth: bounds.width), height: 14),
                     options: [.usesLineFragmentOrigin])
         }
-        // 豆包（办公模式）· 2026-12-14：流程徽标（状态 / 指派 / 运行结果）
+        // 豆包（办公模式）· 2026-12-14：线索角标 + 流程徽标（状态 / 指派 / 运行结果）
+        var cx: CGFloat = 36
+        if let b = badgeText, badgeRect.width > 0 {
+            let f = MPG.font(10.5, .semibold)
+            let pill = NSBezierPath(roundedRect: badgeRect, xRadius: 8.5, yRadius: 8.5)
+            MPG.accent.withAlphaComponent(0.13).setFill()
+            pill.fill()
+            let sz = EHDraw.size(b, f)
+            EHDraw.line(b, f, MPG.accent, x: badgeRect.minX + 7,
+                        y: badgeRect.minY + (badgeRect.height - sz.height) / 2 + 0.5)
+            cx = badgeRect.maxX + 6
+        }
         if let chips = MPTodoRow.chips(for: todo) {
             let y: CGFloat = MPTodoRow.subtitle(for: todo) == nil ? 6 : 28
             NSAttributedString(string: chips, attributes: [
                 .font: MPG.font(10.5, .medium), .foregroundColor: MPG.accent
-            ]).draw(with: NSRect(x: 36, y: y, width: MPTodoRow.textWidth(rowWidth: bounds.width), height: 15),
+            ]).draw(with: NSRect(x: cx, y: y, width: max(40, bounds.width - cx - 90), height: 15),
                     options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
     }
@@ -202,6 +241,7 @@ final class MPTodoRow: NSView {
 
     @objc private func tapDone() { onDone?() }
     @objc private func tapOpen() { onSelect?(); onOpen?() }
+    @objc private func tapThread() { onThread?() }
 
     func setSelected(_ on: Bool) {
         layer?.backgroundColor = (on ? MPG.pill : MPG.card).cgColor
@@ -246,12 +286,16 @@ final class MPTodoPage: NSView {
     private let emptyLabel = NSTextField(labelWithString: "")
     private let scroll = NSScrollView()
     private let doc = MPTodoDoc()
-    /// 豆包（办公模式）· 2026-12-14：列表 | 看板
-    private let modeTabs = MPModeTabs(labels: ["列表", "看板"])
+    /// 豆包（办公模式）· 2026-12-14：列表 | 看板 | 线索
+    private let modeTabs = MPModeTabs(labels: ["列表", "看板", "线索"])
     private let board = MPTodoBoard()
+    private let threadsPage = MPThreadsPage()
     private var mode = 0
 
     private var timer: Timer?
+    private var threadObserver: NSObjectProtocol?
+    private var allTodos: [FDTodo] = []
+    private var hiddenCount = 0
     private var todos: [FDTodo] = []
     private var selectedKey: String?
     private var rows: [String: MPTodoRow] = [:]
@@ -267,7 +311,10 @@ final class MPTodoPage: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    deinit { timer?.invalidate() }
+    deinit {
+        timer?.invalidate()
+        if let threadObserver { NotificationCenter.default.removeObserver(threadObserver) }
+    }
 
     /// 进页时调用：重新扫一遍剪藏待办，并开每秒一次的时钟
     func start() {
@@ -276,16 +323,26 @@ final class MPTodoPage: NSView {
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        if threadObserver == nil {
+            threadObserver = NotificationCenter.default.addObserver(forName: FDTodoThreads.changed,
+                                                                    object: nil, queue: .main) {
+                [weak self] _ in
+                guard let self, self.window != nil, !self.isHidden else { return }
+                self.reload()
+            }
+        }
         if mode == 1 { board.start() }
     }
 
     func stop() {
         timer?.invalidate()
         timer = nil
+        if let threadObserver { NotificationCenter.default.removeObserver(threadObserver) }
+        threadObserver = nil
         board.stop()
     }
 
-    /// 豆包（办公模式）· 2026-12-14：列表 / 看板切换
+    /// 豆包（办公模式）· 2026-12-14：列表 / 看板 / 线索 切换
     func setMode(_ i: Int) {
         mode = i
         modeTabs.setSelected(i)
@@ -293,14 +350,27 @@ final class MPTodoPage: NSView {
         for v in [clockCard, cdCard, scroll, emptyLabel, headerLabel, openNoteBtn, refreshBtn] {
             v.isHidden = !list
         }
-        board.isHidden = list
-        if list {
-            board.stop()
-            needsLayout = true
-        } else {
-            board.reload(open: todos)
+        board.isHidden = (i != 1)
+        threadsPage.isHidden = (i != 2)
+        if i == 1 {
+            board.reload(open: allTodos)
             board.start()
-            needsLayout = true
+        } else {
+            board.stop()
+        }
+        if i == 2 { threadsPage.reload() }
+        needsLayout = true
+    }
+
+    /// 跳到看板并选中这条线索（或某条待办）
+    private func openThread(id: String?, key: String? = nil) {
+        setMode(1)
+        let visible = Set(allTodos.map { FDDone.key($0) })
+        if let id, let t = FDTodoThreads.shared.thread(id: id) {
+            let ks = FDTodoThreads.shared.memberKeys(of: t.id, visible: visible)
+            board.debugSelect(ks.first ?? t.members.first?.key)
+        } else {
+            board.debugSelect(key)
         }
     }
 
@@ -363,7 +433,7 @@ final class MPTodoPage: NSView {
         emptyLabel.stringValue = "还没有待办。\n复制一段文字 → 拖到猫身上（或按 ⌃⌥T）→ 选「存成待办」；\n飞书里 @你 或私聊你的消息也会自动收进来。"
         addSubview(emptyLabel)
 
-        // 豆包（办公模式）· 2026-12-14：列表 | 看板
+        // 豆包（办公模式）· 2026-12-14：列表 | 看板 | 线索
         modeTabs.onChange = { [weak self] i in self?.setMode(i) }
         addSubview(modeTabs)
         board.isHidden = true
@@ -373,6 +443,9 @@ final class MPTodoPage: NSView {
             else { self?.openRel(it.noteRel) }
         }
         addSubview(board)
+        threadsPage.isHidden = true
+        threadsPage.onPick = { [weak self] t in self?.openThread(id: t.id) }
+        addSubview(threadsPage)
     }
 
     override func layout() {
@@ -401,23 +474,31 @@ final class MPTodoPage: NSView {
         scroll.frame = NSRect(x: rightX, y: 68, width: rightW, height: max(120, h - 68 - 24))
         emptyLabel.frame = NSRect(x: rightX, y: 130, width: rightW, height: 76)
         board.frame = NSRect(x: 28, y: 66, width: max(300, w - 56), height: max(160, h - 66 - 20))
+        threadsPage.frame = board.frame
         if abs(laidOutWidth - rightW) > 0.5 { layoutRows(width: rightW) }
     }
 
     // MARK: - 数据
 
     func reload() {
-        todos = FDIdle.shared.allTodos()
+        allTodos = FDIdle.shared.allTodos()
+        // 豆包（办公模式）· 2026-12-14：合并显示时，同一线索里非代表的待办先不列
+        let visible = Set(allTodos.map { FDDone.key($0) })
+        let hidden = FDTodoThreads.collapsed ? FDTodoThreads.shared.hiddenKeys(visible: visible) : []
+        hiddenCount = hidden.count
+        todos = allTodos.filter { !hidden.contains(FDDone.key($0)) }
         if let k = selectedKey, !todos.contains(where: { FDDone.key($0) == k }) { selectedKey = nil }
         if selectedKey == nil { selectedKey = todos.first.map { FDDone.key($0) } }
         // 豆包（办公模式）· 2026-12-14：每条待办都进流程（默认 待办 · 指派给我），行上才有徽标
-        for t in todos { FDTodoFlow.shared.touch(t) }
+        for t in allTodos { FDTodoFlow.shared.touch(t) }
         rebuildRows()
         headerLabel.stringValue = "待办 · \(todos.count) 条"
+            + (hiddenCount > 0 ? "（另 \(hiddenCount) 条并在线索里）" : "")
         let list = (mode == 0)
         emptyLabel.isHidden = !list || !todos.isEmpty
         scroll.isHidden = !list || todos.isEmpty
-        if !list { board.reload(open: todos) }
+        if mode == 1 { board.reload(open: allTodos) }
+        if mode == 2 { threadsPage.reload() }
         tick()
     }
 
@@ -440,6 +521,7 @@ final class MPTodoPage: NSView {
                 else { self?.openRel(t.noteRel) }
             }
             r.onSelect = { [weak self] in self?.select(k) }
+            r.onThread = { [weak self] in self?.openThread(id: nil, key: k) }
             r.onClock = { [weak self] in
                 FDTodoClock.shared.toggle(t, minutes: 25)
                 self?.tick()

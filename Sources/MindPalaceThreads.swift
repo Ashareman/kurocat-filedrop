@@ -1,0 +1,274 @@
+//
+//  MindPalaceThreads.swift
+//  KuroCat
+//
+//  思维宫殿「待办」页的线索子页 + 挑一条待办并进线索的菜单。
+//
+//  · 线索 = 同一件事的几条待办归到一起，带一句补充说明
+//  · 飞书收进来的消息会自动归类；这里看总览，点一条跳回看板
+//
+//  皮肤沿用思维宫殿的模板（MPG token + MPGlass 卡片），后台换肤时一起变。
+//
+//  豆包（办公模式）· 2026-12-14 新增
+//
+
+import AppKit
+
+// MARK: - 挑一条待办
+
+private final class MPMenuAction: NSObject {
+    let body: () -> Void
+    init(_ body: @escaping () -> Void) { self.body = body }
+    @objc func fire() { body() }
+}
+
+enum MPThreadPick {
+    /// 弹一个菜单，从待办里挑一条（排除已经在目标线索里的）
+    static func pop(_ todos: [FDTodo], excluding: Set<String>, in view: NSView,
+                    onPick: @escaping (FDTodo) -> Void) {
+        let menu = NSMenu()
+        var keep: [MPMenuAction] = []
+        for t in todos where !excluding.contains(FDDone.key(t)) {
+            let head = t.text.count > 46 ? String(t.text.prefix(46)) + "…" : t.text
+            let title = t.noteTitle.isEmpty ? head : "\(head)  —  \(t.noteTitle)"
+            let it = NSMenuItem(title: title, action: #selector(MPMenuAction.fire), keyEquivalent: "")
+            let a = MPMenuAction { onPick(t) }
+            it.target = a
+            it.toolTip = t.text
+            keep.append(a)
+            menu.addItem(it)
+        }
+        if menu.items.isEmpty {
+            menu.addItem(NSMenuItem(title: "没有别的待办可以并", action: nil, keyEquivalent: ""))
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 8, y: 8), in: view)
+        _ = keep
+    }
+}
+
+// MARK: - 线索列表
+
+/// 一条线索的卡片：标题 + 补充说明 + 归进来的待办
+final class MPThreadRow: NSView {
+    let thread: FDThread
+    var onTap: (() -> Void)?
+    private let openKeys: Set<String>
+    private var hover = false
+
+    override var isFlipped: Bool { true }
+
+    private static let memberLines = 3
+
+    static func height(for t: FDThread, width: CGFloat) -> CGFloat {
+        let w = max(120, width - 28)
+        var h: CGFloat = 12
+        h += mpTextHeight(t.title, MPG.font(13.5, .semibold), w, maxLines: 2) + 4
+        if !t.summary.isEmpty { h += mpTextHeight(t.summary, MPG.font(11.5), w, maxLines: 3) + 4 }
+        h += 16 + 6
+        h += CGFloat(min(memberLines, t.members.count)) * 17
+        if t.members.count > memberLines { h += 17 }
+        return h + 10
+    }
+
+    init(thread: FDThread, openKeys: Set<String>) {
+        self.thread = thread
+        self.openKeys = openKeys
+        super.init(frame: .zero)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func mouseDown(with event: NSEvent) { onTap?() }
+
+    override func mouseEntered(with event: NSEvent) { hover = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hover = false; needsDisplay = true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for t in trackingAreas { removeTrackingArea(t) }
+        addTrackingArea(NSTrackingArea(rect: bounds,
+                                       options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let r = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = NSBezierPath(roundedRect: r, xRadius: 14, yRadius: 14)
+        (hover ? MPG.cardHi : MPG.card).setFill()
+        path.fill()
+        MPG.hair.setStroke()
+        path.lineWidth = 1
+        path.stroke()
+
+        // 左边一条竖线：还有没做完的就亮，已全部做完就淡
+        let live = thread.members.filter { openKeys.contains($0.key) }.count
+        let bar = NSBezierPath(roundedRect: NSRect(x: 6, y: 8, width: 3, height: max(8, bounds.height - 16)),
+                               xRadius: 1.5, yRadius: 1.5)
+        (live > 0 ? MPG.accent : MPG.text3).setFill()
+        bar.fill()
+
+        let w = max(120, bounds.width - 28)
+        var y: CGFloat = 12
+        let th = mpTextHeight(thread.title, MPG.font(13.5, .semibold), w, maxLines: 2)
+        NSAttributedString(string: thread.title, attributes: [
+            .font: MPG.font(13.5, .semibold), .foregroundColor: MPG.text
+        ]).draw(with: NSRect(x: 16, y: y, width: w, height: th + 1),
+                options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine])
+        y += th + 4
+
+        if !thread.summary.isEmpty {
+            let sh = mpTextHeight(thread.summary, MPG.font(11.5), w, maxLines: 3)
+            NSAttributedString(string: thread.summary, attributes: [
+                .font: MPG.font(11.5), .foregroundColor: MPG.text2
+            ]).draw(with: NSRect(x: 16, y: y, width: w, height: sh + 1),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine])
+            y += sh + 4
+        }
+
+        let tag = thread.isAuto ? "自动归类" : "手动聚合"
+        let meta = "\(tag) · \(thread.members.count) 条待办 · 未完成 \(live) · 更新于 "
+            + FDTodoFlow.stamp(thread.updatedAt)
+        NSAttributedString(string: meta, attributes: [
+            .font: MPG.font(10.5, .medium), .foregroundColor: MPG.accent
+        ]).draw(with: NSRect(x: 16, y: y, width: w, height: 16),
+                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        y += 16 + 6
+
+        for (i, m) in thread.members.enumerated() {
+            if i >= MPThreadRow.memberLines {
+                let more = "… 另有 \(thread.members.count - MPThreadRow.memberLines) 条"
+                NSAttributedString(string: more, attributes: [
+                    .font: MPG.font(11), .foregroundColor: MPG.text3
+                ]).draw(with: NSRect(x: 16, y: y, width: w, height: 16),
+                        options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+                break
+            }
+            let done = !openKeys.contains(m.key)
+            let line = (done ? "✓ " : "· ") + m.text + "  —  " + m.who
+            NSAttributedString(string: line, attributes: [
+                .font: MPG.font(11.5), .foregroundColor: done ? MPG.text3 : MPG.text2
+            ]).draw(with: NSRect(x: 16, y: y, width: w, height: 17),
+                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            y += 17
+        }
+    }
+}
+
+/// 线索总览
+final class MPThreadsPage: NSView {
+    var onPick: ((FDThread) -> Void)?
+
+    /// 默认只列归了两条以上的；单条消息自己占一条线索的不算「线索」
+    static var onlyMulti: Bool {
+        get { UserDefaults.standard.object(forKey: "FD.threadsOnlyMulti") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "FD.threadsOnlyMulti") }
+    }
+
+    private let headerLabel = NSTextField(labelWithString: "")
+    private let onlyMultiBtn = MPTapButton(title: "只看多条：开")
+    private let collapseBtn = MPTapButton(title: "🧵 合并：开")
+    private let hintLabel = NSTextField(labelWithString: "")
+    private let scroll = NSScrollView()
+    private let doc = MPFlipped()
+    private var rows: [MPThreadRow] = []
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        headerLabel.font = MPG.font(15, .semibold)
+        headerLabel.textColor = MPG.text
+        addSubview(headerLabel)
+        onlyMultiBtn.onTap = { [weak self] in
+            MPThreadsPage.onlyMulti.toggle()
+            self?.reload()
+        }
+        addSubview(onlyMultiBtn)
+        collapseBtn.onTap = { [weak self] in
+            FDTodoThreads.collapsed.toggle()
+            self?.reload()
+        }
+        addSubview(collapseBtn)
+        hintLabel.font = MPG.font(11.5)
+        hintLabel.textColor = MPG.text3
+        hintLabel.lineBreakMode = .byTruncatingTail
+        addSubview(hintLabel)
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = doc
+        addSubview(scroll)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func reload() {
+        rows.forEach { $0.removeFromSuperview() }
+        rows = []
+        let th = FDTodoThreads.shared
+        let open = Set(FDIdle.shared.allTodos().map { FDDone.key($0) })
+        let all = th.all()
+        let multi = all.filter { $0.members.count >= 2 }
+        let only = MPThreadsPage.onlyMulti
+        let list = only ? multi : all
+        for t in list {
+            let r = MPThreadRow(thread: t, openKeys: open)
+            r.onTap = { [weak self] in self?.onPick?(t) }
+            doc.addSubview(r)
+            rows.append(r)
+        }
+        let single = all.count - multi.count
+        headerLabel.stringValue = only && single > 0
+            ? "线索 · \(multi.count) 条（另 \(single) 条只有一条待办）"
+            : "线索 · \(all.count) 条"
+        onlyMultiBtn.setTitle(only ? "只看多条：开" : "只看多条：关")
+        collapseBtn.setTitle(FDTodoThreads.collapsed ? "🧵 合并：开" : "🧵 合并：关")
+        if all.isEmpty {
+            hintLabel.stringValue = "还没有线索。飞书里同一件事的消息会自动归到一起；也可以在看板上点开一张卡 →「并入其他待办…」。"
+        } else if only {
+            hintLabel.stringValue = "点一条线索 → 跳到看板。「只看多条」关掉后，单条消息也列出来。"
+        } else {
+            hintLabel.stringValue = "点一条线索 → 跳到看板。「合并」关掉后，同一线索的每条待办各占一张卡。"
+        }
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width, h = bounds.height
+        headerLabel.frame = NSRect(x: 28, y: 24, width: 300, height: 24)
+        collapseBtn.frame = NSRect(x: w - 28 - 104, y: 22, width: 104, height: 30)
+        onlyMultiBtn.frame = NSRect(x: collapseBtn.frame.minX - 8 - 116, y: 22, width: 116, height: 30)
+        hintLabel.frame = NSRect(x: 336, y: 30, width: max(80, onlyMultiBtn.frame.minX - 336 - 12), height: 18)
+        scroll.frame = NSRect(x: 38, y: 76, width: max(200, w - 76), height: max(120, h - 76 - 30))
+        let rw = scroll.frame.width
+        var y: CGFloat = 2
+        for r in rows {
+            let rh = MPThreadRow.height(for: r.thread, width: rw - 20)
+            r.frame = NSRect(x: 10, y: y, width: rw - 20, height: rh)
+            y += rh + 8
+        }
+        doc.frame = NSRect(x: 0, y: 0, width: rw, height: max(y, scroll.frame.height))
+        needsDisplay = true
+    }
+
+    /// 列表背后垫一块底板，让每条线索的卡片在什么皮肤上都看得清
+    override func draw(_ dirtyRect: NSRect) {
+        let r = scroll.frame.insetBy(dx: -10, dy: -10)
+        guard r.width > 40, r.height > 40 else { return }
+        let p = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 18, yRadius: 18)
+        MPG.well.setFill()
+        p.fill()
+        MPG.hair.setStroke()
+        p.lineWidth = 1
+        p.stroke()
+    }
+
+    // 自检用
+    func debugCount() -> Int { rows.count }
+    func debugFirstTitle() -> String? { rows.first?.thread.title }
+    func debugHeader() -> String { headerLabel.stringValue }
+    func debugToggleOnlyMulti() { onlyMultiBtn.onTap?() }
+}

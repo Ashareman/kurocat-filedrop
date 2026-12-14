@@ -25,12 +25,18 @@ enum FDLarkInbox {
         var at: String        // 消息时间（ISO8601）
         var seen: String      // 收进来的时间（ISO8601）
         var state: String     // open / dismissed
+        // 豆包（办公模式）· 2026-12-14：归类成线索时用（老条目没有就为空）
+        var chatID: String    // 会话 id
+        var threadID: String  // 飞书话题 id（有回复的消息才有）
+        var senderID: String  // 发送人 open_id
 
         init(id: String, kind: String, text: String, from: String, chat: String,
-             link: String, at: String, seen: String, state: String = "open") {
+             link: String, at: String, seen: String, state: String = "open",
+             chatID: String = "", threadID: String = "", senderID: String = "") {
             self.id = id; self.kind = kind; self.text = text; self.from = from
             self.chat = chat; self.link = link; self.at = at; self.seen = seen
             self.state = state
+            self.chatID = chatID; self.threadID = threadID; self.senderID = senderID
         }
 
         init?(dict: [String: Any]) {
@@ -45,11 +51,15 @@ enum FDLarkInbox {
             at = FDLark.str(dict["at"]) ?? ""
             seen = FDLark.str(dict["seen"]) ?? ""
             state = FDLark.str(dict["state"]) ?? "open"
+            chatID = FDLark.str(dict["chat_id"]) ?? ""
+            threadID = FDLark.str(dict["thread_id"]) ?? ""
+            senderID = FDLark.str(dict["sender_id"]) ?? ""
         }
 
         var dict: [String: Any] {
             ["id": id, "kind": kind, "text": text, "from": from, "chat": chat,
-             "link": link, "at": at, "seen": seen, "state": state]
+             "link": link, "at": at, "seen": seen, "state": state,
+             "chat_id": chatID, "thread_id": threadID, "sender_id": senderID]
         }
     }
 
@@ -258,7 +268,10 @@ enum FDLarkInbox {
             out.append(Item(id: id, kind: kind, text: text, from: from, chat: chat,
                             link: FDLark.str(m["message_app_link"]) ?? "",
                             at: ISO8601DateFormatter().string(from: when),
-                            seen: ISO8601DateFormatter().string(from: now)))
+                            seen: ISO8601DateFormatter().string(from: now),
+                            chatID: FDLark.str(m["chat_id"]) ?? "",
+                            threadID: FDLark.str(m["thread_id"]) ?? "",
+                            senderID: FDLark.senderID(m)))
         }
         return out
     }
@@ -344,11 +357,26 @@ enum FDLarkInbox {
             s["last"] = ISO8601DateFormatter().string(from: (r1.ok && r2.ok) ? now : start)
         }
 
-        guard !added.isEmpty else { return (0, "没有新的 @我 / 私聊消息") }
+        guard !added.isEmpty else {
+            backfillThreads()
+            return (0, "没有新的 @我 / 私聊消息")
+        }
+        // 豆包（办公模式）· 2026-12-14：收进来的消息先归类成线索
+        let (joined, created) = FDTodoThreads.shared.absorb(added, now: now)
+        backfillThreads()
         let nAt = added.filter { $0.kind == "at" }.count
-        let msg = "新收 \(added.count) 条（群@ \(nAt) · 私聊 \(added.count - nAt)）"
+        var msg = "新收 \(added.count) 条（群@ \(nAt) · 私聊 \(added.count - nAt)）"
+        if joined > 0 || created > 0 { msg += "，归入线索 \(created) 条、并入 \(joined) 条" }
         FD.log("飞书待办：\(msg)")
         return (added.count, msg)
+    }
+
+    /// 以前收进来、还没归过类的消息补归一次（只动还没 dismiss 的）
+    static func backfillThreads() {
+        let open = items().filter { $0.state == "open" }
+        guard !open.isEmpty else { return }
+        let r = FDTodoThreads.shared.backfill(items: open)
+        if r.created > 0 || r.joined > 0 { FD.log("线索：补归 新 \(r.created) 条 / 并入 \(r.joined) 条") }
     }
 
     /// 把两路搜索结果并进本地清单（去重、裁剪）。返回新收的条目；水位由调用方推进
@@ -365,6 +393,8 @@ enum FDLarkInbox {
             items += added
             items = prune(items, now: now)
         }
+        // 豆包（办公模式）· 2026-12-14：收进来的消息先归类成线索
+        if !added.isEmpty { FDTodoThreads.shared.absorb(added, now: now) }
         return added
     }
 }

@@ -141,6 +141,8 @@ func mpFlowChips(_ it: FDFlowIssue?) -> String? {
 final class MPBoardCard: NSView {
     let issue: FDFlowIssue
     var onPress: ((MPBoardCard, NSEvent) -> Void)?
+    /// 豆包（办公模式）· 2026-12-14：这条待办归在一条线索里时，卡片上挂个角标
+    var threadBadge: String?
     private(set) var selected = false
     private var hover = false
 
@@ -181,6 +183,7 @@ final class MPBoardCard: NSView {
 
     private func chips() -> [(String, NSColor)] {
         var out: [(String, NSColor)] = []
+        if let b = threadBadge, !b.isEmpty { out.append(("🧵 " + b, MPG.accent)) }
         switch issue.assignee {
         case .none: out.append(("未指派", MPG.text3))
         case .me: out.append(("我", MPG.text2))
@@ -273,10 +276,13 @@ final class MPBoardColumn: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func setCards(_ items: [FDFlowIssue], selected: String?) {
+    func setCards(_ items: [FDFlowIssue], selected: String?, badges: [String: String] = [:]) {
         cards.forEach { $0.removeFromSuperview() }
         cards = items.map { MPBoardCard(issue: $0) }
-        for c in cards { doc.addSubview(c) }
+        for c in cards {
+            c.threadBadge = badges[c.issue.key]
+            doc.addSubview(c)
+        }
         head.stringValue = "\(title) · \(items.count)"
         layoutCards()
         applySelection(selected)
@@ -319,11 +325,18 @@ final class MPBoardColumn: NSView {
 final class MPIssueDrawer: NSView {
     var onChanged: (() -> Void)?
     var onOpenSource: ((FDFlowIssue) -> Void)?
+    /// 豆包（办公模式）· 2026-12-14：改状态交给看板（合并显示时整条线索一起改）
+    var onStatus: ((FDFlowStatus, FDFlowIssue) -> Void)?
+    /// 点线索里的某条成员 → 看板切到那张卡
+    var onSelectKey: ((String) -> Void)?
+    /// 能并进来的待办（看板给：清单里的全部）
+    var candidates: (() -> [FDTodo])?
 
     private let scroll = NSScrollView()
     private let doc = MPFlipped()
     private var key: String?
     private var expanded: Set<String> = []
+    private var editingThread = false
     private var y: CGFloat = 14
     private var builtWidth: CGFloat = -1
     private let pad: CGFloat = 16
@@ -353,7 +366,7 @@ final class MPIssueDrawer: NSView {
     }
 
     func show(_ it: FDFlowIssue?) {
-        if it?.key != key { expanded.removeAll() }
+        if it?.key != key { expanded.removeAll(); editingThread = false }
         key = it?.key
         rebuild(it)
     }
@@ -372,6 +385,22 @@ final class MPIssueDrawer: NSView {
         l.font = MPG.font(11.5, .semibold)
         l.textColor = MPG.text3
         put(l, 16, gap: 6)
+    }
+
+    /// 一排小按钮，排不下就换行
+    private func putButtons(_ acts: [NSButton], cw: CGFloat) {
+        guard !acts.isEmpty else { return }
+        var x: CGFloat = 0
+        var rowY = y
+        let rowH: CGFloat = 28
+        for b in acts {
+            let w = EHDraw.size(b.title, MPG.font(12.5, .medium)).width + 28
+            if x + w > cw { x = 0; rowY += rowH + 6 }
+            b.frame = NSRect(x: pad + x, y: rowY, width: w, height: rowH)
+            doc.addSubview(b)
+            x += w + 6
+        }
+        y = rowY + rowH + 12
     }
 
     private func rebuild(_ it: FDFlowIssue?) {
@@ -394,6 +423,9 @@ final class MPIssueDrawer: NSView {
         metaText += " · 更新于 " + FDTodoFlow.stamp(it.updatedAt)
         let meta = mpWrapLabel(metaText, MPG.font(11), MPG.text3, cw, maxLines: 2)
         put(meta, meta.frame.height, gap: 12)
+
+        // 豆包（办公模式）· 2026-12-14：线索（同一件事的几条待办 + 补充说明）
+        buildThread(it, key: key, cw: cw)
 
         // 状态
         sectionTitle("状态")
@@ -487,16 +519,7 @@ final class MPIssueDrawer: NSView {
             acts.append(b)
         }
         if !acts.isEmpty {
-            x = 0
-            rowY = y
-            for b in acts {
-                let w = EHDraw.size(b.title, MPG.font(12.5, .medium)).width + 28
-                if x + w > cw { x = 0; rowY += rowH + 6 }
-                b.frame = NSRect(x: pad + x, y: rowY, width: w, height: rowH)
-                doc.addSubview(b)
-                x += w + 6
-            }
-            y = rowY + rowH + 12
+            putButtons(acts, cw: cw)
         }
 
         // 运行记录
@@ -580,6 +603,10 @@ final class MPIssueDrawer: NSView {
     }
 
     private func applyStatus(_ s: FDFlowStatus, it: FDFlowIssue) {
+        if let onStatus {
+            onStatus(s, it)
+            return
+        }
         let flow = FDTodoFlow.shared
         if s == .done {
             flow.setStatus(.done, key: it.key)
@@ -588,6 +615,184 @@ final class MPIssueDrawer: NSView {
             flow.setStatus(s, key: it.key)
         }
         onChanged?()
+    }
+
+    // MARK: 线索（豆包（办公模式）· 2026-12-14）
+
+    private func buildThread(_ it: FDFlowIssue, key: String, cw: CGFloat) {
+        let th = FDTodoThreads.shared
+        let flow = FDTodoFlow.shared
+        sectionTitle("线索")
+        guard let t = th.thread(ofKey: key) else {
+            let l = mpWrapLabel("这条还没归到线索里。同一件事的几条待办可以并到一起，线索会带上说明。",
+                                MPG.font(11.5), MPG.text3, cw)
+            put(l, l.frame.height, gap: 8)
+            var acts: [NSButton] = []
+            let newBtn = MPTapButton(title: "＋ 建线索")
+            newBtn.onTap = { [weak self] in
+                _ = th.create(title: "", members: [FDThreadMember(todo: it.todo)])
+                self?.onChanged?()
+            }
+            acts.append(newBtn)
+            let mergeBtn = MPTapButton(title: "并入其他待办…")
+            mergeBtn.onTap = { [weak self] in self?.pickMerge(it: it, threadID: nil) }
+            acts.append(mergeBtn)
+            putButtons(acts, cw: cw)
+            return
+        }
+
+        if editingThread {
+            let tw = MPGlassWell(frame: NSRect(x: 0, y: 0, width: cw, height: 30))
+            let tf = NSTextField(string: t.title)
+            tf.font = MPG.font(12.5, .medium)
+            tf.placeholderString = "线索标题"
+            tw.embed(tf)
+            put(tw, 30, gap: 6)
+            let sw = MPGlassWell(frame: NSRect(x: 0, y: 0, width: cw, height: 64))
+            let sf = NSTextField(string: t.summary)
+            sf.font = MPG.font(12)
+            sf.placeholderString = "补充说明：这件事到底是什么、现在到哪一步"
+            sw.embed(sf, inset: NSSize(width: 8, height: 6))
+            put(sw, 64, gap: 6)
+            let save = MPAccentButton(title: "保存")
+            save.onTap = { [weak self] in
+                th.rename(id: t.id, title: tf.stringValue)
+                th.setSummary(id: t.id, summary: sf.stringValue)
+                self?.editingThread = false
+                self?.onChanged?()
+            }
+            let cancel = MPTapButton(title: "取消")
+            cancel.onTap = { [weak self] in
+                self?.editingThread = false
+                self?.rebuild(flow.issue(key))
+            }
+            putButtons([save, cancel], cw: cw)
+        } else {
+            let tl = mpWrapLabel(t.title, MPG.font(13.5, .semibold), MPG.text, cw)
+            put(tl, tl.frame.height, gap: 4)
+            if !t.summary.isEmpty {
+                let sl = mpWrapLabel(t.summary, MPG.font(11.5), MPG.text2, cw)
+                put(sl, sl.frame.height, gap: 4)
+            }
+            let done = t.members.filter { m in
+                guard let i = flow.issue(m.key) else { return true }
+                return i.status.isTerminal
+            }.count
+            let metaText = "\(t.isAuto ? "自动归类" : "手动聚合") · \(t.members.count) 条待办"
+                + (done > 0 ? "（已结 \(done)）" : "")
+                + " · 更新于 " + FDTodoFlow.stamp(t.updatedAt)
+            let ml = mpWrapLabel(metaText, MPG.font(10.5), MPG.text3, cw)
+            put(ml, ml.frame.height, gap: 8)
+
+            var acts: [NSButton] = []
+            let mergeBtn = MPTapButton(title: "并入待办…")
+            mergeBtn.onTap = { [weak self] in self?.pickMerge(it: it, threadID: t.id) }
+            acts.append(mergeBtn)
+            let editBtn = MPTapButton(title: "改标题 / 说明")
+            editBtn.onTap = { [weak self] in
+                self?.editingThread = true
+                self?.rebuild(flow.issue(key))
+            }
+            acts.append(editBtn)
+            let disBtn = MPTapButton(title: "拆散")
+            disBtn.onTap = { [weak self] in
+                th.dissolve(id: t.id)
+                self?.onChanged?()
+            }
+            acts.append(disBtn)
+            putButtons(acts, cw: cw)
+        }
+
+        // 成员：点一下切到那张卡；右边可以拆出来
+        for m in t.members {
+            let iss = flow.issue(m.key)
+            let state = iss.map { $0.status.label } ?? "已清理"
+            let rowW = t.members.count > 1 ? cw - 62 : cw
+            let head = mpWrapLabel(m.text, MPG.font(12, .medium),
+                                   m.key == key ? MPG.text : MPG.text2, rowW - 12, maxLines: 3)
+            let sub = mpWrapLabel("\(m.who) · \(FDTodoFlow.stamp(m.at)) · \(state)"
+                                  + (m.key == key ? " · 当前这张" : ""),
+                                  MPG.font(10.5), MPG.text3, rowW - 12, maxLines: 2)
+            let h = max(30, head.frame.height + sub.frame.height + 12)
+            let row = MPTapButton(title: "")
+            row.frame = NSRect(x: pad, y: y, width: rowW, height: h)
+            row.alignment = .left
+            row.onTap = { [weak self] in
+                guard m.key != key else { return }
+                self?.onSelectKey?(m.key)
+            }
+            doc.addSubview(row)
+            head.frame.origin = NSPoint(x: 12, y: 6)
+            row.addSubview(head)
+            sub.frame.origin = NSPoint(x: 12, y: 6 + head.frame.height)
+            row.addSubview(sub)
+            if t.members.count > 1 {
+                let out = MPTapButton(title: "拆出")
+                out.frame = NSRect(x: pad + cw - 56, y: y + (h - 24) / 2, width: 56, height: 24)
+                out.onTap = { [weak self] in
+                    _ = th.remove(key: m.key)
+                    self?.onChanged?()
+                }
+                doc.addSubview(out)
+            }
+            y += h + 6
+        }
+        y += 4
+
+        // 手动补的备注
+        for n in t.notes where n.kind == "note" {
+            let rowW = cw - 50
+            let l = mpWrapLabel("\(n.who) · \(FDTodoFlow.stamp(n.at))：\(n.text)",
+                                MPG.font(11.5), MPG.text2, rowW - 12)
+            let h = max(26, l.frame.height + 10)
+            let box = NSView()
+            box.wantsLayer = true
+            box.layer?.backgroundColor = MPG.inputFill.cgColor
+            box.layer?.cornerRadius = 8
+            put(box, h, gap: 4)
+            l.frame.origin = NSPoint(x: 8, y: 5)
+            box.addSubview(l)
+            let del = MPTapButton(title: "删")
+            del.frame = NSRect(x: pad + cw - 44, y: y - h - 4 + (h - 22) / 2, width: 44, height: 22)
+            del.onTap = { [weak self] in
+                th.removeNote(id: t.id, noteID: n.id)
+                self?.onChanged?()
+            }
+            doc.addSubview(del)
+        }
+
+        let well = MPGlassWell(frame: NSRect(x: 0, y: 0, width: cw - 76, height: 30))
+        let field = NSTextField(string: "")
+        field.placeholderString = "给这件事补一句"
+        field.font = MPG.font(12)
+        well.embed(field)
+        well.frame = NSRect(x: pad, y: y, width: cw - 76, height: 30)
+        doc.addSubview(well)
+        let add = MPTapButton(title: "补充")
+        add.frame = NSRect(x: pad + cw - 68, y: y, width: 68, height: 30)
+        add.onTap = { [weak self] in
+            let s = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !s.isEmpty else { return }
+            _ = th.addNote(id: t.id, who: "我", text: s)
+            self?.onChanged?()
+        }
+        doc.addSubview(add)
+        y += 30 + 14
+    }
+
+    /// 弹个菜单挑一条待办并进来（没有线索就现建一条，把两条放一起）
+    private func pickMerge(it: FDFlowIssue, threadID: String?) {
+        let todos = candidates?() ?? []
+        MPThreadPick.pop(todos, excluding: [it.key], in: self) { [weak self] t in
+            let th = FDTodoThreads.shared
+            let m = FDThreadMember(todo: t)
+            if let id = threadID ?? th.thread(ofKey: it.key)?.id {
+                th.merge([m], into: id)
+            } else {
+                _ = th.create(title: "", members: [FDThreadMember(todo: it.todo), m])
+            }
+            self?.onChanged?()
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -915,6 +1120,8 @@ final class MPTodoBoard: NSView {
 
     private let inboxBtn = MPTapButton(title: "📥 收件箱")
     private let settingsBtn = MPTapButton(title: "执行设置")
+    /// 豆包（办公模式）· 2026-12-14：同一件事的几条待办合并成一张卡
+    private let collapseBtn = MPTapButton(title: "🧵 合并：开")
     /// 豆包（办公模式）· 2026-12-14：看板上也能起 25 分钟倒计时（时钟跟着进看板）
     private let clockBtn = MPTapButton(title: "⏱ 25′")
     private let clockLabel = NSTextField(labelWithString: "")
@@ -933,6 +1140,7 @@ final class MPTodoBoard: NSView {
     private var drag: Drag?
     private var monitor: Any?
     private var observer: NSObjectProtocol?
+    private var threadObserver: NSObjectProtocol?
 
     private let drawerW: CGFloat = 372
 
@@ -945,9 +1153,11 @@ final class MPTodoBoard: NSView {
         inboxBtn.onTap = { [weak self] in self?.toggleInbox() }
         settingsBtn.onTap = { [weak self] in self?.toggleSettings() }
         clockBtn.onTap = { [weak self] in self?.toggleClock() }
+        collapseBtn.onTap = { [weak self] in self?.toggleCollapse() }
         addSubview(inboxBtn)
         addSubview(settingsBtn)
         addSubview(clockBtn)
+        addSubview(collapseBtn)
         clockLabel.font = MPG.font(12)
         clockLabel.lineBreakMode = .byTruncatingTail
         addSubview(clockLabel)
@@ -971,6 +1181,9 @@ final class MPTodoBoard: NSView {
             self?.onChanged?()
         }
         drawer.onOpenSource = { [weak self] it in self?.onOpenSource?(it) }
+        drawer.candidates = { [weak self] in self?.open ?? [] }
+        drawer.onSelectKey = { [weak self] k in self?.debugSelect(k) }
+        drawer.onStatus = { [weak self] s, it in self?.applyStatus(s, key: it.key) }
         addSubview(drawer)
 
         ghost.font = MPG.font(12, .semibold)
@@ -994,6 +1207,7 @@ final class MPTodoBoard: NSView {
 
     deinit {
         if let observer { NotificationCenter.default.removeObserver(observer) }
+        if let threadObserver { NotificationCenter.default.removeObserver(threadObserver) }
         if let monitor { NSEvent.removeMonitor(monitor) }
         clockTimer?.invalidate()
     }
@@ -1002,6 +1216,11 @@ final class MPTodoBoard: NSView {
     func start() {
         guard observer == nil else { return }
         observer = NotificationCenter.default.addObserver(forName: FDTodoFlow.changed, object: nil, queue: .main) {
+            [weak self] _ in
+            guard let self, self.window != nil, !self.isHidden else { return }
+            self.reload(open: self.open)
+        }
+        threadObserver = NotificationCenter.default.addObserver(forName: FDTodoThreads.changed, object: nil, queue: .main) {
             [weak self] _ in
             guard let self, self.window != nil, !self.isHidden else { return }
             self.reload(open: self.open)
@@ -1016,11 +1235,47 @@ final class MPTodoBoard: NSView {
     func stop() {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
+        if let threadObserver { NotificationCenter.default.removeObserver(threadObserver) }
+        threadObserver = nil
         clockTimer?.invalidate()
         clockTimer = nil
         endDrag()
         inboxPanel?.removeFromSuperview(); inboxPanel = nil
         settingsPanel?.removeFromSuperview(); settingsPanel = nil
+    }
+
+    // MARK: 线索
+
+    /// 合并显示开关：同一件事的几条待办合成一张卡
+    func toggleCollapse() {
+        FDTodoThreads.collapsed.toggle()
+        reload(open: open)
+        onChanged?()
+    }
+
+    /// 改一张卡的状态；合并显示时整条线索里还看得见的成员一起改
+    func applyStatus(_ s: FDFlowStatus, key: String) {
+        let flow = FDTodoFlow.shared
+        let keys = affectedKeys(key)
+        for (i, k) in keys.enumerated() {
+            guard let iss = flow.issue(k), iss.status != s else { continue }
+            if s == .done {
+                flow.setStatus(.done, key: k)
+                if i == 0 { FDConclusionPanel.shared.ask(iss.todo) }
+            } else {
+                flow.setStatus(s, key: k)
+            }
+        }
+        reload(open: open)
+        onChanged?()
+    }
+
+    private func affectedKeys(_ key: String) -> [String] {
+        let th = FDTodoThreads.shared
+        guard FDTodoThreads.collapsed, let t = th.thread(ofKey: key) else { return [key] }
+        let visible = Set(open.map { FDDone.key($0) })
+        let ks = th.memberKeys(of: t.id, visible: visible)
+        return ks.isEmpty ? [key] : ks
     }
 
     // MARK: 倒计时
@@ -1073,7 +1328,8 @@ final class MPTodoBoard: NSView {
         settingsBtn.frame = NSRect(x: w - 96, y: 0, width: 96, height: 30)
         hintLabel.frame = NSRect(x: w - 96 - 12 - 170, y: 6, width: 170, height: 18)
         hintLabel.alignment = .right
-        runtimeLabel.frame = NSRect(x: 364, y: 6, width: max(60, w - 364 - 96 - 12 - 170 - 12), height: 18)
+        collapseBtn.frame = NSRect(x: w - 96 - 12 - 170 - 8 - 104, y: 0, width: 104, height: 30)
+        runtimeLabel.frame = NSRect(x: 364, y: 6, width: max(60, w - 364 - 96 - 12 - 170 - 8 - 104 - 12), height: 18)
 
         let top: CGFloat = 42
         drawer.frame = NSRect(x: w - drawerW, y: top, width: drawerW, height: max(120, h - top))
@@ -1101,25 +1357,30 @@ final class MPTodoBoard: NSView {
     func reload(open todos: [FDTodo]) {
         open = todos
         let flow = FDTodoFlow.shared
+        let th = FDTodoThreads.shared
         flow.reconcile(open: todos)
         for t in todos { flow.touch(t) }
         let all = flow.allIssues()
         let byKey = Dictionary(all.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         let openKeys = Set(todos.map { FDDone.key($0) })
+        // 豆包（办公模式）· 2026-12-14：合并显示时，线索里非代表的成员先不画
+        let hidden = FDTodoThreads.collapsed ? th.hiddenKeys(visible: openKeys) : []
+        var badges: [String: String] = [:]
+        for k in openKeys { if let b = th.badge(forKey: k) { badges[k] = b } }
 
         if let k = selectedKey, byKey[k] == nil { selectedKey = nil }
         for (i, col) in columns.enumerated() {
             let def = FDFlowStatus.boardColumns[i]
-            var items = all.filter { def.statuses.contains($0.status) }
+            var items = all.filter { def.statuses.contains($0.status) && !hidden.contains($0.key) }
             if i == 0 {
                 // 清单里的待办按笔记顺序排；已经在别的状态里的（比如待评审）不重复出现在这一列
                 items = todos.compactMap { byKey[FDDone.key($0)] }
-                    .filter { $0.status == .todo || $0.status == .backlog }
+                    .filter { ($0.status == .todo || $0.status == .backlog) && !hidden.contains($0.key) }
                     + items.filter { !openKeys.contains($0.key) }
             } else if i == 4 {
                 items = Array(items.sorted { $0.updatedAt > $1.updatedAt }.prefix(40))
             }
-            col.setCards(items, selected: selectedKey)
+            col.setCards(items, selected: selectedKey, badges: badges)
             for c in col.cardViews {
                 c.onPress = { [weak self] card, ev in self?.beginPress(card, ev) }
             }
@@ -1134,6 +1395,7 @@ final class MPTodoBoard: NSView {
         let flow = FDTodoFlow.shared
         let unread = flow.unreadNotices().count
         inboxBtn.setTitle(unread > 0 ? "📥 收件箱 · \(unread)" : "📥 收件箱")
+        collapseBtn.setTitle(FDTodoThreads.collapsed ? "🧵 合并：开" : "🧵 合并：关")
         let rts = flow.runtimes()
         let on = rts.filter { $0.online }
         if on.isEmpty {
@@ -1205,21 +1467,25 @@ final class MPTodoBoard: NSView {
         for c in columns { c.isDropTarget = false }
     }
 
-    /// 把一张卡放到某一列 = 改状态
+    /// 把一张卡放到某一列 = 改状态（合并显示时整条线索一起改）
     func drop(key: String, toColumn index: Int) {
         let flow = FDTodoFlow.shared
         guard index >= 0, index < FDFlowStatus.boardColumns.count,
-              let it = flow.issue(key) else { return }
-        let target: FDFlowStatus
-        if index == 0 { target = it.status == .backlog ? .backlog : .todo }
-        else if index == 4 { target = it.status == .cancelled ? .cancelled : .done }
-        else { target = FDFlowStatus.boardColumns[index].statuses[0] }
-        guard target != it.status else { return }
-        if target == .done {
-            flow.setStatus(.done, key: key)
-            FDConclusionPanel.shared.ask(it.todo)
-        } else {
-            flow.setStatus(target, key: key)
+              flow.issue(key) != nil else { return }
+        let keys = affectedKeys(key)
+        for (i, k) in keys.enumerated() {
+            guard let cur = flow.issue(k) else { continue }
+            let target: FDFlowStatus
+            if index == 0 { target = cur.status == .backlog ? .backlog : .todo }
+            else if index == 4 { target = cur.status == .cancelled ? .cancelled : .done }
+            else { target = FDFlowStatus.boardColumns[index].statuses[0] }
+            guard target != cur.status else { continue }
+            if target == .done {
+                flow.setStatus(.done, key: k)
+                if i == 0 { FDConclusionPanel.shared.ask(cur.todo) }
+            } else {
+                flow.setStatus(target, key: k)
+            }
         }
         reload(open: open)
         onChanged?()
@@ -1283,6 +1549,19 @@ final class MPTodoBoard: NSView {
         guard index >= 0, index < columns.count else { return nil }
         return columns[index].cardViews.first?.issue.key
     }
+
+    func debugBadge(inColumn index: Int) -> String? {
+        guard index >= 0, index < columns.count else { return nil }
+        return columns[index].cardViews.first?.threadBadge
+    }
+
+    func debugHasCard(_ key: String) -> Bool {
+        columns.contains { $0.cardViews.contains { $0.issue.key == key } }
+    }
+
+    func debugCollapseTitle() -> String { collapseBtn.title }
+
+    func debugToggleCollapse() { toggleCollapse() }
 
     func debugToggleInbox() { toggleInbox() }
     func debugToggleSettings() { toggleSettings() }
@@ -1381,6 +1660,58 @@ extension FDTodoFlowSelfTest {
         check(chips?.contains("失败") == true, "清单行会挂「失败」徽标（\(chips ?? "无")）")
         let plain = mpFlowChips(nil)
         check(plain == nil, "没进过流程的待办不挂徽标")
+
+        // 线索：豆包（办公模式）· 2026-12-14
+        let th = FDTodoThreads.shared
+        th.resetForTest()
+        let wasCollapsed = FDTodoThreads.collapsed
+        let pair = open.filter { $0.text.hasPrefix("写周报") || $0.text.hasPrefix("回复客户邮件") }
+        if pair.count == 2, let t = th.create(title: "周报与客户邮件", members: pair.map { FDThreadMember(todo: $0) }) {
+            let k1 = FDDone.key(pair[0]), k2 = FDDone.key(pair[1])
+            check(th.badge(forKey: k1) == "线索 · 2 条", "手动聚合成线索，卡片挂「线索 · 2 条」角标")
+            board.reload(open: open)
+            check(board.debugHasCard(k1) && !board.debugHasCard(k2), "合并显示：只画代表那张卡")
+            check(board.debugBadge(inColumn: 0)?.contains("线索") == true, "代表卡上挂着线索角标")
+            board.debugSelect(k1)
+            snap(holder, prefix + "-board-thread.png")
+            check(FileManager.default.fileExists(atPath: prefix + "-board-thread.png"), "线索抽屉能离屏截图")
+            board.drop(key: k1, toColumn: 1)
+            check(flow.issue(k1)?.status == .inProgress && flow.issue(k2)?.status == .inProgress,
+                  "拖卡：整条线索一起改状态")
+            board.drop(key: k1, toColumn: 0)
+            check(flow.issue(k1)?.status == .todo && flow.issue(k2)?.status == .todo, "拖回去：整条线索一起回待办")
+            board.debugToggleCollapse()
+            check(board.debugCollapseTitle().contains("关") && board.debugHasCard(k2),
+                  "关掉合并：每条待办各占一张卡")
+            board.debugToggleCollapse()
+            check(board.debugCollapseTitle().contains("开") && !board.debugHasCard(k2), "再打开合并：又合成一张")
+            let tp = MPThreadsPage(frame: NSRect(x: 0, y: 0, width: 900, height: 420))
+            tp.reload()
+            check(tp.debugCount() == 1 && tp.debugFirstTitle() == "周报与客户邮件", "线索页列出一条线索")
+            snap(tp, prefix + "-threads.png")
+            check(FileManager.default.fileExists(atPath: prefix + "-threads.png"), "线索页能离屏截图")
+            let pairKeys = Set(pair.map { FDDone.key($0) })
+            let wasOnly = MPThreadsPage.onlyMulti
+            if let solo = open.first(where: { !pairKeys.contains(FDDone.key($0)) }),
+               let s = th.create(title: "单条线索", members: [FDThreadMember(todo: solo)]) {
+                tp.reload()
+                check(tp.debugCount() == 1 && tp.debugHeader().contains("另 1 条"),
+                      "只有一条待办的线索默认不列，标题写明另有几条：" + tp.debugHeader())
+                tp.debugToggleOnlyMulti()
+                check(tp.debugCount() == 2, "关掉「只看多条」后单条也列出来")
+                tp.debugToggleOnlyMulti()
+                check(tp.debugCount() == 1, "再打开又只剩多条")
+                th.dissolve(id: s.id)
+            }
+            MPThreadsPage.onlyMulti = wasOnly
+            th.dissolve(id: t.id)
+            board.reload(open: open)
+            check(board.debugHasCard(k2) && board.debugBadge(inColumn: 0) == nil,
+                  "拆散后两条各归各位、角标消失")
+        } else {
+            check(false, "清单里有两条可以归成线索的待办")
+        }
+        FDTodoThreads.collapsed = wasCollapsed
 
         return ok
     }
