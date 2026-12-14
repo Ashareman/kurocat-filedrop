@@ -85,6 +85,37 @@ enum FDDone {
         try? out.write(toFile: p, atomically: true, encoding: .utf8)
         FD.log("已勾掉源头：\(t.noteTitle.isEmpty ? p : t.noteTitle)")
     }
+
+    /// 豆包（办公模式）· 2026-12-14：待办流程里「重新打开」用 —— 从完成记录撤掉，并把源头那一行还原成未勾
+    static func unmark(_ t: FDTodo) {
+        let k = key(t)
+        if let text = try? String(contentsOf: file, encoding: .utf8) {
+            let keep = text.split(separator: "\n").filter { line in
+                guard let d = line.data(using: .utf8),
+                      let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                      let kk = o["key"] as? String else { return true }
+                return kk != k
+            }
+            let out = keep.isEmpty ? "" : keep.joined(separator: "\n") + "\n"
+            try? out.write(to: file, atomically: true, encoding: .utf8)
+        }
+        cache = nil
+        loadedAt = .distantPast
+        if let p = FDTodoSource.path(t),
+           let text = try? String(contentsOfFile: p, encoding: .utf8) {
+            let probe = String(t.text.prefix(18))
+            var lines = text.components(separatedBy: "\n")
+            if let i = lines.firstIndex(where: { $0.contains("- [x]") && $0.contains(probe) }) {
+                var l = lines[i].replacingOccurrences(of: "- [x]", with: "- [ ]")
+                l = l.replacingOccurrences(of: #" ✅\d{4}-\d{2}-\d{2}"#, with: "", options: .regularExpression)
+                l = l.replacingOccurrences(of: #" · 结论：.*$"#, with: "", options: .regularExpression)
+                lines[i] = l
+                try? lines.joined(separator: "\n").write(toFile: p, atomically: true, encoding: .utf8)
+            }
+        }
+        FDIdle.shared.invalidateCaches()
+        FD.log("已重新打开：\(t.noteTitle.isEmpty ? t.text : t.noteTitle)")
+    }
 }
 
 // MARK: - 空闲检测
@@ -217,7 +248,7 @@ final class FDIdle {
             if s.count > 4 {
                 var cand = FDTodo(text: s, noteRel: rel, noteTitle: title, modified: mtime)
                 cand.source = source
-                if !FDDone.isDone(cand), FDIdle.filterOut?(cand) != true { out.append(cand) }
+                if !FDDone.isDone(cand), !FDTodoFlow.shared.isCancelled(cand), FDIdle.filterOut?(cand) != true { out.append(cand) }
             }
             if out.count >= limit { stop.pointee = true }
         }

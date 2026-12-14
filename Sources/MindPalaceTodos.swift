@@ -113,8 +113,15 @@ final class MPTodoRow: NSView {
         return "\(todo.noteTitle) · \(df.string(from: todo.modified))"
     }
 
+    /// 豆包（办公模式）· 2026-12-14：流程徽标（状态 / 指派 / 运行结果），没进过流程的不显示
+    static func chips(for todo: FDTodo) -> String? {
+        mpFlowChips(FDTodoFlow.shared.issue(FDDone.key(todo)))
+    }
+
     static func height2(for todo: FDTodo, width: CGFloat) -> CGFloat {
-        height(for: todo, width: width) + (subtitle(for: todo) == nil ? 0 : 27)
+        height(for: todo, width: width)
+            + (subtitle(for: todo) == nil ? 0 : 27)
+            + (chips(for: todo) == nil ? 0 : 20)
     }
 
     init(todo: FDTodo) {
@@ -181,6 +188,14 @@ final class MPTodoRow: NSView {
             ]).draw(with: NSRect(x: 36, y: 5, width: MPTodoRow.textWidth(rowWidth: bounds.width), height: 14),
                     options: [.usesLineFragmentOrigin])
         }
+        // 豆包（办公模式）· 2026-12-14：流程徽标（状态 / 指派 / 运行结果）
+        if let chips = MPTodoRow.chips(for: todo) {
+            let y: CGFloat = MPTodoRow.subtitle(for: todo) == nil ? 6 : 28
+            NSAttributedString(string: chips, attributes: [
+                .font: MPG.font(10.5, .medium), .foregroundColor: MPG.accent
+            ]).draw(with: NSRect(x: 36, y: y, width: MPTodoRow.textWidth(rowWidth: bounds.width), height: 15),
+                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        }
     }
 
     override func mouseDown(with event: NSEvent) { onSelect?() }
@@ -231,6 +246,10 @@ final class MPTodoPage: NSView {
     private let emptyLabel = NSTextField(labelWithString: "")
     private let scroll = NSScrollView()
     private let doc = MPTodoDoc()
+    /// 豆包（办公模式）· 2026-12-14：列表 | 看板
+    private let modeTabs = MPModeTabs(labels: ["列表", "看板"])
+    private let board = MPTodoBoard()
+    private var mode = 0
 
     private var timer: Timer?
     private var todos: [FDTodo] = []
@@ -257,11 +276,32 @@ final class MPTodoPage: NSView {
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        if mode == 1 { board.start() }
     }
 
     func stop() {
         timer?.invalidate()
         timer = nil
+        board.stop()
+    }
+
+    /// 豆包（办公模式）· 2026-12-14：列表 / 看板切换
+    func setMode(_ i: Int) {
+        mode = i
+        modeTabs.setSelected(i)
+        let list = (i == 0)
+        for v in [clockCard, cdCard, scroll, emptyLabel, headerLabel, openNoteBtn, refreshBtn] {
+            v.isHidden = !list
+        }
+        board.isHidden = list
+        if list {
+            board.stop()
+            needsLayout = true
+        } else {
+            board.reload(open: todos)
+            board.start()
+            needsLayout = true
+        }
     }
 
     // MARK: - 搭建
@@ -322,6 +362,17 @@ final class MPTodoPage: NSView {
         emptyLabel.maximumNumberOfLines = 3
         emptyLabel.stringValue = "还没有待办。\n复制一段文字 → 拖到猫身上（或按 ⌃⌥T）→ 选「存成待办」；\n飞书里 @你 或私聊你的消息也会自动收进来。"
         addSubview(emptyLabel)
+
+        // 豆包（办公模式）· 2026-12-14：列表 | 看板
+        modeTabs.onChange = { [weak self] i in self?.setMode(i) }
+        addSubview(modeTabs)
+        board.isHidden = true
+        board.onChanged = { [weak self] in self?.reload() }
+        board.onOpenSource = { [weak self] it in
+            if let l = it.link, !l.isEmpty, let u = URL(string: l) { NSWorkspace.shared.open(u) }
+            else { self?.openRel(it.noteRel) }
+        }
+        addSubview(board)
     }
 
     override func layout() {
@@ -342,11 +393,14 @@ final class MPTodoPage: NSView {
 
         let rightX: CGFloat = 456
         let rightW = max(300, w - rightX - 28)
-        headerLabel.frame = NSRect(x: rightX, y: 30, width: max(120, rightW - 240), height: 24)
+        let tabsW = modeTabs.frame.width
+        modeTabs.frame = NSRect(x: rightX, y: 24, width: tabsW, height: 32)
+        headerLabel.frame = NSRect(x: rightX + tabsW + 12, y: 30, width: max(80, rightW - 240 - tabsW - 12), height: 24)
         openNoteBtn.frame = NSRect(x: w - 28 - 152, y: 26, width: 152, height: 28)
         refreshBtn.frame = NSRect(x: w - 28 - 152 - 8 - 64, y: 26, width: 64, height: 28)
         scroll.frame = NSRect(x: rightX, y: 68, width: rightW, height: max(120, h - 68 - 24))
         emptyLabel.frame = NSRect(x: rightX, y: 130, width: rightW, height: 76)
+        board.frame = NSRect(x: 28, y: 66, width: max(300, w - 56), height: max(160, h - 66 - 20))
         if abs(laidOutWidth - rightW) > 0.5 { layoutRows(width: rightW) }
     }
 
@@ -356,10 +410,14 @@ final class MPTodoPage: NSView {
         todos = FDIdle.shared.allTodos()
         if let k = selectedKey, !todos.contains(where: { FDDone.key($0) == k }) { selectedKey = nil }
         if selectedKey == nil { selectedKey = todos.first.map { FDDone.key($0) } }
+        // 豆包（办公模式）· 2026-12-14：每条待办都进流程（默认 待办 · 指派给我），行上才有徽标
+        for t in todos { FDTodoFlow.shared.touch(t) }
         rebuildRows()
         headerLabel.stringValue = "待办 · \(todos.count) 条"
-        emptyLabel.isHidden = !todos.isEmpty
-        scroll.isHidden = todos.isEmpty
+        let list = (mode == 0)
+        emptyLabel.isHidden = !list || !todos.isEmpty
+        scroll.isHidden = !list || todos.isEmpty
+        if !list { board.reload(open: todos) }
         tick()
     }
 

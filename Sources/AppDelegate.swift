@@ -273,6 +273,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         FDTodoClock.shared.start()
         FDTodoCleaner.shared.start()
 
+        // 豆包（办公模式）· 2026-12-14：待办流程（Autopilot）—— 排队中的运行派出去、收件箱有动静时猫提示一句
+        FDTodoFlow.shared.onNotice = { [weak self] n in
+            self?.overlayWindow.catView.showToast(text: (n.kind == "review" ? "🤖 " : "⚠️ ") + n.text)
+        }
+        FDTodoFlow.shared.start()
+
         // 做完了问一句「要不要写处理结论」；写了就记下并顺手推到飞书
         FDConclusionPanel.shared.anchorProvider = { [weak self] in
             self?.overlayWindow.frame ?? .zero

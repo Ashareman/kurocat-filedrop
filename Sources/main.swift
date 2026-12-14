@@ -172,6 +172,44 @@ if let idx = CommandLine.arguments.firstIndex(of: "--todo-test"),
     exit(FDTodoSelfTest.run(prefix: prefix) ? 0 : 1)
 }
 
+// 豆包（办公模式）· 2026-12-14：待办流程自检（临时知识库 + 临时状态目录 + 假智能体，不动真实数据）
+//   FILEDROP_VAULT=<临时库> FILEDROP_STATE=<临时状态> KUROCAT_LARK_STATE=<临时状态>/lark.json \
+//   KuroCat --todo-flow-test <截图前缀>
+if let idx = CommandLine.arguments.firstIndex(of: "--todo-flow-test"),
+   idx + 1 < CommandLine.arguments.count {
+    let prefix = CommandLine.arguments[idx + 1]
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let model = FDTodoFlowSelfTest.run(prefix: prefix)
+    let ui = FDTodoFlowSelfTest.runBoard(prefix: prefix)
+    exit(model && ui ? 0 : 1)
+}
+
+// 豆包（办公模式）· 2026-12-14：命令行看待办流程（只读）
+//   KuroCat --todo-flow            列出流程里的每条待办
+//   KuroCat --todo-flow runtimes   列出本机探测到的 agent CLI
+if CommandLine.arguments.contains("--todo-flow") {
+    let flow = FDTodoFlow.shared
+    if CommandLine.arguments.contains("runtimes") {
+        for r in flow.runtimes() {
+            print("\(r.online ? "在线  " : "未安装")  \(r.name)  \(r.path ?? "")  \(r.version ?? "")")
+        }
+    } else {
+        let s = flow.settingsSnapshot()
+        for it in flow.allIssues() {
+            let who = FDTodoFlow.assigneeLabel(it.assignee, s)
+            let run = it.lastRun.map { " · 第 \($0.attempt) 次\($0.stateLabel)" } ?? ""
+            print("[\(it.status.label)] \(who) · \(it.text)\(run)")
+        }
+        let unread = flow.unreadNotices()
+        if !unread.isEmpty {
+            print("—— 收件箱 \(unread.count) 条未读 ——")
+            for n in unread { print("· \(n.text)") }
+        }
+    }
+    exit(0)
+}
+
 // 豆包（办公模式）· 2026-12-10：开放标签
 //   KuroCat --tag-test <文件> [--llm]        只看会打什么标签，不写盘
 //   KuroCat --tag-selftest                   标签库 / 分词 / 文件名标签自检（临时目录，不动真实数据）

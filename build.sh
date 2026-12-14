@@ -104,6 +104,8 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/MindPalace.swift"
     "$ROOT/Sources/MindPalaceFiling.swift"
     "$ROOT/Sources/MindPalaceTodos.swift"   # 豆包（办公模式）· 2026-12-11：思维宫殿「待办」页（时钟 + 倒计时）
+    "$ROOT/Sources/FDTodoFlow.swift"   # 豆包（办公模式）· 2026-12-14：待办流程（状态 / 指派 / 运行 / 评审门 / 收件箱，移植自 Multica）
+    "$ROOT/Sources/MindPalaceBoard.swift"   # 豆包（办公模式）· 2026-12-14：待办看板 + 详情抽屉
     "$ROOT/Sources/FDOrganize.swift"
     "$ROOT/Sources/FDTags.swift"      # 豆包（办公模式）· 2026-12-10：开放标签层
     "$ROOT/Sources/FDLLM.swift"

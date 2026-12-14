@@ -131,7 +131,7 @@ enum FDLarkInbox {
     static func todos() -> [FDTodo] {
         items().filter { $0.state == "open" }
             .map(todo)
-            .filter { !FDDone.isDone($0) && FDIdle.filterOut?($0) != true }
+            .filter { !FDDone.isDone($0) && !FDTodoFlow.shared.isCancelled($0) && FDIdle.filterOut?($0) != true }
             .sorted { $0.modified > $1.modified }
     }
 
