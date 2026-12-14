@@ -76,12 +76,19 @@ private final class MPTodoDoc: NSView {
 final class MPTodoRow: NSView {
     let todo: FDTodo
     let key: String
+    /// 豆包（办公模式）· 2026-12-14：这一行显示的标题 —— 代表一条线索时是线索的名字（跟看板一个口径），
+    /// 否则是待办原文
+    let title: String
+    /// 豆包（办公模式）· 2026-12-14：关键角色（「👤 名字」）
+    let person: String?
     var onDone: (() -> Void)?
     var onOpen: (() -> Void)?
     var onClock: (() -> Void)?
     var onSelect: (() -> Void)?
     /// 豆包（办公模式）· 2026-12-14：点线索角标 → 跳到看板看这条线索
     var onThread: (() -> Void)?
+    /// 豆包（办公模式）· 2026-12-14：鼠标移上来 / 移开（弹这条线索的说明用）
+    var onHover: ((MPTodoRow, Bool) -> Void)?
 
     private let box: NSButton
     /// 标题的点击区（透明的按钮），文字由本行自己画：整段折行，不截断
@@ -105,8 +112,13 @@ final class MPTodoRow: NSView {
     }
 
     /// 这一行要占多高（豆包（办公模式）· 2026-12-11：按正文实际行数算，不再固定一行）
+    static func height(for title: String, width: CGFloat) -> CGFloat {
+        max(40, 18 + textHeight(for: title, width: width))
+    }
+
+    /// 按待办原文算高度（猫身卡片等别处还在用）
     static func height(for todo: FDTodo, width: CGFloat) -> CGFloat {
-        max(40, 18 + textHeight(for: todo.text, width: width))
+        height(for: todo.text, width: width)
     }
 
     /// 豆包（办公模式）· 2026-12-11：飞书收进来的待办在正文下面多一行「谁在哪说的 · 时间」
@@ -128,15 +140,18 @@ final class MPTodoRow: NSView {
         FDTodoThreads.shared.badge(forKey: FDDone.key(todo))
     }
 
-    static func height2(for todo: FDTodo, width: CGFloat) -> CGFloat {
-        height(for: todo, width: width)
+    static func height2(for todo: FDTodo, title: String? = nil, person: String? = nil,
+                         width: CGFloat) -> CGFloat {
+        height(for: (title?.isEmpty == false) ? title! : todo.text, width: width)
             + (subtitle(for: todo) == nil ? 0 : 27)
-            + ((chips(for: todo) ?? threadBadge(for: todo)) == nil ? 0 : 20)
+            + ((chips(for: todo) ?? threadBadge(for: todo) ?? person) == nil ? 0 : 20)
     }
 
-    init(todo: FDTodo) {
+    init(todo: FDTodo, title: String? = nil, person: String? = nil) {
         self.todo = todo
         self.key = FDDone.key(todo)
+        self.title = (title?.isEmpty == false) ? title! : todo.text
+        self.person = person
         box = NSButton(checkboxWithTitle: "", target: nil, action: nil)
         titleBtn = NSButton(title: "", target: nil, action: nil)
         super.init(frame: .zero)
@@ -177,11 +192,22 @@ final class MPTodoRow: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for t in trackingAreas { removeTrackingArea(t) }
+        addTrackingArea(NSTrackingArea(rect: bounds,
+                                       options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) { onHover?(self, true) }
+    override func mouseExited(with event: NSEvent) { onHover?(self, false) }
+
     override func layout() {
         super.layout()
         let w = bounds.width
         let sub = MPTodoRow.subtitle(for: todo)
-        let th = MPTodoRow.textHeight(for: todo.text, width: w)
+        let th = MPTodoRow.textHeight(for: title, width: w)
         // 正文从顶上 8pt 起排；副标题占底部 27pt（height2 里已经留出来）
         let top = bounds.height - 8
         textRect = NSRect(x: 36, y: top - th, width: MPTodoRow.textWidth(rowWidth: w), height: th + 1)
@@ -207,7 +233,7 @@ final class MPTodoRow: NSView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard textRect.width > 0 else { return }
-        NSAttributedString(string: todo.text, attributes: [
+        NSAttributedString(string: title, attributes: [
             .font: MPG.font(13, .medium), .foregroundColor: MPG.text
         ]).draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
         if let sub = MPTodoRow.subtitle(for: todo) {
@@ -228,8 +254,19 @@ final class MPTodoRow: NSView {
                         y: badgeRect.minY + (badgeRect.height - sz.height) / 2 + 0.5)
             cx = badgeRect.maxX + 6
         }
+        let y: CGFloat = MPTodoRow.subtitle(for: todo) == nil ? 6 : 28
+        // 豆包（办公模式）· 2026-12-14：关键角色（除了我之外最该找谁）
+        if let p = person, !p.isEmpty {
+            let f = MPG.font(10.5, .semibold)
+            let pw = EHDraw.size(p, f).width + 14
+            let pr = NSRect(x: cx, y: y - 1, width: pw, height: 17)
+            MPG.text3.withAlphaComponent(0.13).setFill()
+            NSBezierPath(roundedRect: pr, xRadius: 8.5, yRadius: 8.5).fill()
+            let sz = EHDraw.size(p, f)
+            EHDraw.line(p, f, MPG.text2, x: pr.minX + 7, y: pr.minY + (pr.height - sz.height) / 2 + 0.5)
+            cx = pr.maxX + 6
+        }
         if let chips = MPTodoRow.chips(for: todo) {
-            let y: CGFloat = MPTodoRow.subtitle(for: todo) == nil ? 6 : 28
             NSAttributedString(string: chips, attributes: [
                 .font: MPG.font(10.5, .medium), .foregroundColor: MPG.accent
             ]).draw(with: NSRect(x: cx, y: y, width: max(40, bounds.width - cx - 90), height: 15),
@@ -299,6 +336,11 @@ final class MPTodoPage: NSView {
     private var todos: [FDTodo] = []
     private var selectedKey: String?
     private var rows: [String: MPTodoRow] = [:]
+    /// 豆包（办公模式）· 2026-12-14：代表行显示的线索名字（跟看板同一口径）
+    private var rowTitles: [String: String] = [:]
+    /// 豆包（办公模式）· 2026-12-14：鼠标移到聚合的待办上时弹出来的线索说明
+    private var tipView: MPThreadTip?
+    private var personObserver: NSObjectProtocol?
     private let green = MPG.green
     private var laidOutWidth: CGFloat = 0
 
@@ -314,6 +356,7 @@ final class MPTodoPage: NSView {
     deinit {
         timer?.invalidate()
         if let threadObserver { NotificationCenter.default.removeObserver(threadObserver) }
+        if let personObserver { NotificationCenter.default.removeObserver(personObserver) }
     }
 
     /// 进页时调用：重新扫一遍剪藏待办，并开每秒一次的时钟
@@ -331,6 +374,14 @@ final class MPTodoPage: NSView {
                 self.reload()
             }
         }
+        if personObserver == nil {
+            personObserver = NotificationCenter.default.addObserver(forName: FDKeyPerson.changed,
+                                                                     object: nil, queue: .main) {
+                [weak self] _ in
+                guard let self, self.window != nil, !self.isHidden else { return }
+                self.reload()
+            }
+        }
         if mode == 1 { board.start() }
     }
 
@@ -339,7 +390,35 @@ final class MPTodoPage: NSView {
         timer = nil
         if let threadObserver { NotificationCenter.default.removeObserver(threadObserver) }
         threadObserver = nil
+        if let personObserver { NotificationCenter.default.removeObserver(personObserver) }
+        personObserver = nil
+        hideTip()
         board.stop()
+    }
+
+    /// 豆包（办公模式）· 2026-12-14：鼠标移到一行上：它要是代表一条线索，就把这条例线的说明弹出来
+    private func hideTip() {
+        tipView?.removeFromSuperview()
+        tipView = nil
+    }
+
+    private func showTip(for row: MPTodoRow, _ on: Bool) {
+        guard on, mode == 0 else { hideTip(); return }
+        let th = FDTodoThreads.shared
+        guard let t = th.thread(ofKey: row.key), t.members.count >= 2 else { hideTip(); return }
+        let flow = FDTodoFlow.shared
+        let done = t.members.filter { flow.issue($0.key)?.status.isTerminal ?? true }.count
+        hideTip()
+        let tip = MPThreadTip(thread: t, done: done)
+        let tw = MPThreadTip.width
+        let thh = MPThreadTip.height(for: t, width: tw)
+        let f = row.convert(row.bounds, to: self)
+        let x = max(8, f.maxX - tw - 16)
+        var y = f.maxY + 6
+        if y + thh > bounds.height - 8 { y = max(8, f.minY - thh - 6) }
+        tip.frame = NSRect(x: x, y: y, width: tw, height: thh)
+        addSubview(tip)
+        tipView = tip
     }
 
     /// 豆包（办公模式）· 2026-12-14：列表 / 看板 / 线索 切换
@@ -352,6 +431,7 @@ final class MPTodoPage: NSView {
         }
         board.isHidden = (i != 1)
         threadsPage.isHidden = (i != 2)
+        hideTip()
         if i == 1 {
             board.reload(open: allTodos)
             board.start()
@@ -495,6 +575,23 @@ final class MPTodoPage: NSView {
         if selectedKey == nil { selectedKey = todos.first.map { FDDone.key($0) } }
         // 豆包（办公模式）· 2026-12-14：每条待办都进流程（默认 待办 · 指派给我），行上才有徽标
         for t in allTodos { FDTodoFlow.shared.touch(t) }
+        // 豆包（办公模式）· 2026-12-14：列表和看板一个口径 —— 代表行显示线索的名字（每次聚合都会重新起名）
+        rowTitles = [:]
+        if FDTodoThreads.collapsed {
+            let th = FDTodoThreads.shared
+            for t in todos {
+                let k = FDDone.key(t)
+                if let tr = th.thread(ofKey: k), tr.members.count >= 2 { rowTitles[k] = tr.title }
+            }
+        }
+        // 豆包（办公模式）· 2026-12-14：关键角色 —— 剪藏的待办让模型抽（每轮最多补 12 条，别一次排太多）
+        var asked = 0
+        for t in allTodos where asked < 12 {
+            if FDKeyPerson.person(for: t) == nil, !FDLarkInbox.isInbox(t) {
+                FDKeyPerson.request(t)
+                asked += 1
+            }
+        }
         rebuildRows()
         headerLabel.stringValue = "待办 · \(todos.count) 条"
             + (hiddenCount > 0 ? "（另 \(hiddenCount) 条并在线索里）" : "")
@@ -509,12 +606,32 @@ final class MPTodoPage: NSView {
     private func rebuildRows() {
         rows.values.forEach { $0.removeFromSuperview() }
         rows = [:]
+        hideTip()
         for t in todos {
-            let r = MPTodoRow(todo: t)
-            let k = r.key
+            let k = FDDone.key(t)
+            let r = MPTodoRow(todo: t, title: rowTitles[k],
+                              person: FDKeyPerson.label(FDKeyPerson.person(for: t)))
             r.onDone = { [weak self] in
-                FDDone.mark(t)
-                FDDone.closeSource(t)
+                // 豆包（办公模式）· 2026-12-14：跟看板一个口径 —— 这一行代表整条线索时，勾掉就是整条线索一起完成；
+                // 不然勾掉一条，同一线索的下一条又冒出来
+                let flow = FDTodoFlow.shared
+                var members = [t]
+                if FDTodoThreads.collapsed,
+                   let tr = FDTodoThreads.shared.thread(ofKey: k), tr.members.count >= 2 {
+                    let all = self?.allTodos ?? []
+                    let vis = Set(all.map { FDDone.key($0) })
+                    for m in tr.members where vis.contains(m.key) && m.key != k {
+                        if let mt = all.first(where: { FDDone.key($0) == m.key }) { members.append(mt) }
+                    }
+                }
+                for mt in members {
+                    if flow.issue(FDDone.key(mt)) != nil {
+                        flow.setStatus(.done, key: FDDone.key(mt))
+                    } else {
+                        FDDone.mark(mt)
+                        FDDone.closeSource(mt)
+                    }
+                }
                 FDIdle.shared.invalidateCaches()
                 self?.reload()
                 FDConclusionPanel.shared.ask(t)          // 豆包（办公模式）· 2026-12-11：问一句要不要写处理结论
@@ -530,6 +647,7 @@ final class MPTodoPage: NSView {
             }
             r.onSelect = { [weak self] in self?.select(k) }
             r.onThread = { [weak self] in self?.openThread(id: nil, key: k) }
+            r.onHover = { [weak self] row, on in self?.showTip(for: row, on) }
             r.onClock = { [weak self] in
                 FDTodoClock.shared.toggle(t, minutes: 25)
                 self?.tick()
@@ -547,7 +665,8 @@ final class MPTodoPage: NSView {
         var y: CGFloat = 2
         for t in todos {
             guard let r = rows[FDDone.key(t)] else { continue }
-            let h = MPTodoRow.height2(for: t, width: width)
+            let h = MPTodoRow.height2(for: t, title: rowTitles[FDDone.key(t)],
+                                       person: rows[FDDone.key(t)]?.person, width: width)
             r.frame = NSRect(x: 0, y: y, width: width, height: h)
             y += h + 4
         }
@@ -640,4 +759,18 @@ final class MPTodoPage: NSView {
         ]
         if let u = c.url { NSWorkspace.shared.open(u) }
     }
+
+    // MARK: 自检用（豆包（办公模式）· 2026-12-14）
+
+    func debugRowKeys() -> [String] { todos.map { FDDone.key($0) } }
+    func debugRowTitle(_ key: String) -> String? { rows[key]?.title }
+    func debugRowPerson(_ key: String) -> String? { rows[key]?.person }
+    func debugComplete(_ key: String) { rows[key]?.onDone?() }
+    func debugShowTip(key: String) -> Bool {
+        guard let r = rows[key] else { return false }
+        showTip(for: r, true)
+        return tipView != nil
+    }
+    func debugTipText() -> String { tipView?.debugText ?? "" }
+    func debugHideTip() { hideTip() }
 }

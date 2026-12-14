@@ -36,6 +36,7 @@ one todo      -- --todo-test "@D/shots/todo"
 one flow      -- --todo-flow-test "@D/shots/flow"
 one clipimage -- --clip-image-test "@D/shots"
 one threads   -- --threads-test
+one keyperson -- --keyperson-test
 one larkinbox -- --lark-inbox-test
 one larkclues -- --lark-clues-test
 one filing    "FILEDROP_ARCHIVE_FILE=@D/state/archive.jsonl" "FILEDROP_ALIAS_FILE=@D/state/alias.json" -- --filing-test

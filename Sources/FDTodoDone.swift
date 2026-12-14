@@ -945,6 +945,43 @@ enum FDTodoSelfTest {
         FDTodoClock.shared.cancel(key: FDDone.key(longs[0]))
         check(FileManager.default.fileExists(atPath: prefix + "-page.png"), "宫殿待办页能离屏截图")
 
+        // 列表页：代表行显示线索名、挂关键角色、悬停说明、勾代表行整条线索一起完成（豆包（办公模式）· 2026-12-14）
+        let th = FDTodoThreads.shared
+        th.resetForTest()
+        let wasCollapsed = FDTodoThreads.collapsed
+        let wasModel = FDThreadNaming.useModel
+        FDThreadNaming.useModel = false
+        FDTodoThreads.collapsed = true
+        let pair = Array(longs.prefix(2))
+        if let t = th.create(title: "长待办归类", members: pair.map { FDThreadMember(todo: $0) }) {
+            let k1 = FDDone.key(pair[0]), k2 = FDDone.key(pair[1])
+            FDKeyPerson.setManual("李工", for: pair[0])
+            let page2 = MPTodoPage(frame: NSRect(x: 0, y: 0, width: 1100, height: 620))
+            page2.start()
+            check(page2.debugRowKeys().contains(k1) && !page2.debugRowKeys().contains(k2),
+                  "列表：合并显示时只列代表行")
+            check(page2.debugRowTitle(k1) == t.title, "列表：代表行显示线索名（跟看板一致）")
+            check(page2.debugRowPerson(k1) == "👤 李工", "列表：行上挂着关键角色")
+            check(page2.debugShowTip(key: k1) && page2.debugTipText().contains(t.title),
+                  "列表：鼠标移上去弹出线索说明")
+            page2.debugHideTip()
+            check(page2.debugTipText().isEmpty, "列表：移开就收起")
+            FDConclusionPanel.askSecondsOverride = 1
+            page2.debugComplete(k1)
+            FDConclusionPanel.shared.hide()
+            FDConclusionPanel.askSecondsOverride = nil
+            check(FDDone.isDone(pair[0]) && FDDone.isDone(pair[1]), "列表：勾代表行 = 整条线索一起完成")
+            page2.stop()
+            th.dissolve(id: t.id)
+        } else {
+            check(false, "能建出线索")
+        }
+        FDThreadNaming.useModel = wasModel
+        FDTodoThreads.collapsed = wasCollapsed
+        th.resetForTest()
+        try? FileManager.default.removeItem(at: FDKeyPerson.file)
+        FDKeyPerson.reload()
+
         // 结论弹窗：长待办不再只露一行
         FDConclusionPanel.shared.ask(longs[0], near: near)
         RunLoop.current.run(until: Date().addingTimeInterval(0.4))

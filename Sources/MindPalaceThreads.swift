@@ -158,6 +158,95 @@ final class MPThreadRow: NSView {
     }
 }
 
+// MARK: - 悬停说明（豆包（办公模式）· 2026-12-14）
+
+/// 鼠标移到聚合的待办上时弹出来的线索说明：这条线索叫什么、补充说明、归了几条。
+/// 不拦截鼠标事件（hitTest 返回 nil），移开就收。
+final class MPThreadTip: NSView {
+    static let width: CGFloat = 300
+    private static let memberLines = 6
+
+    private let thread: FDThread
+    private let done: Int
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    static func height(for t: FDThread, width: CGFloat = MPThreadTip.width) -> CGFloat {
+        let w = max(120, width - 28)
+        var h: CGFloat = 12
+        h += mpTextHeight(t.title, MPG.font(13, .semibold), w, maxLines: 2) + 4
+        if !t.summary.isEmpty { h += mpTextHeight(t.summary, MPG.font(11.5), w, maxLines: 4) + 5 }
+        h += 16 + 6
+        h += CGFloat(min(memberLines, t.members.count)) * 17
+        if t.members.count > memberLines { h += 17 }
+        return h + 10
+    }
+
+    init(thread: FDThread, done: Int) {
+        self.thread = thread
+        self.done = done
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = MPG.pill.cgColor
+        layer?.borderWidth = 1
+        layer?.borderColor = MPG.hair.cgColor
+        layer?.cornerRadius = 12
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = 0.2
+        layer?.shadowOffset = NSSize(width: 0, height: -4)
+        layer?.shadowRadius = 12
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// 自检用：标题 · 说明 · 归了几条
+    var debugText: String { thread.title + " · " + thread.summary + " · " + String(thread.members.count) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let w = max(120, bounds.width - 28)
+        var y: CGFloat = 12
+        let th = mpTextHeight(thread.title, MPG.font(13, .semibold), w, maxLines: 2)
+        NSAttributedString(string: thread.title, attributes: [
+            .font: MPG.font(13, .semibold), .foregroundColor: MPG.text
+        ]).draw(with: NSRect(x: 14, y: y, width: w, height: th + 1),
+                options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine])
+        y += th + 4
+
+        if !thread.summary.isEmpty {
+            let sh = mpTextHeight(thread.summary, MPG.font(11.5), w, maxLines: 4)
+            NSAttributedString(string: thread.summary, attributes: [
+                .font: MPG.font(11.5), .foregroundColor: MPG.text2
+            ]).draw(with: NSRect(x: 14, y: y, width: w, height: sh + 1),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine])
+            y += sh + 5
+        }
+
+        let meta = "\(thread.isAuto ? "自动归类" : "手动聚合") · \(thread.members.count) 条待办"
+            + (done > 0 ? "（已结 \(done)）" : "")
+        NSAttributedString(string: meta, attributes: [
+            .font: MPG.font(10.5, .semibold), .foregroundColor: MPG.accent
+        ]).draw(with: NSRect(x: 14, y: y, width: w, height: 16),
+                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        y += 16 + 6
+
+        for (i, m) in thread.members.enumerated() {
+            if i >= MPThreadTip.memberLines {
+                NSAttributedString(string: "… 另有 \(thread.members.count - MPThreadTip.memberLines) 条", attributes: [
+                    .font: MPG.font(11), .foregroundColor: MPG.text3
+                ]).draw(with: NSRect(x: 14, y: y, width: w, height: 16),
+                        options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+                break
+            }
+            NSAttributedString(string: "· " + m.text, attributes: [
+                .font: MPG.font(11.5), .foregroundColor: MPG.text2
+            ]).draw(with: NSRect(x: 14, y: y, width: w, height: 17),
+                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            y += 17
+        }
+    }
+}
+
 /// 线索总览
 final class MPThreadsPage: NSView {
     var onPick: ((FDThread) -> Void)?
@@ -211,8 +300,10 @@ final class MPThreadsPage: NSView {
         rows.forEach { $0.removeFromSuperview() }
         rows = []
         let th = FDTodoThreads.shared
+        let flow = FDTodoFlow.shared
         let open = Set(FDIdle.shared.allTodos().map { FDDone.key($0) })
-        let all = th.all()
+        // 豆包（办公模式）· 2026-12-14：成员全被归档的线索不再列出来
+        let all = th.all().filter { t in t.members.contains { !flow.isArchived($0.key) } }
         let multi = all.filter { $0.members.count >= 2 }
         let only = MPThreadsPage.onlyMulti
         let list = only ? multi : all

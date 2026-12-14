@@ -392,6 +392,13 @@ if CommandLine.arguments.contains("--skills") {
 //   KuroCat --threads            列出每条线索
 //   KuroCat --threads-test       离线自检（配合 KUROCAT_LARK_STATE / FILEDROP_STATE 指向临时目录）
 //   KuroCat --threads-rename     给所有归了两条以上的线索按内容重新起名（模型可用时用模型）
+// 豆包（办公模式）· 2026-12-14：待办关键角色离线自检
+//   KUROCAT_LARK_STATE=<临时状态>/lark.json FILEDROP_STATE=<临时状态> KuroCat --keyperson-test
+if CommandLine.arguments.contains("--keyperson-test") {
+    requireSandbox(["FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--keyperson-test",
+                   "这项自检会改写飞书收件箱状态和 key-person.json", checkVault: false)
+    exit(FDKeyPersonSelfTest.run() ? 0 : 1)
+}
 if CommandLine.arguments.contains("--threads-test") {
     requireTempState(["FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--threads-test",
                      "这项自检会先删掉状态目录里的 todo-threads.json / done.jsonl / todo-flow.json，再写测试数据")

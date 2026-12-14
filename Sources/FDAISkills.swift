@@ -39,6 +39,8 @@ enum FDAISkillID {
     static let larkAbsorb = "lark.absorb"
     static let larkFAQ = "lark.faq"
     static let larkRole = "lark.role"
+    /// 豆包（办公模式）· 2026-12-14：待办的「关键角色」
+    static let todoKeyPerson = "todo.keyperson"
 }
 
 extension Notification.Name {
@@ -733,6 +735,21 @@ extension FDAISkills {
             mustKeep: [["12", "十二"], ["型号", "模块"], ["泛词", "待办"], ["引号"]]
         ),
         FDAISkillSpec(
+            id: FDAISkillID.todoKeyPerson,
+            title: "待办关键角色",
+            place: "待办列表 / 看板 · 每张卡上",
+            purpose: "给每条待办找出除我之外最关键的人（要联系的人 / 对方 / 责任人），一眼看出这件事该找谁",
+            input: "待办正文、来源（飞书 / 剪藏）",
+            output: "一行：那个人的名字；没有就输出「无」",
+            builtin: """
+            - 只输出名字本身，一行，不超过 12 个字；没有就输出「无」
+            - 只认待办里明确出现的人（客户、同事、供应商、群里的联系人），不许凭常识编人名
+            - 「我」「本人」「自己」不算关键角色
+            - 拿不准就输出「无」，不要猜
+            """,
+            mustKeep: [["无"], ["明确出现", "不许"], ["我", "本人", "自己"]]
+        ),
+        FDAISkillSpec(
             id: FDAISkillID.kbAnswer,
             title: "知识库问答",
             place: "思维宫殿 · 知识库页的提问框",
@@ -821,7 +838,7 @@ enum FDAISkillsSelfTest {
         let naming = FDAISkills.spec(FDAISkillID.threadNaming)!
 
         // 登记
-        check(FDAISkills.specs.count == 7, "登记了 7 个用到模型的功能")
+        check(FDAISkills.specs.count == 8, "登记了 8 个用到模型的功能")
         check(Set(FDAISkills.specs.map { $0.id }).count == FDAISkills.specs.count, "技能 id 不重复")
         for s in FDAISkills.specs {
             check(!s.builtin.isEmpty && !s.mustKeep.isEmpty && !s.title.isEmpty, "「\(s.title)」登记齐全")
@@ -833,7 +850,7 @@ enum FDAISkillsSelfTest {
         FDAISkills.modelReady = { false }
         FDAISkills.ask = { p, _ in asked.append(p); return nil }
         let made = FDAISkills.bootstrap(wait: true)
-        check(made.count == 7, "缺的 7 条一次补齐")
+        check(made.count == 8, "缺的 8 条一次补齐")
         check(asked.isEmpty, "没开模型就不问模型")
         check(FDAISkills.skill(FDAISkillID.threadNaming)?.origin == "builtin", "没模型时按内置规则建档")
         check(FDAISkills.bootstrap(wait: true).isEmpty, "已经有的不会重复生成")

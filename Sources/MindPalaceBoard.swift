@@ -143,6 +143,13 @@ func mpFlowChips(_ it: FDFlowIssue?) -> String? {
 
 // MARK: - 卡片
 
+/// 菜单项的靶子（闭包版 target-action）
+private final class MPBoardMenuAction: NSObject {
+    let body: () -> Void
+    init(_ body: @escaping () -> Void) { self.body = body }
+    @objc func fire() { body() }
+}
+
 final class MPBoardCard: NSView {
     let issue: FDFlowIssue
     var onPress: ((MPBoardCard, NSEvent) -> Void)?
@@ -156,6 +163,14 @@ final class MPBoardCard: NSView {
     private(set) var selected = false
     /// 豆包（办公模式）· 2026-12-14：被选择框 / ⌘ 点选选中（等着一起并成线索）
     var multiSelected = false { didSet { if multiSelected != oldValue { needsDisplay = true } } }
+    /// 豆包（办公模式）· 2026-12-14：这张卡上的关键角色（「👤 名字」）
+    var personText: String?
+    /// 豆包（办公模式）· 2026-12-14：鼠标移上来 / 移开（弹这条线索的说明用）
+    var onHover: ((MPBoardCard, Bool) -> Void)?
+    /// 豆包（办公模式）· 2026-12-14：已收尾的卡上有个「归档」小按钮 —— 点了就归档，页面上再也看不到
+    var canArchive = false
+    var onArchive: (() -> Void)?
+    private var archiveRect: NSRect = .zero
     private var hover = false
 
     override var isFlipped: Bool { true }
@@ -181,10 +196,23 @@ final class MPBoardCard: NSView {
         needsDisplay = true
     }
 
-    override func mouseDown(with event: NSEvent) { onPress?(self, event) }
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        if canArchive, archiveRect.contains(p) { onArchive?(); return }
+        onPress?(self, event)
+    }
 
-    override func mouseEntered(with event: NSEvent) { hover = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { hover = false; needsDisplay = true }
+    override func mouseEntered(with event: NSEvent) {
+        hover = true
+        needsDisplay = true
+        onHover?(self, true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hover = false
+        needsDisplay = true
+        onHover?(self, false)
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -197,6 +225,7 @@ final class MPBoardCard: NSView {
     private func chips() -> [(String, NSColor)] {
         var out: [(String, NSColor)] = []
         if let b = threadBadge, !b.isEmpty { out.append(("🧵 " + b, MPG.accent)) }
+        if let p = personText, !p.isEmpty { out.append((p, MPG.text2)) }
         switch issue.assignee {
         case .none: out.append(("未指派", MPG.text3))
         case .me: out.append(("我", MPG.text2))
@@ -275,6 +304,24 @@ final class MPBoardCard: NSView {
             ck.lineJoinStyle = .round
             ck.stroke()
         }
+        // 豆包（办公模式）· 2026-12-14：已收尾的卡，鼠标移上来时右上角出现「归档」
+        if canArchive, hover, mergeHot == 0, !multiSelected {
+            let f = MPG.font(10.5, .semibold)
+            let t = "归档"
+            let w = EHDraw.size(t, f).width + 16
+            archiveRect = NSRect(x: bounds.width - 8 - w, y: 7, width: w, height: 18)
+            let pill = NSBezierPath(roundedRect: archiveRect, xRadius: 9, yRadius: 9)
+            MPG.pill.setFill()
+            pill.fill()
+            MPG.accent.withAlphaComponent(0.6).setStroke()
+            pill.lineWidth = 1
+            pill.stroke()
+            let sz = EHDraw.size(t, f)
+            EHDraw.line(t, f, MPG.accent, x: archiveRect.minX + 8,
+                        y: archiveRect.minY + (18 - sz.height) / 2 + 0.5)
+        } else {
+            archiveRect = .zero
+        }
     }
 }
 
@@ -287,12 +334,23 @@ final class MPBoardColumn: NSView {
     var isDropTarget = false { didSet { needsDisplay = true } }
 
     private let head = NSTextField(labelWithString: "")
+    /// 豆包（办公模式）· 2026-12-14：列头上的小按钮（已完成列用：全部归档）
+    private let headBtn = MPTapButton(title: "")
     private let scroll = NSScrollView()
     private let doc = MPFlipped()
     private var cards: [MPBoardCard] = []
 
     /// 豆包（办公模式）· 2026-12-14：在列的空白处按下（看板用它开始框选）
     var onBlankPress: ((NSEvent) -> Void)?
+    /// 豆包（办公模式）· 2026-12-14：列头小按钮被点了
+    var onHeadTap: (() -> Void)?
+    var headButtonTitle: String? {
+        didSet {
+            headBtn.setTitle(headButtonTitle ?? "")
+            headBtn.isHidden = (headButtonTitle == nil)
+            needsLayout = true
+        }
+    }
 
     override var isFlipped: Bool { true }
     var cardViews: [MPBoardCard] { cards }
@@ -305,7 +363,11 @@ final class MPBoardColumn: NSView {
         wantsLayer = true
         head.font = MPG.font(13, .semibold)
         head.textColor = MPG.text2
+        head.lineBreakMode = .byTruncatingTail
         addSubview(head)
+        headBtn.isHidden = true
+        headBtn.onTap = { [weak self] in self?.onHeadTap?() }
+        addSubview(headBtn)
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -317,13 +379,16 @@ final class MPBoardColumn: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     func setCards(_ items: [FDFlowIssue], selected: String?, badges: [String: String] = [:],
-                  titles: [String: String] = [:], multi: Set<String> = []) {
+                  titles: [String: String] = [:], persons: [String: String] = [:],
+                  multi: Set<String> = [], archivable: Bool = false) {
         cards.forEach { $0.removeFromSuperview() }
         cards = items.map { MPBoardCard(issue: $0) }
         for c in cards {
             c.threadBadge = badges[c.issue.key]
             if let t = titles[c.issue.key], !t.isEmpty { c.displayText = t }
+            c.personText = persons[c.issue.key]
             c.multiSelected = multi.contains(c.issue.key)
+            c.canArchive = archivable
             doc.addSubview(c)
         }
         head.stringValue = "\(title) · \(items.count)"
@@ -333,7 +398,7 @@ final class MPBoardColumn: NSView {
 
     /// 豆包（办公模式）· 2026-12-14：这个点（列坐标）下面压着哪张卡（拖动聚拢时找目标用）
     func card(at p: NSPoint) -> MPBoardCard? {
-        guard scroll.frame.contains(p) else { return nil }
+        guard !isHidden, scroll.frame.contains(p) else { return nil }
         let q = doc.convert(p, from: self)
         return cards.first { $0.frame.contains(q) }
     }
@@ -347,6 +412,7 @@ final class MPBoardColumn: NSView {
 
     /// 豆包（办公模式）· 2026-12-14：选择框（列坐标）碰到的卡；滚出可视范围的不算
     func cards(intersecting r: NSRect) -> [MPBoardCard] {
+        guard !isHidden else { return [] }
         let vis = r.intersection(scroll.frame)
         guard !vis.isNull, vis.width > 0, vis.height > 0 else { return [] }
         let q = doc.convert(vis, from: self)
@@ -355,6 +421,7 @@ final class MPBoardColumn: NSView {
 
     /// 豆包（办公模式）· 2026-12-14：列里最后一张卡下面的一点空白（列坐标）；没有空白就 nil
     func blankPointBelowCards() -> NSPoint? {
+        guard !isHidden else { return nil }
         let bottom = cards.map { $0.frame.maxY }.max() ?? 0
         let y = max(bottom + 14, scroll.frame.height - 12)
         guard y < scroll.frame.maxY - 2 else { return nil }
@@ -380,7 +447,9 @@ final class MPBoardColumn: NSView {
 
     override func layout() {
         super.layout()
-        head.frame = NSRect(x: 14, y: 10, width: max(60, bounds.width - 28), height: 20)
+        let hb: CGFloat = headBtn.isHidden ? 0 : 88
+        head.frame = NSRect(x: 14, y: 10, width: max(60, bounds.width - 28 - hb), height: 20)
+        if hb > 0 { headBtn.frame = NSRect(x: bounds.width - 12 - 80, y: 6, width: 80, height: 26) }
         scroll.frame = NSRect(x: 0, y: 38, width: max(120, bounds.width), height: max(60, bounds.height - 38))
         layoutCards()
     }
@@ -404,6 +473,8 @@ final class MPIssueDrawer: NSView {
     var onStatus: ((FDFlowStatus, FDFlowIssue) -> Void)?
     /// 点线索里的某条成员 → 看板切到那张卡
     var onSelectKey: ((String) -> Void)?
+    /// 豆包（办公模式）· 2026-12-14：已收尾的 → 归档（页面上再也看不到它）
+    var onArchive: ((FDFlowIssue) -> Void)?
     /// 能并进来的待办（看板给：清单里的全部）
     var candidates: (() -> [FDTodo])?
 
@@ -498,6 +569,9 @@ final class MPIssueDrawer: NSView {
         metaText += " · 更新于 " + FDTodoFlow.stamp(it.updatedAt)
         let meta = mpWrapLabel(metaText, MPG.font(11), MPG.text3, cw, maxLines: 2)
         put(meta, meta.frame.height, gap: 12)
+
+        // 豆包（办公模式）· 2026-12-14：关键角色 —— 除了我之外，这件事最该找谁
+        buildKeyPerson(it, cw: cw)
 
         // 豆包（办公模式）· 2026-12-14：线索（同一件事的几条待办 + 补充说明）
         buildThread(it, key: key, cw: cw)
@@ -595,6 +669,10 @@ final class MPIssueDrawer: NSView {
             let k = MPTapButton(title: "标为阻塞")
             k.onTap = { [weak self] in self?.applyStatus(.blocked, it: it) }
             acts.append(k)
+            // 豆包（办公模式）· 2026-12-14：已收尾的可以归档 —— 页面上再也看不到它
+            let a = MPTapButton(title: "归档")
+            a.onTap = { [weak self] in self?.onArchive?(it) }
+            acts.append(a)
         }
         if !it.noteTitle.isEmpty || it.link != nil {
             let b = MPTapButton(title: "打开来源")
@@ -683,6 +761,51 @@ final class MPIssueDrawer: NSView {
         y += 30 + 16
 
         doc.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(y, bounds.height))
+    }
+
+    // MARK: 关键角色（豆包（办公模式）· 2026-12-14）
+
+    private func buildKeyPerson(_ it: FDFlowIssue, cw: CGFloat) {
+        let t = it.todo
+        let p = FDKeyPerson.person(for: t)
+        sectionTitle("关键角色（除了我之外最该找谁）")
+        var line = "未识别"
+        if let p, !p.name.isEmpty {
+            line = p.name
+            if let d = p.detail, !d.isEmpty { line += " · " + d }
+            line += "（\(FDKeyPerson.byLabel(p.by))）"
+        } else if p?.by == "ai" {
+            line = "AI 看过了：没有关键角色"
+        }
+        let l = mpWrapLabel(line, MPG.font(12.5, .medium), MPG.text, cw)
+        put(l, l.frame.height, gap: 6)
+
+        let well = MPGlassWell(frame: NSRect(x: 0, y: 0, width: cw - 150, height: 30))
+        let f = NSTextField(string: p?.name ?? "")
+        f.font = MPG.font(12)
+        f.placeholderString = "手动填名字"
+        well.embed(f)
+        well.frame = NSRect(x: pad, y: y, width: cw - 150, height: 30)
+        doc.addSubview(well)
+        let save = MPTapButton(title: "保存")
+        save.frame = NSRect(x: pad + cw - 144, y: y, width: 66, height: 30)
+        save.onTap = { [weak self] in
+            FDKeyPerson.setManual(f.stringValue, for: t)
+            self?.onChanged?()
+        }
+        doc.addSubview(save)
+        // 飞书来源：重新查一次通讯录；剪藏的：让模型再抽一次
+        let fromLark = FDLarkInbox.isInbox(t)
+        let ask = MPTapButton(title: fromLark ? "查通讯录" : "AI 识别")
+        ask.frame = NSRect(x: pad + cw - 72, y: y, width: 72, height: 30)
+        ask.onTap = { [weak self] in
+            if fromLark, let id = p?.openID { FDKeyPerson.enrich(id, force: true) }
+            else if fromLark { FDKeyPerson.request(t, refresh: true) }
+            else { FDKeyPerson.request(t, refresh: true) }
+            self?.onChanged?()
+        }
+        doc.addSubview(ask)
+        y += 30 + 12
     }
 
     private func applyStatus(_ s: FDFlowStatus, it: FDFlowIssue) {
@@ -1217,6 +1340,13 @@ final class MPTodoBoard: NSView {
     private let settingsBtn = MPTapButton(title: "执行设置")
     /// 豆包（办公模式）· 2026-12-14：同一件事的几条待办合并成一张卡
     private let collapseBtn = MPTapButton(title: "🧵 合并：开")
+    /// 豆包（办公模式）· 2026-12-14：中间几列可以隐藏（「待办」列始终显示）
+    private let colsBtn = MPTapButton(title: "列")
+    /// 豆包（办公模式）· 2026-12-14：鼠标移到聚合的待办上时弹出来的线索说明
+    private var tipView: MPThreadTip?
+    /// 豆包（办公模式）· 2026-12-14：自己正在改状态时，别让流程变更通知拿旧清单去对账
+    private var mutating = 0
+    private var personObserver: NSObjectProtocol?
     /// 豆包（办公模式）· 2026-12-14：看板上也能起 25 分钟倒计时（时钟跟着进看板）
     private let clockBtn = MPTapButton(title: "⏱ 25′")
     private let clockLabel = NSTextField(labelWithString: "")
@@ -1237,6 +1367,38 @@ final class MPTodoBoard: NSView {
     private var monitor: Any?
     private var observer: NSObjectProtocol?
     private var threadObserver: NSObjectProtocol?
+
+    // MARK: 隐藏列（豆包（办公模式）· 2026-12-14）
+
+    private struct BoardUI: Codable { var hiddenColumns: [Int] = [] }
+    private static var uiCache: (path: String, ui: BoardUI)?
+    private static var uiFile: URL { FD.stateFile("board-ui.json") }
+
+    static func loadHiddenColumns() -> Set<Int> {
+        let p = uiFile.path
+        if let c = uiCache, c.path == p { return Set(c.ui.hiddenColumns) }
+        var ui = BoardUI()
+        if let d = try? Data(contentsOf: uiFile), let x = try? JSONDecoder().decode(BoardUI.self, from: d) {
+            ui = x
+        }
+        uiCache = (p, ui)
+        return Set(ui.hiddenColumns)
+    }
+
+    static func saveHiddenColumns(_ s: Set<Int>) {
+        let ui = BoardUI(hiddenColumns: Array(s).sorted())
+        uiCache = (uiFile.path, ui)
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try? FileManager.default.createDirectory(at: uiFile.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        if let d = try? enc.encode(ui) { try? d.write(to: uiFile, options: .atomic) }
+    }
+
+    /// 第一列（待办）不能藏；只认 1…<列数
+    private var hiddenCols: Set<Int> {
+        MPTodoBoard.loadHiddenColumns().filter { $0 >= 1 && $0 < FDFlowStatus.boardColumns.count }
+    }
 
     /// 豆包（办公模式）· 2026-12-14：拖动聚拢 —— 拖着的卡压在另一张卡上，松手才并成一条线索
     private var hoverCard: MPBoardCard?
@@ -1264,10 +1426,12 @@ final class MPTodoBoard: NSView {
         settingsBtn.onTap = { [weak self] in self?.toggleSettings() }
         clockBtn.onTap = { [weak self] in self?.toggleClock() }
         collapseBtn.onTap = { [weak self] in self?.toggleCollapse() }
+        colsBtn.onTap = { [weak self] in self?.popColumnsMenu() }
         addSubview(inboxBtn)
         addSubview(settingsBtn)
         addSubview(clockBtn)
         addSubview(collapseBtn)
+        addSubview(colsBtn)
         clockLabel.font = MPG.font(12)
         clockLabel.lineBreakMode = .byTruncatingTail
         addSubview(clockLabel)
@@ -1281,9 +1445,15 @@ final class MPTodoBoard: NSView {
 
         for (i, def) in FDFlowStatus.boardColumns.enumerated() {
             let c = MPBoardColumn(index: i, title: def.title, statuses: def.statuses)
+            if i == FDFlowStatus.boardColumns.count - 1 {
+                // 豆包（办公模式）· 2026-12-14：已完成列的列头：全部归档
+                c.headButtonTitle = "全部归档"
+                c.onHeadTap = { [weak self] in self?.archiveAllFinished() }
+            }
             columns.append(c)
             columnsBox.addSubview(c)
         }
+        applyHiddenColumns()
         addSubview(columnsBox)
 
         drawer.onChanged = { [weak self] in
@@ -1294,6 +1464,9 @@ final class MPTodoBoard: NSView {
         drawer.candidates = { [weak self] in self?.open ?? [] }
         drawer.onSelectKey = { [weak self] k in self?.debugSelect(k) }
         drawer.onStatus = { [weak self] s, it in self?.applyStatus(s, key: it.key) }
+        drawer.onArchive = { [weak self] it in
+            self?.archive(keys: self?.groupKeys(of: it.key) ?? [it.key])
+        }
         addSubview(drawer)
 
         ghost.font = MPG.font(12, .semibold)
@@ -1348,6 +1521,7 @@ final class MPTodoBoard: NSView {
     deinit {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         if let threadObserver { NotificationCenter.default.removeObserver(threadObserver) }
+        if let personObserver { NotificationCenter.default.removeObserver(personObserver) }
         if let monitor { NSEvent.removeMonitor(monitor) }
         clockTimer?.invalidate()
     }
@@ -1355,12 +1529,20 @@ final class MPTodoBoard: NSView {
     /// 进页时调用：跟着流程的变化刷新
     func start() {
         guard observer == nil else { return }
+        // 豆包（办公模式）· 2026-12-14：修「拖回来的待办又被取消」——
+        // 自己正在改状态时不对账（否则刚拖回来的那条不在旧清单里，会被判成「源头已不在」又取消）；
+        // 别人改的（后台运行收尾、自动巡检）一律用最新清单
         observer = NotificationCenter.default.addObserver(forName: FDTodoFlow.changed, object: nil, queue: .main) {
             [weak self] _ in
-            guard let self, self.window != nil, !self.isHidden else { return }
-            self.reload(open: self.open)
+            guard let self, self.window != nil, !self.isHidden, self.mutating == 0 else { return }
+            self.reload(open: FDIdle.shared.allTodos())
         }
         threadObserver = NotificationCenter.default.addObserver(forName: FDTodoThreads.changed, object: nil, queue: .main) {
+            [weak self] _ in
+            guard let self, self.window != nil, !self.isHidden, self.mutating == 0 else { return }
+            self.reload(open: self.open)
+        }
+        personObserver = NotificationCenter.default.addObserver(forName: FDKeyPerson.changed, object: nil, queue: .main) {
             [weak self] _ in
             guard let self, self.window != nil, !self.isHidden else { return }
             self.reload(open: self.open)
@@ -1377,6 +1559,9 @@ final class MPTodoBoard: NSView {
         observer = nil
         if let threadObserver { NotificationCenter.default.removeObserver(threadObserver) }
         threadObserver = nil
+        if let personObserver { NotificationCenter.default.removeObserver(personObserver) }
+        personObserver = nil
+        hideTip()
         clockTimer?.invalidate()
         clockTimer = nil
         endDrag()
@@ -1419,6 +1604,8 @@ final class MPTodoBoard: NSView {
     /// 整组里只要有一条是从「已完成 / 已取消」往回走的，就是重新打开：先把状态挪回来，
     /// 再把源头放回清单（归档的那一行搬回来 / 飞书那条重新打开）；源头找不回来的那条放回已完成列，不留半截。
     private func setGroup(_ group: [String], to target: FDFlowStatus, column: Int?) {
+        mutating += 1
+        defer { mutating -= 1 }
         let flow = FDTodoFlow.shared
         func status(for it: FDFlowIssue) -> FDFlowStatus {
             guard let column else { return target }
@@ -1530,15 +1717,22 @@ final class MPTodoBoard: NSView {
         hintLabel.frame = NSRect(x: w - 96 - 12 - hintW, y: 6, width: hintW, height: 18)
         hintLabel.alignment = .right
         collapseBtn.frame = NSRect(x: w - 96 - 12 - hintW - 8 - 104, y: 0, width: 104, height: 30)
-        runtimeLabel.frame = NSRect(x: 364, y: 6, width: max(60, w - 364 - 96 - 12 - hintW - 8 - 104 - 12), height: 18)
+        colsBtn.frame = NSRect(x: collapseBtn.frame.minX - 8 - 84, y: 0, width: 84, height: 30)
+        runtimeLabel.frame = NSRect(x: 364, y: 6,
+                                    width: max(60, colsBtn.frame.minX - 12 - 364), height: 18)
 
         let top: CGFloat = 42
         drawer.frame = NSRect(x: w - drawerW, y: top, width: drawerW, height: max(120, h - top))
         columnsBox.frame = NSRect(x: 0, y: top, width: max(300, w - drawerW - 12), height: max(120, h - top))
         let gap: CGFloat = 10
-        let cw = max(120, (columnsBox.bounds.width - gap * CGFloat(columns.count - 1)) / CGFloat(columns.count))
-        for (i, c) in columns.enumerated() {
-            c.frame = NSRect(x: CGFloat(i) * (cw + gap), y: 0, width: cw, height: columnsBox.bounds.height)
+        // 豆包（办公模式）· 2026-12-14：只排可见的列，藏起来的列不占位置
+        let shown = columns.filter { !$0.isHidden }
+        let cw = max(120, (columnsBox.bounds.width - gap * CGFloat(max(0, shown.count - 1)))
+                     / CGFloat(max(1, shown.count)))
+        var cx: CGFloat = 0
+        for c in shown {
+            c.frame = NSRect(x: cx, y: 0, width: cw, height: columnsBox.bounds.height)
+            cx += cw + gap
         }
         if let p = inboxPanel {
             p.frame = NSRect(x: 0, y: 36, width: min(460, w - 20), height: min(360, max(140, h - 60)))
@@ -1611,12 +1805,21 @@ final class MPTodoBoard: NSView {
                 items = Array(items.filter { !hiddenDone.contains($0.key) }
                     .sorted { $0.updatedAt > $1.updatedAt }.prefix(40))
             }
-            col.setCards(items, selected: selectedKey, badges: badges, titles: titles, multi: multiSel)
+            var persons: [String: String] = [:]
+            for it in items {
+                if let l = FDKeyPerson.label(FDKeyPerson.person(for: it.todo)) { persons[it.key] = l }
+            }
+            col.setCards(items, selected: selectedKey, badges: badges, titles: titles,
+                         persons: persons, multi: multiSel, archivable: i == columns.count - 1)
             col.onBlankPress = { [weak self] ev in self?.blankPress(ev) }
             for c in col.cardViews {
                 c.onPress = { [weak self] card, ev in self?.beginPress(card, ev) }
+                c.onHover = { [weak self] card, on in self?.showTip(for: card, on) }
+                let ck = c.issue.key
+                c.onArchive = { [weak self] in self?.archive(keys: self?.groupKeys(of: ck) ?? [ck]) }
             }
         }
+        hideTip()
         // 选中的卡如果已经不在看板上了（被并进别的线索 / 勾掉了）就清掉
         if !multiSel.isEmpty {
             let shown = Set(columns.flatMap { $0.cardViews.map { $0.issue.key } })
@@ -1655,6 +1858,7 @@ final class MPTodoBoard: NSView {
     private func beginPress(_ card: MPBoardCard, _ event: NSEvent) {
         endDrag()
         endMarquee()
+        hideTip()
         // ⌘ / Shift 点一张卡：加选或减选（不拖）
         if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.shift) {
             toggleMulti(card.issue.key)
@@ -1683,7 +1887,7 @@ final class MPTodoBoard: NSView {
                 self.ghost.isHidden = false
             }
             self.moveGhost(to: p)
-            let hit = self.columns.first { $0.frame.contains(self.columnsBox.convert(p, from: self)) }
+            let hit = self.columns.first { !$0.isHidden && $0.frame.contains(self.columnsBox.convert(p, from: self)) }
             self.updateHover(p, dragging: d.key)
             let overCard = self.hoverCard != nil
             for c in self.columns { c.isDropTarget = (c === hit) && !overCard }
@@ -1702,7 +1906,7 @@ final class MPTodoBoard: NSView {
     /// 拖着的卡现在压在谁身上：压着自己、或压着同一条线索里的卡，都不算
     private func hoverTarget(at p: NSPoint, dragging key: String) -> MPBoardCard? {
         var hit: MPBoardCard?
-        for col in columns {
+        for col in columns where !col.isHidden {
             if let c = col.card(at: col.convert(p, from: self)) { hit = c; break }
         }
         guard let card = hit else { return nil }
@@ -1804,7 +2008,7 @@ final class MPTodoBoard: NSView {
         marqueeView.frame = r
         marqueeView.isHidden = r.width < 4 && r.height < 4
         var hits = marquee?.base ?? []
-        for col in columns {
+        for col in columns where !col.isHidden {
             for c in col.cards(intersecting: col.convert(r, from: self)) { hits.insert(c.issue.key) }
         }
         multiSel = hits
@@ -1911,7 +2115,7 @@ final class MPTodoBoard: NSView {
             return
         }
         let local = columnsBox.convert(p, from: self)
-        guard let col = columns.first(where: { $0.frame.contains(local) }) else { return }
+        guard let col = columns.first(where: { !$0.isHidden && $0.frame.contains(local) }) else { return }
         drop(key: d.key, toColumn: col.index)
     }
 
@@ -1930,6 +2134,105 @@ final class MPTodoBoard: NSView {
         guard index >= 0, index < FDFlowStatus.boardColumns.count,
               FDTodoFlow.shared.issue(key) != nil else { return }
         setGroup(groupKeys(of: key), to: FDFlowStatus.boardColumns[index].statuses[0], column: index)
+    }
+
+    // MARK: 隐藏列（豆包（办公模式）· 2026-12-14）
+
+    private func applyHiddenColumns() {
+        let hid = hiddenCols
+        for (i, c) in columns.enumerated() {
+            c.isHidden = (i != 0 && hid.contains(i))
+        }
+        colsBtn.setTitle(hid.isEmpty ? "列" : "列 · 藏 \(hid.count)")
+    }
+
+    private func toggleColumn(_ i: Int) {
+        guard i >= 1, i < columns.count else { return }
+        var s = hiddenCols
+        if s.contains(i) { s.remove(i) } else { s.insert(i) }
+        MPTodoBoard.saveHiddenColumns(s)
+        applyHiddenColumns()
+        hideTip()
+        needsLayout = true
+        reload(open: open)
+        onChanged?()
+    }
+
+    /// 「列」按钮：列出除「待办」以外的每一列，打勾的是显示着的
+    private func popColumnsMenu() {
+        let menu = NSMenu()
+        var keep: [MPBoardMenuAction] = []
+        let hid = hiddenCols
+        for i in 1..<columns.count {
+            let on = !hid.contains(i)
+            let it = NSMenuItem(title: (on ? "✓ " : "　") + "显示「" + FDFlowStatus.boardColumns[i].title + "」列",
+                                action: #selector(MPBoardMenuAction.fire), keyEquivalent: "")
+            let a = MPBoardMenuAction { [weak self] in self?.toggleColumn(i) }
+            it.target = a
+            keep.append(a)
+            menu.addItem(it)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: colsBtn.frame.minX, y: colsBtn.frame.maxY + 4), in: self)
+        _ = keep
+    }
+
+    // MARK: 悬停说明（豆包（办公模式）· 2026-12-14）
+
+    private func hideTip() {
+        tipView?.removeFromSuperview()
+        tipView = nil
+    }
+
+    /// 鼠标移到一张卡上：它要是代表一条线索，就把这条例线的说明弹出来
+    private func showTip(for card: MPBoardCard, _ on: Bool) {
+        guard on, drag == nil, inboxPanel == nil, settingsPanel == nil else { hideTip(); return }
+        let th = FDTodoThreads.shared
+        guard let t = th.thread(ofKey: card.issue.key), t.members.count >= 2 else { hideTip(); return }
+        let flow = FDTodoFlow.shared
+        let done = t.members.filter { flow.issue($0.key)?.status.isTerminal ?? true }.count
+        hideTip()
+        let tip = MPThreadTip(thread: t, done: done)
+        let tw = MPThreadTip.width
+        let thh = MPThreadTip.height(for: t, width: tw)
+        let f = card.convert(card.bounds, to: self)
+        var x = f.minX - tw - 8
+        if x < 8 { x = f.maxX + 8 }                 // 最左边那列放不下：挪到卡片右边，别盖住卡
+        if x + tw > bounds.width - 8 { x = max(8, bounds.width - tw - 8) }
+        var y = f.minY - 4
+        y = min(max(8, y), max(8, bounds.height - thh - 8))
+        tip.frame = NSRect(x: x, y: y, width: tw, height: thh)
+        addSubview(tip)
+        tipView = tip
+    }
+
+    // MARK: 归档（豆包（办公模式）· 2026-12-14）
+
+    /// 归档一组已收尾的待办：页面上再也看不到它们（数据还留在文件里）
+    func archive(keys: [String]) {
+        let flow = FDTodoFlow.shared
+        var n = 0
+        for k in keys where flow.issue(k)?.status.isTerminal == true {
+            flow.setArchived(true, key: k)
+            n += 1
+        }
+        guard n > 0 else { return }
+        if let s = selectedKey, keys.contains(s) { selectedKey = nil }
+        multiSel.subtract(keys)
+        hideTip()
+        reload(open: open)
+        onChanged?()
+        flashHint("已归档 \(n) 条 · 页面上不再显示")
+    }
+
+    /// 已完成列的「全部归档」：把已收尾的一次性全归档
+    func archiveAllFinished() {
+        let n = FDTodoFlow.shared.archiveAllFinished()
+        selectedKey = nil
+        multiSel.removeAll()
+        hideTip()
+        reload(open: open)
+        onChanged?()
+        flashHint(n > 0 ? "已归档 \(n) 条 · 页面上不再显示" : "没有可归档的")
     }
 
     // MARK: 浮层
@@ -1980,6 +2283,7 @@ final class MPTodoBoard: NSView {
     // MARK: 自检用
 
     func debugCounts() -> [Int] { columns.map { $0.cardViews.count } }
+    func debugColumnFrames() -> [NSRect] { columns.map { $0.frame } }
 
     func debugSelect(_ key: String?) {
         selectedKey = key
@@ -2105,6 +2409,31 @@ final class MPTodoBoard: NSView {
         finishDrag(at: p)
         return true
     }
+
+    // MARK: 自检用（隐藏列 / 悬停说明 / 关键角色 / 归档 · 豆包（办公模式）· 2026-12-14）
+
+    func debugHiddenColumns() -> [Int] {
+        columns.enumerated().compactMap { $0.element.isHidden ? $0.offset : nil }
+    }
+    func debugToggleColumn(_ i: Int) { toggleColumn(i) }
+    func debugColsButtonTitle() -> String { colsBtn.title }
+    func debugShowTip(key: String) -> Bool {
+        guard let c = columns.flatMap({ $0.cardViews }).first(where: { $0.issue.key == key }) else {
+            return false
+        }
+        showTip(for: c, true)
+        return tipView != nil
+    }
+    func debugTipText() -> String { tipView?.debugText ?? "" }
+    func debugHideTip() { hideTip() }
+    func debugPersonText(_ key: String) -> String? {
+        columns.flatMap { $0.cardViews }.first { $0.issue.key == key }?.personText
+    }
+    func debugCanArchive(_ key: String) -> Bool {
+        columns.flatMap { $0.cardViews }.first { $0.issue.key == key }?.canArchive ?? false
+    }
+    func debugArchive(key: String) { archive(keys: groupKeys(of: key)) }
+    func debugArchiveAll() { archiveAllFinished() }
 
     func debugToggleInbox() { toggleInbox() }
     func debugToggleSettings() { toggleSettings() }
@@ -2474,6 +2803,118 @@ extension FDTodoFlowSelfTest {
         } else {
             check(false, "清单里有可以聚拢的待办")
         }
+        // ===== 五点 + 归档（豆包（办公模式）· 2026-12-14）=====
+        board.reload(open: FDIdle.scanClips())
+
+        // ⑤ 已完成的又弹出来：看着板的时候拖动，观察者要拿最新的清单对账；人工排的卡不被自动收回
+        let win = NSWindow(contentRect: holder.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        win.contentView = holder
+        // 挑一张没跑过智能体的卡（跑过的那张本来就该被收回）
+        let manualKey = board.debugCardKeys(inColumn: 0).first { flow.issue($0)?.runs.isEmpty == true }
+        if let kA = manualKey {
+            board.start()
+            board.drop(key: kA, toColumn: 1)
+            check(flow.issue(kA)?.status == .inProgress,
+                  "⑤ 看着板拖到进行中：留在进行中，不会被「源头已不在清单里」取消")
+            check(board.debugCardKeys(inColumn: 1).contains(kA), "⑤ 进行中列里看得到这张卡")
+            flow.debugBackdate(key: kA, seconds: 600)
+            flow.recoverStale()
+            check(flow.issue(kA)?.status == .inProgress, "⑤ 人工排进进行中的卡：不会被自动收回待办")
+            board.drop(key: kA, toColumn: 0)
+            check(flow.issue(kA)?.status == .todo, "⑤ 拖回待办")
+            board.stop()
+        } else {
+            check(false, "⑤ 待办列里有卡")
+        }
+        if let withRuns = flow.allIssues().first(where: { !$0.runs.isEmpty && $0.activeRuns.isEmpty }) {
+            let kr = withRuns.key
+            flow.setStatus(.inProgress, key: kr)
+            flow.debugBackdate(key: kr, seconds: 600)
+            flow.recoverStale()
+            check(flow.issue(kr)?.status == .todo, "⑤ 跑过智能体、卡住没动静的：5 分钟后收回到待办")
+        } else {
+            check(false, "⑤ 有跑过智能体的卡")
+        }
+        win.contentView = nil
+
+        // ③ 看板中间的列可以藏（「待办」列藏不了）
+        board.reload(open: FDIdle.scanClips())
+        board.layoutSubtreeIfNeeded()
+        check(board.debugHiddenColumns().isEmpty && board.debugColsButtonTitle() == "列", "③ 默认五列都显示")
+        board.debugToggleColumn(0)
+        check(board.debugHiddenColumns().isEmpty, "③ 「待办」列藏不了")
+        board.debugToggleColumn(1)
+        board.layoutSubtreeIfNeeded()
+        let fr = board.debugColumnFrames()
+        check(board.debugHiddenColumns() == [1] && board.debugColsButtonTitle() == "列 · 藏 1",
+              "③ 中间的列藏起来了：「\(board.debugColsButtonTitle())」")
+        check(fr.count == 5 && fr[0].width > 0 && fr[2].minX - fr[0].maxX <= 11,
+              "③ 藏起来的列不占位置（待办列和待评审列紧挨着）")
+        check(MPTodoBoard.loadHiddenColumns() == [1], "③ 藏哪几列记在 board-ui.json 里")
+        board.debugToggleColumn(1)
+        board.layoutSubtreeIfNeeded()
+        check(board.debugHiddenColumns().isEmpty && MPTodoBoard.loadHiddenColumns().isEmpty, "③ 再点一次：恢复显示")
+
+        // ④ 鼠标移到聚合的待办上：弹出这条线索的说明
+        let fresh = FDIdle.scanClips()
+        let tp1 = fresh.first { $0.text.hasPrefix("写周报") }
+        let tp2 = fresh.first { $0.text.hasPrefix("回复客户邮件") }
+        if let tp1, let tp2,
+           let t = th.create(title: "悬停说明用", members: [tp1, tp2].map { FDThreadMember(todo: $0) }) {
+            board.reload(open: FDIdle.scanClips())
+            let k1 = FDDone.key(tp1)
+            check(board.debugShowTip(key: k1), "④ 鼠标移到聚合的待办上：弹出这条线索的说明")
+            let tip = board.debugTipText()
+            check(tip.contains("悬停说明用") && tip.contains("2"), "④ 说明里写着线索名和条数：「\(tip)」")
+            snap(holder, prefix + "-board-tip.png")
+            check(FileManager.default.fileExists(atPath: prefix + "-board-tip.png"), "④ 线索说明能离屏截图")
+            board.debugHideTip()
+            check(board.debugTipText().isEmpty, "④ 移开就收起")
+            th.dissolve(id: t.id)
+            board.reload(open: FDIdle.scanClips())
+            check(!board.debugShowTip(key: k1), "④ 没归类的待办不弹说明")
+            board.debugHideTip()
+        } else {
+            check(false, "④ 清单里有两条可以归成线索的待办")
+        }
+
+        // ② 关键角色：卡片上挂「👤 名字」
+        if let kP = board.debugKey(inColumn: 0),
+           let todoP = FDIdle.scanClips().first(where: { FDDone.key($0) == kP }) {
+            FDKeyPerson.setManual("李工", for: todoP)
+            board.reload(open: FDIdle.scanClips())
+            check(board.debugPersonText(kP) == "👤 李工", "② 卡片上挂着关键角色")
+        } else {
+            check(false, "② 待办列里有卡")
+        }
+
+        // ⑥ 归档：已完成的归档后页面上再也看不到（数据还留在文件里）
+        board.reload(open: FDIdle.scanClips())
+        FDConclusionPanel.askSecondsOverride = 1
+        if let kF = board.debugKey(inColumn: 0) {
+            flow.setArchived(true, key: kF)
+            check(!flow.isArchived(kF) && board.debugHasCard(kF), "⑥ 还没收尾的不能归档")
+            board.drop(key: kF, toColumn: 4)
+            FDConclusionPanel.shared.hide()
+            check(flow.issue(kF)?.status == .done && board.debugCanArchive(kF), "⑥ 已完成的卡上出现「归档」")
+            board.debugArchive(key: kF)
+            check(flow.isArchived(kF) && !board.debugHasCard(kF), "⑥ 归档后页面上再也看不到")
+            check(flow.allIssues().allSatisfy { $0.key != kF }
+                  && flow.allIssues(includeArchived: true).contains { $0.key == kF }, "⑥ 数据还留在文件里")
+            flow.setArchived(false, key: kF)
+            board.reload(open: FDIdle.scanClips())
+            check(board.debugHasCard(kF), "⑥ 取消归档又回来了")
+        } else {
+            check(false, "⑥ 待办列里有卡")
+        }
+        let nAll = flow.allIssues(includeArchived: true).filter { $0.status.isTerminal && !$0.archived }.count
+        board.debugArchiveAll()
+        FDConclusionPanel.shared.hide()
+        check(nAll > 0 && board.debugCardKeys(inColumn: 4).isEmpty,
+              "⑥ 「全部归档」：已收尾的 \(nAll) 条都收起来了")
+        check(board.debugHint().contains("已归档"), "⑥ 提示写明已归档：" + board.debugHint())
+        FDConclusionPanel.askSecondsOverride = nil
+
         FDThreadNaming.useModel = modelWas
         FDTodoThreads.collapsed = wasCollapsed
 

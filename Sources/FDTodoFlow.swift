@@ -9,7 +9,10 @@
 //  · 智能体开工 → 进行中；交付 → 待评审（评审门：只有人能拍板完成）
 //  · 运行失败、没有别的运行、也没触发重试 → 进行中回滚到待办
 //  · 失败自动重试、超时终止；需要人拍板的事进「收件箱」
-//  · Autopilot：定时把排队中的运行派出去、把没有运行在跑的「进行中」收回待办
+//  · Autopilot：定时把排队中的运行派出去；把跑过智能体、但运行早没了的「进行中」收回待办（人工自己排的不动）
+//  · 已收尾的可以归档：归档后页面上再也看不到它（数据还留在文件里）
+//
+//  豆包（办公模式）· 2026-12-14：修了「已完成的待办又弹出来」—— 归档字段向后兼容、人工排的进行中不再被自动收回
 //
 //  只用 Foundation / Dispatch，状态在 ~/.filedrop/todo-flow.json，不依赖 macOS 专有机制
 //  （Windows 客户端可照搬同一份 JSON 口径与状态机）。
@@ -202,6 +205,9 @@ struct FDFlowIssue: Codable {
     var events: [FDFlowEvent]
     /// 豆包（办公模式）· 2026-12-14：图片待办对应的图片文件（绝对路径）；老记录没有这个字段就是 nil
     var image: String? = nil
+    /// 豆包（办公模式）· 2026-12-14：已收尾后归档 —— 页面上再也看不到它（看板 / 列表 / 线索页），数据还留在文件里
+    var archived: Bool = false
+    var archivedAt: Date? = nil
 
     var activeRuns: [FDFlowRun] { runs.filter { $0.isActive } }
     var lastRun: FDFlowRun? { runs.last }
@@ -215,6 +221,35 @@ struct FDFlowIssue: Codable {
         t.source = source
         t.image = image
         return t
+    }
+}
+
+extension FDFlowIssue {
+    private enum CodingKeys: String, CodingKey {
+        case key, text, noteRel, noteTitle, source, link, status, assignee
+        case createdAt, updatedAt, blockedReason, runs, events, image, archived, archivedAt
+    }
+
+    /// 豆包（办公模式）· 2026-12-14：老文件里没有 archived / archivedAt，缺了就当没归档 ——
+    /// 不能因为少了新字段整份 todo-flow.json 读不出来
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        key = try c.decode(String.self, forKey: .key)
+        text = try c.decode(String.self, forKey: .text)
+        noteRel = try c.decodeIfPresent(String.self, forKey: .noteRel) ?? ""
+        noteTitle = try c.decodeIfPresent(String.self, forKey: .noteTitle) ?? ""
+        source = try c.decodeIfPresent(String.self, forKey: .source) ?? ""
+        link = try c.decodeIfPresent(String.self, forKey: .link)
+        status = try c.decode(FDFlowStatus.self, forKey: .status)
+        assignee = try c.decode(FDFlowAssignee.self, forKey: .assignee)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+        blockedReason = try c.decodeIfPresent(String.self, forKey: .blockedReason)
+        runs = try c.decodeIfPresent([FDFlowRun].self, forKey: .runs) ?? []
+        events = try c.decodeIfPresent([FDFlowEvent].self, forKey: .events) ?? []
+        image = try c.decodeIfPresent(String.self, forKey: .image)
+        archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
+        archivedAt = try c.decodeIfPresent(Date.self, forKey: .archivedAt)
     }
 }
 
@@ -471,10 +506,69 @@ final class FDTodoFlow {
         return issues[key]
     }
 
-    func allIssues() -> [FDFlowIssue] {
+    /// 豆包（办公模式）· 2026-12-14：默认不含已归档的（页面上再也看不到它们）
+    func allIssues(includeArchived: Bool = false) -> [FDFlowIssue] {
         lock.lock(); defer { lock.unlock() }
         ensureLocked()
-        return issues.values.sorted { $0.updatedAt > $1.updatedAt }
+        return issues.values
+            .filter { includeArchived || !$0.archived }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    /// 归档 / 取消归档。归档后页面上再也看不到它；只有已收尾（已完成 / 已取消）的能归档
+    func setArchived(_ on: Bool, key: String) {
+        lock.lock()
+        ensureLocked()
+        guard var it = issues[key], it.archived != on else { lock.unlock(); return }
+        if on, !it.status.isTerminal { lock.unlock(); return }
+        it.archived = on
+        it.archivedAt = on ? Date() : nil
+        it.updatedAt = Date()
+        addEventLocked(&it, kind: "system", who: "我",
+                       text: on ? "已归档：页面上不再显示" : "取消归档", from: nil, to: nil)
+        issues[key] = it
+        saveLocked()
+        lock.unlock()
+        post()
+    }
+
+    func isArchived(_ key: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        ensureLocked()
+        return issues[key]?.archived ?? false
+    }
+
+    /// 把所有已收尾（已完成 / 已取消）的一次性归档，返回归档了几条
+    @discardableResult
+    func archiveAllFinished() -> Int {
+        lock.lock()
+        ensureLocked()
+        var n = 0
+        let now = Date()
+        for (k, var it) in issues where it.status.isTerminal && !it.archived {
+            it.archived = true
+            it.archivedAt = now
+            it.updatedAt = now
+            addEventLocked(&it, kind: "system", who: "我", text: "已归档：页面上不再显示", from: nil, to: nil)
+            issues[k] = it
+            n += 1
+        }
+        if n > 0 { saveLocked() }
+        lock.unlock()
+        if n > 0 { post() }
+        return n
+    }
+
+    /// 自检用：把某条的最后更新时间往回拨（模拟「早就排进进行中、一直没动静」）
+    func debugBackdate(key: String, seconds: TimeInterval) {
+        lock.lock()
+        ensureLocked()
+        if var it = issues[key] {
+            it.updatedAt = Date().addingTimeInterval(-seconds)
+            issues[key] = it
+            saveLocked()
+        }
+        lock.unlock()
     }
 
     /// 这条待办有没有流程记录；没有就现建一条（默认：待办 · 指派给我）
@@ -987,6 +1081,9 @@ final class FDTodoFlow {
         lock.lock()
         ensureLocked()
         for (k, var it) in issues {
+            // 豆包（办公模式）· 2026-12-14：已归档的不再对账 —— 归档就是「再也别在页面上看到它」，
+            // 哪怕它的源头又出现在清单里也不复活
+            if it.archived { continue }
             if it.status.isTerminal {
                 if openKeys.contains(k), !done.contains(k) {
                     let from = it.status
@@ -1054,7 +1151,9 @@ final class FDTodoFlow {
         pump()
     }
 
-    /// 应用重启 / 运行异常消失：没有进程在跑的「运行中」按失败收尾；长时间没运行的「进行中」收回待办
+    /// 应用重启 / 运行异常消失：没有进程在跑的「运行中」按失败收尾；
+    /// 长时间没运行的「进行中」收回待办 —— 只动确实派给智能体跑过的（有过运行记录）。
+    /// 豆包（办公模式）· 2026-12-14：人工自己排进「进行中」的卡不再被自动收回（原来 5 分钟后会被打回待办，排好的看板被搅乱）
     func recoverStale() {
         var stale: [(key: String, runID: String)] = []
         var idle: [String] = []
@@ -1064,7 +1163,7 @@ final class FDTodoFlow {
             for r in it.runs where r.state == "running" && !FDFlowRunner.shared.isLive(r.id) {
                 stale.append((k, r.id))
             }
-            if it.status == .inProgress, it.activeRuns.isEmpty,
+            if it.status == .inProgress, it.activeRuns.isEmpty, !it.runs.isEmpty,
                Date().timeIntervalSince(it.updatedAt) > 300 {
                 idle.append(k)
             }
@@ -1077,7 +1176,8 @@ final class FDTodoFlow {
         for k in idle {
             lock.lock()
             ensureLocked()
-            guard var it = issues[k], it.status == .inProgress, it.activeRuns.isEmpty else {
+            guard var it = issues[k], it.status == .inProgress, it.activeRuns.isEmpty,
+                  !it.runs.isEmpty else {
                 lock.unlock(); continue
             }
             it.status = .todo
