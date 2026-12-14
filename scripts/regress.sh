@@ -23,10 +23,11 @@ one() {
   D="$(mktemp -d "$HOME/.kc_reg.$n.XXXXXX")"; mkdir -p "$D/state" "$D/vault" "$D/shots"
   export FILEDROP_VAULT="$D/vault" FILEDROP_STATE="$D/state" KUROCAT_LARK_STATE="$D/state/lark.json" \
          FILEDROP_CLIP_HISTORY="$D/state/clip-history.jsonl"
-  for kv in "${envs[@]}"; do export "${kv//@D/$D}"; done
+  # 豆包（办公模式）· 2026-12-14：bash 3.2（macOS 自带）下 set -u 会把空数组当未定义变量，写成 ${envs[@]+…} 才不报错
+  for kv in ${envs[@]+"${envs[@]}"}; do export "${kv//@D/$D}"; done
   args=(); for a in "$@"; do args+=("${a//@D/$D}"); done
   script -q /dev/null "$BIN" "${args[@]}" > "$D/out" 2>&1; rc=$?
-  for kv in "${envs[@]}"; do unset "${kv%%=*}"; done
+  for kv in ${envs[@]+"${envs[@]}"}; do unset "${kv%%=*}"; done
   [ "$rc" -eq 0 ] || fail=1
   echo "== $n exit=$rc | ✓ $(grep -c '✓' "$D/out") ✗ $(grep -c '✗' "$D/out") | $(tail -1 "$D/out" | cut -c1-80) | $D"
 }

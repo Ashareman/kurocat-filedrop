@@ -19,6 +19,11 @@ import AppKit
 
 final class MPFlipped: NSView {
     override var isFlipped: Bool { true }
+    /// 豆包（办公模式）· 2026-12-14：在空白处按下（看板用它开始框选）；没设就照常往上递
+    var onMouseDown: ((NSEvent) -> Void)?
+    override func mouseDown(with event: NSEvent) {
+        if let h = onMouseDown { h(event) } else { super.mouseDown(with: event) }
+    }
 }
 
 /// 一段文字折行后占多高
@@ -149,6 +154,8 @@ final class MPBoardCard: NSView {
     /// 豆包（办公模式）· 2026-12-14：拖着另一张卡停在这张卡上时，0…1 的聚拢进度
     var mergeHot: CGFloat = 0 { didSet { if mergeHot != oldValue { needsDisplay = true } } }
     private(set) var selected = false
+    /// 豆包（办公模式）· 2026-12-14：被选择框 / ⌘ 点选选中（等着一起并成线索）
+    var multiSelected = false { didSet { if multiSelected != oldValue { needsDisplay = true } } }
     private var hover = false
 
     override var isFlipped: Bool { true }
@@ -214,10 +221,15 @@ final class MPBoardCard: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
         let path = NSBezierPath(roundedRect: r, xRadius: 12, yRadius: 12)
-        (selected ? MPG.pill : (hover ? MPG.cardHi : MPG.card)).setFill()
+        (selected ? MPG.pill : (multiSelected ? MPG.accentSoft : (hover ? MPG.cardHi : MPG.card))).setFill()
         path.fill()
-        (selected ? MPG.accent.withAlphaComponent(0.55) : MPG.hair).setStroke()
-        path.lineWidth = 1
+        if multiSelected {
+            MPG.accent.setStroke()
+            path.lineWidth = 2
+        } else {
+            (selected ? MPG.accent.withAlphaComponent(0.55) : MPG.hair).setStroke()
+            path.lineWidth = 1
+        }
         path.stroke()
 
         let bar = NSBezierPath(roundedRect: NSRect(x: 6, y: 8, width: 3, height: max(8, bounds.height - 16)),
@@ -231,43 +243,37 @@ final class MPBoardCard: NSView {
             .font: MPG.font(12.5, .medium), .foregroundColor: MPG.text
         ]).draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine])
 
-        // 聚拢进度（豆包（办公模式）· 2026-12-14）：边框一圈亮起来 + 右上角一个进度环，满了就并成一条线索
+        // 聚拢目标（豆包（办公模式）· 2026-12-14）：拖着的卡压在这张卡上，松手就并进来
+        // 边框加粗 + 右下角「松手并入」，不再有停住自动合并的进度环
         if mergeHot > 0 {
             let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 12, yRadius: 12)
-            MPG.accent.withAlphaComponent(0.25 + 0.75 * mergeHot).setStroke()
-            ring.lineWidth = 1.5 + 2 * mergeHot
-            ring.stroke()
-            // 放在右下角，别压住卡片的文字
-            let c = NSPoint(x: bounds.width - 22, y: bounds.height - 20)
-            let dot = NSBezierPath(ovalIn: NSRect(x: c.x - 12, y: c.y - 12, width: 24, height: 24))
-            MPG.pill.setFill()
-            dot.fill()
-            MPG.hair.setStroke()
-            dot.lineWidth = 1
-            dot.stroke()
-            let arc = NSBezierPath()
-            arc.appendArc(withCenter: c, radius: 7, startAngle: 90,
-                          endAngle: 90 - 360 * mergeHot, clockwise: true)
             MPG.accent.setStroke()
-            arc.lineWidth = 2.5
-            arc.lineCapStyle = .round
-            arc.stroke()
+            ring.lineWidth = 2.5
+            ring.stroke()
+            let f = MPG.font(10.5, .semibold)
+            let t = "松手并入"
+            let w = EHDraw.size(t, f).width + 14
+            let py = bounds.height - 9 - 18
+            MPG.accent.setFill()
+            NSBezierPath(roundedRect: NSRect(x: bounds.width - 8 - w, y: py, width: w, height: 18),
+                         xRadius: 9, yRadius: 9).fill()
+            let sz = EHDraw.size(t, f)
+            EHDraw.line(t, f, MPG.ink, x: bounds.width - 8 - w + 7, y: py + (18 - sz.height) / 2 + 0.5)
         }
-
-        // 底部徽标：从左往右排，排不下就不画
-        var x: CGFloat = 14
-        let f = MPG.font(10.5, .medium)
-        let rightLimit = bounds.width - 8 - (mergeHot > 0 ? 30 : 0)   // 聚拢进度环占着右下角
-        for (s, c) in chips() {
-            let w = EHDraw.size(s, f).width + 14
-            if x + w > rightLimit { break }
-            let pill = NSBezierPath(roundedRect: NSRect(x: x, y: bounds.height - 9 - 18, width: w, height: 18),
-                                    xRadius: 9, yRadius: 9)
-            c.withAlphaComponent(0.13).setFill()
-            pill.fill()
-            let sz = EHDraw.size(s, f)
-            EHDraw.line(s, f, c, x: x + 7, y: bounds.height - 9 - 18 + (18 - sz.height) / 2 + 0.5)
-            x += w + 5
+        // 被选择框选中：右下角打个勾
+        if multiSelected, mergeHot == 0 {
+            let c = NSPoint(x: bounds.width - 17, y: bounds.height - 18)
+            MPG.accent.setFill()
+            NSBezierPath(ovalIn: NSRect(x: c.x - 9, y: c.y - 9, width: 18, height: 18)).fill()
+            let ck = NSBezierPath()
+            ck.move(to: NSPoint(x: c.x - 4.5, y: c.y + 0.5))
+            ck.line(to: NSPoint(x: c.x - 1.2, y: c.y - 3))
+            ck.line(to: NSPoint(x: c.x + 4.8, y: c.y + 3.6))
+            MPG.ink.setStroke()
+            ck.lineWidth = 1.8
+            ck.lineCapStyle = .round
+            ck.lineJoinStyle = .round
+            ck.stroke()
         }
     }
 }
@@ -285,6 +291,9 @@ final class MPBoardColumn: NSView {
     private let doc = MPFlipped()
     private var cards: [MPBoardCard] = []
 
+    /// 豆包（办公模式）· 2026-12-14：在列的空白处按下（看板用它开始框选）
+    var onBlankPress: ((NSEvent) -> Void)?
+
     override var isFlipped: Bool { true }
     var cardViews: [MPBoardCard] { cards }
 
@@ -301,23 +310,25 @@ final class MPBoardColumn: NSView {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = doc
+        doc.onMouseDown = { [weak self] ev in self?.onBlankPress?(ev) }
         addSubview(scroll)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     func setCards(_ items: [FDFlowIssue], selected: String?, badges: [String: String] = [:],
-                  titles: [String: String] = [:]) {
+                  titles: [String: String] = [:], multi: Set<String> = []) {
         cards.forEach { $0.removeFromSuperview() }
         cards = items.map { MPBoardCard(issue: $0) }
         for c in cards {
             c.threadBadge = badges[c.issue.key]
             if let t = titles[c.issue.key], !t.isEmpty { c.displayText = t }
+            c.multiSelected = multi.contains(c.issue.key)
             doc.addSubview(c)
         }
         head.stringValue = "\(title) · \(items.count)"
         layoutCards()
-        applySelection(selected)
+        applySelection(selected, multi: multi)
     }
 
     /// 豆包（办公模式）· 2026-12-14：这个点（列坐标）下面压着哪张卡（拖动聚拢时找目标用）
@@ -327,8 +338,33 @@ final class MPBoardColumn: NSView {
         return cards.first { $0.frame.contains(q) }
     }
 
-    func applySelection(_ key: String?) {
-        for c in cards { c.setSelected(c.issue.key == key) }
+    func applySelection(_ key: String?, multi: Set<String> = []) {
+        for c in cards {
+            c.setSelected(c.issue.key == key)
+            c.multiSelected = multi.contains(c.issue.key)
+        }
+    }
+
+    /// 豆包（办公模式）· 2026-12-14：选择框（列坐标）碰到的卡；滚出可视范围的不算
+    func cards(intersecting r: NSRect) -> [MPBoardCard] {
+        let vis = r.intersection(scroll.frame)
+        guard !vis.isNull, vis.width > 0, vis.height > 0 else { return [] }
+        let q = doc.convert(vis, from: self)
+        return cards.filter { $0.frame.intersects(q) }
+    }
+
+    /// 豆包（办公模式）· 2026-12-14：列里最后一张卡下面的一点空白（列坐标）；没有空白就 nil
+    func blankPointBelowCards() -> NSPoint? {
+        let bottom = cards.map { $0.frame.maxY }.max() ?? 0
+        let y = max(bottom + 14, scroll.frame.height - 12)
+        guard y < scroll.frame.maxY - 2 else { return nil }
+        let q = doc.convert(NSPoint(x: scroll.bounds.midX, y: y), from: self)
+        guard !cards.contains(where: { $0.frame.contains(q) }) else { return nil }
+        return convert(q, from: doc)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if let h = onBlankPress { h(event) } else { super.mouseDown(with: event) }
     }
 
     private func layoutCards() {
@@ -1178,7 +1214,8 @@ final class MPTodoBoard: NSView {
     private let clockLabel = NSTextField(labelWithString: "")
     private var clockTimer: Timer?
     private let runtimeLabel = NSTextField(labelWithString: "")
-    private let hintLabel = NSTextField(labelWithString: "拖卡换列 · 停在另一张卡上 = 并成线索")
+    private let hintLabel = NSTextField(labelWithString: MPTodoBoard.hintDefault)
+    private static let hintDefault = "拖卡换列 · 拖到卡上松手 = 并成线索 · 空白处框选"
     private let columnsBox = NSView()
     private var columns: [MPBoardColumn] = []
     private let drawer = MPIssueDrawer()
@@ -1193,12 +1230,19 @@ final class MPTodoBoard: NSView {
     private var observer: NSObjectProtocol?
     private var threadObserver: NSObjectProtocol?
 
-    /// 豆包（办公模式）· 2026-12-14：拖动聚拢 —— 拖着的卡压在另一张卡上，停住别松手就并成一条线索
-    private let gatherDwell: TimeInterval = 0.5
+    /// 豆包（办公模式）· 2026-12-14：拖动聚拢 —— 拖着的卡压在另一张卡上，松手才并成一条线索
     private var hoverCard: MPBoardCard?
-    private var hoverSince: Date?
-    private var dwellTimer: Timer?
     private var dragTitle = ""
+
+    /// 豆包（办公模式）· 2026-12-14：选择框 —— 空白处拖出一个框选中多张卡，再点「并成一条线索」
+    private var multiSel: Set<String> = []
+    private struct Marquee { var start: NSPoint; var current: NSPoint; var base: Set<String> }
+    private var marquee: Marquee?
+    private let marqueeView = NSView()
+    private let selBar = NSView()
+    private let selLabel = NSTextField(labelWithString: "")
+    private let mergeBtn = MPTapButton(title: "🧵 并成一条线索")
+    private let clearSelBtn = MPTapButton(title: "取消")
 
     private let drawerW: CGFloat = 372
 
@@ -1259,6 +1303,36 @@ final class MPTodoBoard: NSView {
         ghost.layer?.shadowRadius = 10
         ghost.isHidden = true
         addSubview(ghost)
+
+        // 选择框的合并条：浮在看板底部正中，选中了才出现
+        selBar.wantsLayer = true
+        selBar.layer?.backgroundColor = MPG.pill.cgColor
+        selBar.layer?.borderWidth = 1
+        selBar.layer?.borderColor = MPG.hair.cgColor
+        selBar.layer?.cornerRadius = 19
+        selBar.layer?.shadowColor = NSColor.black.cgColor
+        selBar.layer?.shadowOpacity = 0.16
+        selBar.layer?.shadowOffset = NSSize(width: 0, height: -4)
+        selBar.layer?.shadowRadius = 12
+        selBar.isHidden = true
+        selLabel.font = MPG.font(12.5, .semibold)
+        selLabel.textColor = MPG.text
+        selLabel.lineBreakMode = .byTruncatingTail
+        mergeBtn.onTap = { [weak self] in self?.mergeSelected() }
+        clearSelBtn.onTap = { [weak self] in self?.clearMulti() }
+        selBar.addSubview(selLabel)
+        selBar.addSubview(mergeBtn)
+        selBar.addSubview(clearSelBtn)
+        addSubview(selBar)
+
+        // 拖出来的选择框
+        marqueeView.wantsLayer = true
+        marqueeView.layer?.backgroundColor = MPG.accent.withAlphaComponent(0.14).cgColor
+        marqueeView.layer?.borderWidth = 1.5
+        marqueeView.layer?.borderColor = MPG.accent.withAlphaComponent(0.85).cgColor
+        marqueeView.layer?.cornerRadius = 6
+        marqueeView.isHidden = true
+        addSubview(marqueeView)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -1268,7 +1342,6 @@ final class MPTodoBoard: NSView {
         if let threadObserver { NotificationCenter.default.removeObserver(threadObserver) }
         if let monitor { NSEvent.removeMonitor(monitor) }
         clockTimer?.invalidate()
-        dwellTimer?.invalidate()
     }
 
     /// 进页时调用：跟着流程的变化刷新
@@ -1299,6 +1372,9 @@ final class MPTodoBoard: NSView {
         clockTimer?.invalidate()
         clockTimer = nil
         endDrag()
+        endMarquee()
+        multiSel.removeAll()
+        refreshSelBar()
         inboxPanel?.removeFromSuperview(); inboxPanel = nil
         settingsPanel?.removeFromSuperview(); settingsPanel = nil
     }
@@ -1369,7 +1445,7 @@ final class MPTodoBoard: NSView {
         hintLabel.textColor = MPG.amber
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { [weak self] in
             guard let self else { return }
-            self.hintLabel.stringValue = "拖卡换列 · 停在另一张卡上 = 并成线索"
+            self.hintLabel.stringValue = MPTodoBoard.hintDefault
             self.hintLabel.textColor = MPG.text3
         }
     }
@@ -1410,6 +1486,14 @@ final class MPTodoBoard: NSView {
             p.frame = NSRect(x: max(8, (aw - pw) / 2), y: (h - ph) / 2, width: pw, height: ph)
             p.reload()
         }
+
+        // 选择框的合并条：浮在看板底部正中
+        let bw: CGFloat = 392, bh: CGFloat = 38
+        selBar.frame = NSRect(x: columnsBox.frame.minX + max(8, (columnsBox.bounds.width - bw) / 2),
+                              y: columnsBox.frame.maxY - bh - 12, width: bw, height: bh)
+        selLabel.frame = NSRect(x: 16, y: 10, width: 100, height: 18)
+        mergeBtn.frame = NSRect(x: 120, y: 5, width: 176, height: 28)
+        clearSelBtn.frame = NSRect(x: 304, y: 5, width: 72, height: 28)
     }
 
     // MARK: 数据
@@ -1417,7 +1501,7 @@ final class MPTodoBoard: NSView {
     func reload(open todos: [FDTodo]) {
         open = todos
         // 拖着的时候卡片会重建：聚拢目标作废，下一次移动事件重新认
-        if drag != nil { hoverCard = nil; hoverSince = nil }
+        if drag != nil { hoverCard = nil }
         let flow = FDTodoFlow.shared
         let th = FDTodoThreads.shared
         flow.reconcile(open: todos)
@@ -1449,10 +1533,16 @@ final class MPTodoBoard: NSView {
             } else if i == 4 {
                 items = Array(items.sorted { $0.updatedAt > $1.updatedAt }.prefix(40))
             }
-            col.setCards(items, selected: selectedKey, badges: badges, titles: titles)
+            col.setCards(items, selected: selectedKey, badges: badges, titles: titles, multi: multiSel)
+            col.onBlankPress = { [weak self] ev in self?.blankPress(ev) }
             for c in col.cardViews {
                 c.onPress = { [weak self] card, ev in self?.beginPress(card, ev) }
             }
+        }
+        // 选中的卡如果已经不在看板上了（被并进别的线索 / 勾掉了）就清掉
+        if !multiSel.isEmpty {
+            let shown = Set(columns.flatMap { $0.cardViews.map { $0.issue.key } })
+            if !multiSel.isSubset(of: shown) { multiSel.formIntersection(shown); applyMulti() }
         }
         refreshToolbar()
         refreshClock()
@@ -1478,7 +1568,7 @@ final class MPTodoBoard: NSView {
     }
 
     private func applySelection() {
-        for c in columns { c.applySelection(selectedKey) }
+        for c in columns { c.applySelection(selectedKey, multi: multiSel) }
         refreshClock()
     }
 
@@ -1486,6 +1576,13 @@ final class MPTodoBoard: NSView {
 
     private func beginPress(_ card: MPBoardCard, _ event: NSEvent) {
         endDrag()
+        endMarquee()
+        // ⌘ / Shift 点一张卡：加选或减选（不拖）
+        if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.shift) {
+            toggleMulti(card.issue.key)
+            return
+        }
+        if !multiSel.isEmpty { multiSel.removeAll(); applyMulti() }
         selectedKey = card.issue.key
         applySelection()
         drawer.show(FDTodoFlow.shared.issue(card.issue.key))
@@ -1509,8 +1606,9 @@ final class MPTodoBoard: NSView {
             }
             self.moveGhost(to: p)
             let hit = self.columns.first { $0.frame.contains(self.columnsBox.convert(p, from: self)) }
-            for c in self.columns { c.isDropTarget = (c === hit) }
             self.updateHover(p, dragging: d.key)
+            let overCard = self.hoverCard != nil
+            for c in self.columns { c.isDropTarget = (c === hit) && !overCard }
             return ev
         }
     }
@@ -1521,7 +1619,7 @@ final class MPTodoBoard: NSView {
         ghost.layer?.cornerRadius = 16
     }
 
-    // MARK: 拖动聚拢（豆包（办公模式）· 2026-12-14）
+    // MARK: 拖动聚拢（豆包（办公模式）· 2026-12-14）：松手才并
 
     /// 拖着的卡现在压在谁身上：压着自己、或压着同一条线索里的卡，都不算
     private func hoverTarget(at p: NSPoint, dragging key: String) -> MPBoardCard? {
@@ -1541,29 +1639,9 @@ final class MPTodoBoard: NSView {
         if card !== hoverCard {
             hoverCard?.mergeHot = 0
             hoverCard = card
-            hoverSince = card == nil ? nil : Date()
-            if card != nil { startDwellTimer() }
+            card?.mergeHot = 1
         }
-        ghost.stringValue = card == nil ? dragTitle : "停住别松手 · 并成一条线索"
-    }
-
-    private func startDwellTimer() {
-        guard dwellTimer == nil else { return }
-        let t = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in self?.tickDwell() }
-        RunLoop.main.add(t, forMode: .common)
-        dwellTimer = t
-    }
-
-    /// 手停着不动时事件不会再进来，靠这个定时器把聚拢进度走完
-    private func tickDwell() {
-        guard let d = drag, d.moved, let card = hoverCard, let since = hoverSince else { return }
-        let k = min(1, max(0, Date().timeIntervalSince(since) / gatherDwell))
-        card.mergeHot = CGFloat(k)
-        if k >= 1 {
-            let from = d.key, to = card.issue.key
-            endDrag()
-            gather(key: from, into: to)
-        }
+        ghost.stringValue = card == nil ? dragTitle : "松手 · 并成一条线索"
     }
 
     /// 两张卡聚拢：拖着的这张（连同它那条线索）并进目标卡所在的线索；两边都没有线索就现建一条。
@@ -1599,10 +1677,162 @@ final class MPTodoBoard: NSView {
         onChanged?()
     }
 
+    // MARK: 选择框与多条聚合（豆包（办公模式）· 2026-12-14）
+
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        guard columnsBox.frame.contains(p), inboxPanel == nil, settingsPanel == nil else {
+            super.mouseDown(with: event)
+            return
+        }
+        beginMarquee(at: p, add: MPTodoBoard.additive(event))
+    }
+
+    /// 列里的空白处按下（列和它的文档视图把事件递过来）
+    private func blankPress(_ event: NSEvent) {
+        beginMarquee(at: convert(event.locationInWindow, from: nil), add: MPTodoBoard.additive(event))
+    }
+
+    private static func additive(_ event: NSEvent) -> Bool {
+        event.modifierFlags.contains(.command) || event.modifierFlags.contains(.shift)
+    }
+
+    /// 从 p 开始拖出一个选择框；按住 ⌘ / Shift 是在已有选择上加选
+    private func beginMarquee(at p: NSPoint, add: Bool) {
+        endDrag()
+        endMarquee()
+        let base = add ? multiSel : []
+        if !add, !multiSel.isEmpty { multiSel.removeAll(); applyMulti() }
+        marquee = Marquee(start: p, current: p, base: base)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) {
+            [weak self] ev in
+            guard let self, self.marquee != nil else { return ev }
+            let q = self.convert(ev.locationInWindow, from: nil)
+            if ev.type == .leftMouseUp { self.finishMarquee(at: q); return ev }
+            self.marquee?.current = q
+            self.updateMarquee()
+            return ev
+        }
+    }
+
+    private var marqueeRect: NSRect? {
+        guard let m = marquee else { return nil }
+        return NSRect(x: min(m.start.x, m.current.x), y: min(m.start.y, m.current.y),
+                      width: abs(m.current.x - m.start.x), height: abs(m.current.y - m.start.y))
+    }
+
+    private func updateMarquee() {
+        guard let r = marqueeRect else { return }
+        marqueeView.frame = r
+        marqueeView.isHidden = r.width < 4 && r.height < 4
+        var hits = marquee?.base ?? []
+        for col in columns {
+            for c in col.cards(intersecting: col.convert(r, from: self)) { hits.insert(c.issue.key) }
+        }
+        multiSel = hits
+        applyMulti()
+    }
+
+    private func finishMarquee(at p: NSPoint) {
+        marquee?.current = p
+        let r = marqueeRect ?? .zero
+        if r.width < 5, r.height < 5 {
+            // 只点了一下空白：清掉选择
+            if marquee?.base.isEmpty ?? true { multiSel.removeAll() }
+        } else {
+            updateMarquee()
+        }
+        endMarquee()
+        applyMulti()
+    }
+
+    private func endMarquee() {
+        if marquee != nil, let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+        marquee = nil
+        marqueeView.isHidden = true
+    }
+
+    private func applyMulti() {
+        for c in columns {
+            for v in c.cardViews { v.multiSelected = multiSel.contains(v.issue.key) }
+        }
+        refreshSelBar()
+    }
+
+    private func refreshSelBar() {
+        selBar.isHidden = multiSel.isEmpty
+        guard !multiSel.isEmpty else { return }
+        selLabel.stringValue = "已选 \(multiSel.count) 张"
+        mergeBtn.alphaValue = multiSel.count >= 2 ? 1 : 0.45
+        selBar.needsLayout = true
+    }
+
+    /// ⌘ / Shift 点一张卡：加选或减选
+    private func toggleMulti(_ key: String) {
+        if multiSel.contains(key) { multiSel.remove(key) } else { multiSel.insert(key) }
+        applyMulti()
+    }
+
+    private func clearMulti() { multiSel.removeAll(); applyMulti() }
+
+    private func mergeSelected() { gatherMany(Array(multiSel)) }
+
+    /// 多条选中聚合：选中的卡连同它们各自所在的线索并成一条；每次聚合都按内容重新起名
+    func gatherMany(_ keys: [String]) {
+        let th = FDTodoThreads.shared
+        let flow = FDTodoFlow.shared
+        var order: [String: Int] = [:]
+        var n = 0
+        for col in columns {
+            for v in col.cardViews { order[v.issue.key] = n; n += 1 }
+        }
+        let ks = Array(Set(keys)).sorted {
+            (order[$0] ?? Int.max, $0) < (order[$1] ?? Int.max, $1)
+        }
+        guard ks.count >= 2 else { flashHint("至少选两张卡才能并成一条线索"); return }
+        let tids = Set(ks.compactMap { th.thread(ofKey: $0)?.id })
+        if tids.count == 1, ks.allSatisfy({ th.thread(ofKey: $0)?.id == tids.first }) {
+            flashHint("这些卡已经在同一条线索里了")
+            return
+        }
+        var ms: [FDThreadMember] = []
+        for k in ks {
+            if let t = th.thread(ofKey: k) {
+                for m in t.members where !ms.contains(where: { $0.key == m.key }) { ms.append(m) }
+            } else if let m = flow.issue(k).map({ FDThreadMember(todo: $0.todo) }) {
+                ms.append(m)
+            }
+        }
+        guard ms.count >= 2 else { return }
+        // 目标线索：选中的卡里已有的线索（成员最多的那条）；都没有就现建一条
+        let target = tids.compactMap { th.thread(id: $0) }.max { $0.members.count < $1.members.count }
+        let tid: String?
+        if let target {
+            th.merge(ms.filter { m in !target.members.contains(where: { $0.key == m.key }) }, into: target.id)
+            tid = target.id
+        } else {
+            tid = th.create(title: "", members: ms)?.id
+        }
+        multiSel.removeAll()
+        applyMulti()
+        let visible = Set(open.map { FDDone.key($0) })
+        if let tid, let rep = th.memberKeys(of: tid, visible: visible).first { selectedKey = rep }
+        reload(open: open)
+        let t = tid.flatMap { th.thread(id: $0) }
+        flashHint("已并成一条线索：\(t?.title ?? "") · \(t?.members.count ?? 0) 条待办（抽屉里可拆散）")
+        onChanged?()
+    }
+
     private func finishDrag(at p: NSPoint) {
         let d = drag
+        let target = d.flatMap { $0.moved ? hoverTarget(at: p, dragging: $0.key) : nil }
         endDrag()
         guard let d, d.moved else { return }
+        if let target {
+            // 松手在另一张卡上：并成线索（不换列）
+            gather(key: d.key, into: target.issue.key)
+            return
+        }
         let local = columnsBox.convert(p, from: self)
         guard let col = columns.first(where: { $0.frame.contains(local) }) else { return }
         drop(key: d.key, toColumn: col.index)
@@ -1612,11 +1842,8 @@ final class MPTodoBoard: NSView {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         drag = nil
-        dwellTimer?.invalidate()
-        dwellTimer = nil
         hoverCard?.mergeHot = 0
         hoverCard = nil
-        hoverSince = nil
         ghost.isHidden = true
         for c in columns { c.isDropTarget = false }
     }
@@ -1734,12 +1961,7 @@ final class MPTodoBoard: NSView {
         return nil
     }
 
-    /// 自检截图用：把某张卡的聚拢进度环点亮到 value
-    func debugHoverRing(column: Int, card: Int, value: CGFloat) {
-        guard column >= 0, column < columns.count,
-              card >= 0, card < columns[column].cardViews.count else { return }
-        columns[column].cardViews[card].mergeHot = value
-    }
+    // MARK: 自检用（选择框与松手合并 · 豆包（办公模式）· 2026-12-14）
 
     /// 拖着 key 这张卡压到某列第 card 张卡上时，认出来的聚拢目标是谁
     func debugHoverTarget(column: Int, card: Int, dragging key: String) -> String? {
@@ -1749,6 +1971,75 @@ final class MPTodoBoard: NSView {
         let c = col.cardViews[card]
         let inColumn = c.convert(NSPoint(x: c.bounds.midX, y: c.bounds.midY), to: col)
         return hoverTarget(at: convert(inColumn, from: col), dragging: key)?.issue.key
+    }
+
+    /// 看板上现在选中的卡（按列里的先后）
+    func debugMultiKeys() -> [String] {
+        columns.flatMap { $0.cardViews.map { $0.issue.key } }.filter { multiSel.contains($0) }
+    }
+    func debugSelBarText() -> String { selBar.isHidden ? "" : selLabel.stringValue + " · " + mergeBtn.title }
+    func debugGhostText() -> String { ghost.stringValue }
+    func debugToggleMulti(_ key: String) { toggleMulti(key) }
+    func debugClearMulti() { clearMulti() }
+    func debugMergeSelected() { mergeSelected() }
+    func debugEndDrag() { endDrag() }
+    func debugCardCenter(_ key: String) -> NSPoint? {
+        for col in columns {
+            if let c = col.cardViews.first(where: { $0.issue.key == key }) {
+                return c.convert(NSPoint(x: c.bounds.midX, y: c.bounds.midY), to: self)
+            }
+        }
+        return nil
+    }
+    /// 模拟在 a 按下、拖到 b（不松手，留着选择框给截图）
+    func debugMarqueePreview(from a: NSPoint, to b: NSPoint) {
+        beginMarquee(at: a, add: false)
+        marquee?.current = b
+        updateMarquee()
+    }
+    /// 模拟在 a 按下、拖到 b 松手
+    func debugMarquee(from a: NSPoint, to b: NSPoint) {
+        debugMarqueePreview(from: a, to: b)
+        finishMarquee(at: b)
+    }
+    func debugEndMarquee() { endMarquee() }
+    /// 模拟把 key 拖起来压到 target 上停 seconds 秒、不松手：返回这期间有没有被合并
+    func debugHold(key: String, over target: String, seconds: TimeInterval) -> Bool {
+        guard let p = debugCardCenter(target) else { return false }
+        drag = Drag(key: key, start: p, moved: true)
+        dragTitle = "自检"
+        ghost.isHidden = false
+        moveGhost(to: p)
+        updateHover(p, dragging: key)
+        let until = Date().addingTimeInterval(seconds)
+        while Date() < until { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        let th = FDTodoThreads.shared
+        guard let a = th.thread(ofKey: key), let b = th.thread(ofKey: target) else { return false }
+        return a.id == b.id
+    }
+    /// 留着「松手并入」的提示给截图
+    func debugHoverPill(key: String, over target: String) {
+        guard let p = debugCardCenter(target) else { return }
+        drag = Drag(key: key, start: p, moved: true)
+        dragTitle = "自检"
+        ghost.isHidden = false
+        moveGhost(to: p)
+        updateHover(p, dragging: key)
+    }
+    /// 模拟把 key 拖到 target 这张卡上松手
+    func debugRelease(key: String, over target: String) {
+        guard let p = debugCardCenter(target) else { return }
+        drag = Drag(key: key, start: p, moved: true)
+        finishDrag(at: p)
+    }
+    /// 模拟把 key 拖到某一列的空白处松手；那一列没有空白就返回 false
+    func debugReleaseBlank(key: String, column: Int) -> Bool {
+        guard column >= 0, column < columns.count,
+              let q = columns[column].blankPointBelowCards() else { return false }
+        let p = convert(q, from: columns[column])
+        drag = Drag(key: key, start: p, moved: true)
+        finishDrag(at: p)
+        return true
     }
 
     func debugToggleInbox() { toggleInbox() }
@@ -1901,11 +2192,14 @@ extension FDTodoFlowSelfTest {
         } else {
             check(false, "清单里有两条可以归成线索的待办")
         }
-        // 拖动聚拢（豆包（办公模式）· 2026-12-14）：拖着的卡停在另一张卡上，就并成一条线索
+        // 松手聚合 + 选择框（豆包（办公模式）· 2026-12-14）
         let gA = open.first { $0.text.hasPrefix("FAIL") }.map { FDDone.key($0) }
         let gB = open.first { $0.text.hasPrefix("HANG") }.map { FDDone.key($0) }
         let gC = open.first { $0.text.hasPrefix("NOISY") }.map { FDDone.key($0) }
-        if let gA, let gB, let gC {
+        let gD = open.first { $0.text.hasPrefix("BACKLOG") }.map { FDDone.key($0) }
+        let kW = open.first { $0.text.hasPrefix("写周报") }.map { FDDone.key($0) }
+        let kM = open.first { $0.text.hasPrefix("回复客户邮件") }.map { FDDone.key($0) }
+        if let gA, let gB, let gC, let gD, let kW, let kM {
             board.reload(open: open)
             let keys0 = board.debugCardKeys(inColumn: 0)
             if let ia = keys0.firstIndex(of: gA) {
@@ -1916,9 +2210,18 @@ extension FDTodoFlowSelfTest {
             } else {
                 check(false, "待办列里找得到要拖的卡")
             }
-            board.debugGather(key: gA, into: gB)
+            check(board.debugHold(key: gA, over: gB, seconds: 1.0) == false,
+                  "压住 1 秒不松手：不会自动合并")
+            check(board.debugGhostText() == "松手 · 并成一条线索",
+                  "压着的时候提示松手才并：" + board.debugGhostText())
+            board.debugHoverPill(key: gA, over: gB)
+            snap(holder, prefix + "-board-release.png")
+            check(FileManager.default.fileExists(atPath: prefix + "-board-release.png"), "松手前的提示能离屏截图")
+            board.debugEndDrag()
+            board.debugRelease(key: gA, over: gB)
             let gt = th.thread(ofKey: gA)
-            check(gt != nil && gt?.id == th.thread(ofKey: gB)?.id, "拖到一起：两张卡并成一条线索")
+            check(gt != nil && gt?.id == th.thread(ofKey: gB)?.id, "松手在另一张卡上：两张卡并成一条线索")
+            check(flow.issue(gA)?.status == .todo && flow.issue(gB)?.status == .todo, "松手在卡上：只并线索，不换列")
             check(board.debugHint().contains("已并成一条线索"), "提示写明已并成一条线索：" + board.debugHint())
             check(board.debugHasCard(gA) && !board.debugHasCard(gB), "合并显示：另一张收进代表卡里")
             check(board.debugCardText(gA) == gt?.title,
@@ -1926,20 +2229,78 @@ extension FDTodoFlowSelfTest {
             board.debugSelect(gA)
             snap(holder, prefix + "-board-gather.png")
             check(FileManager.default.fileExists(atPath: prefix + "-board-gather.png"), "聚拢后的看板能离屏截图")
-            board.debugHoverRing(column: 0, card: 0, value: 0.6)
-            snap(holder, prefix + "-board-gather-ring.png")
-            board.debugHoverRing(column: 0, card: 0, value: 0)
             let seq1 = gt?.nameSeq ?? 0
             board.debugGather(key: gC, into: gA)
             let gt2 = th.thread(ofKey: gC)
-            check(gt2?.id == gt?.id && gt2?.members.count == 3, "再拖一张进来：并进同一条线索")
+            check(gt2?.id == gt?.id && gt2?.members.count == 3, "再并一张进来：并进同一条线索")
             check((gt2?.nameSeq ?? 0) == seq1 + 1, "每次聚合都重新起一次名")
             check(gt2?.title == FDThreadNaming.local(gt2?.members ?? []),
                   "新名字按三条的内容重新生成：「\(gt2?.title ?? "")」")
             board.debugGather(key: gC, into: gA)
             check(th.count() == 1 && board.debugHint().contains("已经在同一条线索里"),
                   "同一条线索里的两张卡再聚拢：不动")
-            th.dissolve(id: gt?.id ?? "")
+            check(board.debugReleaseBlank(key: gD, column: 1) && flow.issue(gD)?.status == .inProgress,
+                  "松手在空白处：换列改状态")
+            check(board.debugReleaseBlank(key: gD, column: 0) && flow.issue(gD)?.status == .todo,
+                  "再松回待办列的空白处：回到待办")
+
+            // 选择框：框住两张相邻的卡（线索的代表卡 + 一条还没归类的）→ 点「并成一条线索」
+            check(board.debugMultiKeys().isEmpty && board.debugSelBarText().isEmpty, "没选的时候不出现合并条")
+            if let pA = board.debugCardCenter(gA), let pD = board.debugCardCenter(gD) {
+                board.debugMarqueePreview(from: NSPoint(x: pA.x - 6, y: pA.y - 6),
+                                         to: NSPoint(x: pD.x + 6, y: pD.y + 6))
+                check(board.debugMultiKeys() == [gA, gD],
+                      "选择框圈住两张卡：" + board.debugMultiKeys().joined(separator: ","))
+                check(board.debugSelBarText().contains("已选 2 张") && board.debugSelBarText().contains("并成一条线索"),
+                      "底部出现合并条：" + board.debugSelBarText())
+                snap(holder, prefix + "-board-select.png")
+                check(FileManager.default.fileExists(atPath: prefix + "-board-select.png"), "选择框能离屏截图")
+                board.debugEndMarquee()
+                let seq0 = th.thread(ofKey: gA)?.nameSeq ?? 0
+                board.debugMergeSelected()
+                let st = th.thread(ofKey: gD)
+                check(st != nil && st?.id == th.thread(ofKey: gA)?.id && st?.members.count == 4 && th.count() == 1,
+                      "点「并成一条线索」：选中的两张（连同各自的线索）并成一条线索")
+                check((st?.nameSeq ?? 0) == seq0 + 1 && st?.title == FDThreadNaming.local(st?.members ?? []),
+                      "合并后重新起名：「\(st?.title ?? "")」")
+                check(board.debugMultiKeys().isEmpty && board.debugSelBarText().isEmpty, "合并后选择清空")
+                check(board.debugCardText(gA) == st?.title, "代表卡换成线索的新名字")
+                snap(holder, prefix + "-board-select-merged.png")
+            } else {
+                check(false, "待办列里找得到要框选的卡")
+            }
+            board.debugToggleMulti(gA)
+            check(board.debugMultiKeys() == [gA], "⌘ 点一张：选中")
+            board.debugMergeSelected()
+            check(th.count() == 1 && board.debugHint().contains("至少选两张"), "只选一张点合并：不动，只提示")
+            board.debugToggleMulti(gA)
+            check(board.debugMultiKeys().isEmpty, "再点一次：取消选中")
+            // 两条线索并成一条：先点选两条没归类的并成一条新线索，再和上面那条并
+            board.debugToggleMulti(kW)
+            board.debugToggleMulti(kM)
+            board.debugMergeSelected()
+            let t2 = th.thread(ofKey: kW)
+            check(th.count() == 2 && t2?.members.count == 2, "点选两条没归类的：并成一条新线索")
+            board.debugToggleMulti(gA)
+            board.debugToggleMulti(kW)
+            let seq2 = th.thread(ofKey: gA)?.nameSeq ?? 0
+            board.debugMergeSelected()
+            let big = th.thread(ofKey: gA)
+            check(th.count() == 1 && big?.members.count == 6, "点选跨线索的两张：并成一条线索（6 条待办）")
+            check((big?.nameSeq ?? 0) == seq2 + 1 && big?.title == FDThreadNaming.local(big?.members ?? []),
+                  "合并后按全部内容重新起名：「\(big?.title ?? "")」")
+            board.debugToggleCollapse()
+            board.debugToggleMulti(gA)
+            board.debugToggleMulti(gB)
+            board.debugMergeSelected()
+            check(th.count() == 1 && board.debugHint().contains("已经在同一条线索里"),
+                  "同一条线索里的两张卡再合并：不动")
+            board.debugClearMulti()
+            board.debugToggleCollapse()
+            board.debugToggleMulti(gA)
+            board.debugMarquee(from: NSPoint(x: 5, y: 5), to: NSPoint(x: 6, y: 6))
+            check(board.debugMultiKeys().isEmpty, "点一下空白：清掉选择")
+            th.dissolve(id: big?.id ?? "")
             board.reload(open: open)
             check(board.debugCardText(gB) == open.first { FDDone.key($0) == gB }?.text,
                   "拆散后卡片恢复成待办原文")
