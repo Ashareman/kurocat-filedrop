@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# 豆包（办公模式）· 2026-12-14：KuroCat 自检全量回归。
+#   用法：bash scripts/regress.sh [二进制，默认 /tmp/kc_dev_bin]
+# 规矩（2026-12-14 18:01 的事故就是没守这两条）：
+#   1) 环境变量用 export 导出 —— 写成 "<二进制> env VAR=… --flag" 会让环境变量变成命令行参数、不生效，自检就会跑在真实状态上；
+#   2) 每个自检用各自全新的临时目录 —— 共用一个目录时，上一个自检留下的文件会被下一个扫到。
+# 每个自检入口自己会核对环境变量（main.swift 里的 requireSandbox / requireTempState / requireTempFiles / requireClipSandbox），
+# 没指向临时目录会直接拒绝运行（exit 2）。跑完再核对一遍 ~/.filedrop 里的真实状态文件没被动过。
+# 只在 macOS 上用（自检是 Swift / AppKit；script -q /dev/null 是 macOS 的写法）。
+set -u
+BIN="${1:-/tmp/kc_dev_bin}"
+[ -x "$BIN" ] || { echo "找不到可执行文件：$BIN（先跑 ./build.sh，或用快速开发版）"; exit 2; }
+S="$HOME/.filedrop"
+snap() { cksum "$S"/todo-flow.json "$S"/lark.json "$S"/todo-threads.json "$S"/done.jsonl "$S"/alias.json \
+                "$S"/ai-skills.json "$S"/archive.jsonl "$S"/clip-history.jsonl "$S"/todo-conclusions.jsonl \
+                "$S"/todo-timers.json 2>/dev/null | md5; }
+B0="$(snap)"
+fail=0
+
+# one <名字> [额外环境变量…] -- <传给二进制的参数…>；参数里的 @D 会换成这次新建的临时目录
+one() {
+  n="$1"; shift; envs=(); while [ "$1" != "--" ]; do envs+=("$1"); shift; done; shift
+  D="$(mktemp -d "$HOME/.kc_reg.$n.XXXXXX")"; mkdir -p "$D/state" "$D/vault" "$D/shots"
+  export FILEDROP_VAULT="$D/vault" FILEDROP_STATE="$D/state" KUROCAT_LARK_STATE="$D/state/lark.json" \
+         FILEDROP_CLIP_HISTORY="$D/state/clip-history.jsonl"
+  for kv in "${envs[@]}"; do export "${kv//@D/$D}"; done
+  args=(); for a in "$@"; do args+=("${a//@D/$D}"); done
+  script -q /dev/null "$BIN" "${args[@]}" > "$D/out" 2>&1; rc=$?
+  for kv in "${envs[@]}"; do unset "${kv%%=*}"; done
+  [ "$rc" -eq 0 ] || fail=1
+  echo "== $n exit=$rc | ✓ $(grep -c '✓' "$D/out") ✗ $(grep -c '✗' "$D/out") | $(tail -1 "$D/out" | cut -c1-80) | $D"
+}
+
+one todo      -- --todo-test "@D/shots/todo"
+one flow      -- --todo-flow-test "@D/shots/flow"
+one clipimage -- --clip-image-test "@D/shots"
+one threads   -- --threads-test
+one larkinbox -- --lark-inbox-test
+one larkclues -- --lark-clues-test
+one filing    "FILEDROP_ARCHIVE_FILE=@D/state/archive.jsonl" "FILEDROP_ALIAS_FILE=@D/state/alias.json" -- --filing-test
+one skills    "FILEDROP_SKILLS=@D/state/skills.json" -- --skills-test
+one watch     -- --watch-test
+
+B1="$(snap)"
+if [ "$B0" = "$B1" ]; then echo "真实状态文件未被触碰 ✓"; else echo "!!! 真实状态文件变了"; fail=1; fi
+exit $fail
