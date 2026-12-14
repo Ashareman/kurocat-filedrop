@@ -5,6 +5,19 @@
 
 最后更新：2026-12-14（当前最新线上版本：`v1.7.3`）
 
+## 2026-12-14 · 设置里给每个用到 AI 的功能留一条「技能」：缺了自动整理生成，攒够纠正自动优化
+
+- 豆包（办公模式）：用户要求「所有应用到AI的功能 接口都要在设置里预留skill 去规范AI的操作，如果没有的话 就自动 整理生成skill 记忆，并逐步优化。」并重申「如果通过代码无法很好的实现的 都可以通过AI 来做。」
+- **七条技能**（新增 `Sources/FDAISkills.swift`，已登记 `build.sh`）：每个用到模型的功能一条 —— `filing.classify` 文件归宿复核、`filing.tag` 文件标签、`thread.naming` 线索起名、`kb.answer` 知识库问答、`lark.absorb` 飞书消息吸收、`lark.faq` FAQ 反哺、`lark.role` 岗位识别与建议。每条带用途、输入、输出、内置规则和「必留关键词」；状态存在 `~/.filedrop/ai-skills.json`（纯 Foundation，Windows 端同样能读写）。
+- **注入**（`FDLLM.swift` / `FDThreadNaming.swift` / `MindPalace.swift` / `main.swift` / `FDLarkAbsorb.swift` / `FDLarkRole.swift` 改）：七个调用点原来写死的「要求 / 规则」段换成 `操作规范（必须遵守）：<这条技能>`；输出 JSON 格式、类别 / 客户目录 / kind 枚举这类硬约束留在代码里，不交给技能。
+- **缺了自动整理生成**：启动时 `FDAISkills.bootstrap()`，缺的技能在后台让模型整理一份，过「必留关键词」校验才落盘，否则退回内置规则；退出时 `flush()`。设置里可关掉自动生成。
+- **逐步优化**：你在应用里改掉模型的结果会记成一次纠正 —— 线索改名（AI 起的名被你改掉，成员 ≥ 2）、文件归宿（模型判的类别 / 目录被你改掉，单文件手动路径与批量提交都算）、忽略模型挑中的飞书吸收条目、岗位画像字段被你改写；解析失败记一次失败，每次调用记一次。默认攒够 3 条纠正（可选 2 / 3 / 5 / 8）自动让模型按纠正重写规范，保留上一版可回退；手动改过的规范自动锁定，自动优化不再动它。
+- **设置里的「AI 技能」页签**（`Sources/OverlayWindow.swift` 改；新增 `Sources/AISkillWindow.swift`）：第四个页签 —— 自动生成 / 自动优化开关与门槛下拉、七条技能各一行（状态、启用开关、「编辑…」）、模型状态与「补齐缺失的规范」；底栏换成「打开技能文件」「✨ 全部按纠正优化」。编辑窗口 600×600：用途 / 输入 / 输出、可编辑的规范、最近 8 条纠正、锁定开关、「恢复内置 / 回退上一版 / 清空纠正样例 / ✨ 让 AI 按纠正优化 / 保存（记为手动改）/ 关闭」。
+- **入口**：`KuroCat --skills`（列出每条技能与状态）、`--skills-generate`（缺的补上）、`--skills-optimize [id]`（按纠正优化）、`--skills-test`（离线自检，配 `FILEDROP_SKILLS`）、`--skills-ui-shot`（设置页签与编辑窗口离屏截图）。
+- 自检：48 个源文件类型检查、`./build.sh`（exit 0，二进制 sha256 `d32a97c7…`）；`--skills-test` 58 项、`--threads-test` 68 项、`--todo-flow-test` 99 项、`--todo-test` 38 项、`--lark-inbox-test`、`--lark-clues-test` 29 项、`--filing-test` 27 项、仓库 `check-rig.sh`（582 cases match）/ `check-skins.sh` / `check-eye-closure.sh` 全过；设置页签与编辑窗口离屏截图看过。真实数据：替换并重启 `~/Applications/KuroCat-FileDrop.app`（上一版备份 `~/Library/Application Support/KuroCat/backup/KuroCat-FileDrop-20261214-skills-before.app`）后，`~/.filedrop/ai-skills.json` 首次生成 —— 7 条里 6 条由模型整理，`filing.tag` 退回内置 v1。
+- 过程中修掉的问题：编辑窗口两个文本框里的文字跑到框外（滚动视图误用了根坐标而不是底板自己的原点），已修；六个按钮原来挤在同一排、输入 / 输出说明被裁，已改成两排并加高。
+- 未做 / 待定：只在离屏截图和自检里验收，没有在真实窗口里点过设置页签与编辑窗口；技能只管软规则、硬约束留代码、手动改过即锁定、默认攒 3 条纠正、纠正样例存本地并在优化时发给所配置的模型服务、归位页事后拖改不计入纠正 —— 都是我定的口径，用户没有给细则；`filing.tag` 退回内置的原因没有追（模型没返回、没过校验或与内置相同都有可能）；规范正文与纠正样例只发给 `~/.filedrop/llm.json` 里配置的模型服务；Windows / Linux 端未移植。
+
 ## 2026-12-14 · 看板拖动聚拢自动合并，线索每次聚合都按内容重新起名（AI 起名）
 
 - 豆包（办公模式）：用户要求「我希望在看板页面拖动线索相互聚拢就会自动合并。基于代办的内容，需要帮我给这个代办自动生成一个新的代办名称，每次聚合都重新生成一次。如果通过代码无法很好的实现的，都可以通过 AI 来做。」

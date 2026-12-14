@@ -26,6 +26,7 @@ enum FDLarkAbsorb {
         var title = ""
         var summary = ""
         var kind = ""
+        var by = ""                   // llm | rule：这条是模型挑的，还是规则兜底挑的
         var status = "pending"        // pending | accepted | ignored
         var notePath = ""
         var addedAt = ""
@@ -43,6 +44,7 @@ enum FDLarkAbsorb {
             title = FDLark.str(dict["title"]) ?? ""
             summary = FDLark.str(dict["summary"]) ?? ""
             kind = FDLark.str(dict["kind"]) ?? ""
+            by = FDLark.str(dict["by"]) ?? ""
             status = FDLark.str(dict["status"]) ?? "pending"
             notePath = FDLark.str(dict["note_path"]) ?? ""
             addedAt = FDLark.str(dict["added_at"]) ?? ""
@@ -50,7 +52,7 @@ enum FDLarkAbsorb {
 
         var dict: [String: Any] {
             ["id": id, "chat": chat, "chat_id": chatID, "sender": sender, "time": time,
-             "link": link, "text": text, "title": title, "summary": summary, "kind": kind,
+             "link": link, "text": text, "title": title, "summary": summary, "kind": kind, "by": by,
              "status": status, "note_path": notePath, "added_at": addedAt]
         }
     }
@@ -179,7 +181,9 @@ enum FDLarkAbsorb {
         }
         raw.sort { (FDLark.str($0.msg["create_time"]) ?? "") > (FDLark.str($1.msg["create_time"]) ?? "") }
         let cand = Array(raw.prefix(40))
-        let picks = llmPick(cand) ?? rulePick(cand)
+        let llm = llmPick(cand)
+        let picks = llm ?? rulePick(cand)
+        let by = llm != nil ? "llm" : "rule"
 
         var items = load()
         let now = FDLark.isoNow()
@@ -197,6 +201,7 @@ enum FDLarkAbsorb {
             it.title = p.title
             it.summary = p.summary
             it.kind = p.kind
+            it.by = by
             it.addedAt = now
             guard !it.id.isEmpty else { continue }
             items.append(it)
@@ -238,19 +243,29 @@ enum FDLarkAbsorb {
         let prompt = """
         你在帮一位工程师维护个人知识库。下面是他所在飞书群里最近的消息，挑出值得沉淀成知识库条目的那些。
 
-        值得收的：技术结论、排查经验、流程规范、工具用法、客户或项目的关键信息、别人回答过的问题。
-        不值得收的：闲聊、通知、表情、纯催办、没有任何信息量的回复。
+        操作规范（必须遵守）：
+        \(FDAISkills.block(FDAISkillID.larkAbsorb))
 
         消息：
         \(lines)
 
-        最多挑 8 条；一条都不值得就返回空数组。只输出 JSON，不要解释：
+        只输出 JSON，不要解释：
         {"picks":[{"i":编号,"title":"不超过14字的主题","summary":"不超过80字，说清结论或要点","kind":"问题排查|技术结论|流程规范|客户信息|项目进展|其他"}]}
         """
-        guard let text = FDLLM.ask(prompt, timeout: 60),
-              let d = FDLLM.extractJSON(text),
+        guard let text = FDLLM.ask(prompt, timeout: 60) else {
+            FDAISkills.noteCall(FDAISkillID.larkAbsorb, ok: false)
+            return nil
+        }
+        guard let d = FDLLM.extractJSON(text),
               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-              let arr = o["picks"] as? [[String: Any]] else { return nil }
+              let arr = o["picks"] as? [[String: Any]] else {
+            FDAISkills.noteCall(FDAISkillID.larkAbsorb, ok: false)
+            FDAISkills.noteFailure(FDAISkillID.larkAbsorb,
+                                   input: cand.prefix(3).map { $0.text }.joined(separator: " / "),
+                                   output: text, why: "不是 JSON")
+            return nil
+        }
+        FDAISkills.noteCall(FDAISkillID.larkAbsorb, ok: true)
         let out: [Pick] = arr.prefix(8).compactMap { x in
             guard let i = (x["i"] as? NSNumber)?.intValue ?? Int(FDLark.str(x["i"]) ?? "") else { return nil }
             var p = Pick()
@@ -299,6 +314,12 @@ enum FDLarkAbsorb {
         guard let i = items.firstIndex(where: { $0.id == item.id }) else { return }
         items[i].status = "ignored"
         save(items)
+        // 豆包（办公模式）· 2026-12-14：模型挑的条目被你忽略 = 一次纠正，记进「飞书消息吸收」技能
+        if items[i].by == "llm" {
+            FDAISkills.noteCorrection(FDAISkillID.larkAbsorb, input: items[i].text,
+                                      ai: "\(items[i].title)｜\(items[i].summary)",
+                                      user: "（你忽略了这条：不值得收）")
+        }
     }
 
     @discardableResult
@@ -576,11 +597,8 @@ enum FDLarkFAQ {
         let prompt = """
         你在帮一位工程师把个人知识库整理成可以交给公司的 FAQ。
 
-        要求：
-        - 每条问答只写素材里有的内容，不许编造；素材里没有依据的问题不要出
-        - 问题写成同事会问的样子（一句完整的话），答案 2–4 句，直接给结论和做法
-        - 涉及具体客户名、序列号、未公开项目的信息不要写进去，改成通用说法
-        - 最多 12 条，按对同事的价值从高到低排
+        操作规范（必须遵守）：
+        \(FDAISkills.block(FDAISkillID.larkFAQ))
 
         素材：
         \(String(mat.prefix(12000)))
@@ -588,10 +606,19 @@ enum FDLarkFAQ {
         只输出 JSON，不要解释：
         {"faqs":[{"q":"问题","a":"答案","source":"依据的笔记标题或群名","tags":["标签1","标签2"]}]}
         """
-        guard let text = FDLLM.ask(prompt, timeout: 90),
-              let d = FDLLM.extractJSON(text),
+        guard let text = FDLLM.ask(prompt, timeout: 90) else {
+            FDAISkills.noteCall(FDAISkillID.larkFAQ, ok: false)
+            return nil
+        }
+        guard let d = FDLLM.extractJSON(text),
               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-              let arr = o["faqs"] as? [[String: Any]] else { return nil }
+              let arr = o["faqs"] as? [[String: Any]] else {
+            FDAISkills.noteCall(FDAISkillID.larkFAQ, ok: false)
+            FDAISkills.noteFailure(FDAISkillID.larkFAQ, input: notes.first?.title ?? "",
+                                   output: text, why: "不是 JSON")
+            return nil
+        }
+        FDAISkills.noteCall(FDAISkillID.larkFAQ, ok: true)
         let out: [Entry] = arr.compactMap { x in
             var e = Entry()
             e.q = (FDLark.str(x["q"]) ?? "").lkTrim

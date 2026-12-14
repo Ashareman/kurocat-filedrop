@@ -712,18 +712,27 @@ final class FDTodoThreads {
     func rename(id: String, title: String) {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
+        var fb: (String, String, String)?
         lock.lock()
         ensureLocked()
         if let i = threads.firstIndex(where: { $0.id == id }) {
+            let old = threads[i].title
+            let by = threads[i].titleBy
             threads[i].title = t
             threads[i].titleBy = "manual"
             threads[i].titleManual = true
             threads[i].nameSeq += 1          // 模型那边在途的名字作废
             threads[i].updatedAt = Date()
             saveLocked()
+            // 豆包（办公模式）· 2026-12-14：模型起的名字被你改掉 = 一次纠正，记进「线索起名」技能
+            if by == "ai", old != t, threads[i].members.count >= 2 {
+                let input = threads[i].members.prefix(3).map { String($0.text.prefix(60)) }.joined(separator: " / ")
+                fb = (input, old, t)
+            }
         }
         lock.unlock()
         post()
+        if let fb { FDAISkills.noteCorrection(FDAISkillID.threadNaming, input: fb.0, ai: fb.1, user: fb.2) }
     }
 
     /// 手动改补充说明：改过之后不再被自动生成的覆盖

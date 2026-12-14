@@ -187,11 +187,14 @@ enum FDThreadNaming {
         let down = Date() < downUntil
         lock.unlock()
         if !down, FDLLM.available {
-            if let raw = FDLLM.ask(prompt(j.members, notes: j.notes), timeout: 14) {
-                result = clean(raw)
-                if result == nil { failed = true }
-            } else {
-                failed = true
+            let raw = FDLLM.ask(prompt(j.members, notes: j.notes), timeout: 14)
+            result = raw.flatMap { clean($0) }
+            failed = result == nil
+            FDAISkills.noteCall(FDAISkillID.threadNaming, ok: result != nil)
+            if failed, let raw {
+                FDAISkills.noteFailure(FDAISkillID.threadNaming,
+                                       input: j.members.prefix(3).map { $0.text }.joined(separator: " / "),
+                                       output: raw, why: "不像名字")
             }
         }
         lock.lock()
@@ -223,11 +226,8 @@ enum FDThreadNaming {
         return """
         你是待办整理助手。下面是同一个人的同一件事上的几条消息或待办，请给这件事起一个名字，方便在看板上一眼认出来。
 
-        要求：
-        - 只输出名字本身，一行，不超过 12 个字
-        - 说清「什么东西 + 怎么了」，有型号或模块名就带上
-        - 不要客套话，不要「待办」「事项」「问题」「事情」「处理」这类泛词
-        - 不要引号、书名号、括号、句号、冒号
+        操作规范（必须遵守）：
+        \(FDAISkills.block(FDAISkillID.threadNaming))
 
         内容：
         \(lines.joined(separator: "\n"))

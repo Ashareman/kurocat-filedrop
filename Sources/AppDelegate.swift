@@ -99,6 +99,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         if resolveDuplicateRunningCopies() { return }
+        // 豆包（办公模式）· 2026-12-14：缺的 AI 技能规范在后台补齐（有模型就让它整理成规范）
+        FDAISkills.bootstrap()
 
         overlayWindow = OverlayWindow()
         overlayWindow.orderFrontRegardless()
@@ -626,6 +628,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // 豆包（办公模式）· 2026-12-14：把还在内存里攒着的调用次数落盘
+        FDAISkills.flush()
         outsideClickMonitors.forEach(NSEvent.removeMonitor)
         outsideClickMonitors.removeAll()
         let dnc = DistributedNotificationCenter.default()

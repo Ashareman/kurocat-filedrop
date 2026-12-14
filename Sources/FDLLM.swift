@@ -160,12 +160,14 @@ enum FDLLM {
         let prompt = """
         你是文件归档助手。根据文件名和正文片段判断归属。
 
+        操作规范（必须遵守）：
+        \(FDAISkills.block(FDAISkillID.filingClassify))
+
         类别只能从这些里选：客户资料、公司资料、个人隐私资料、学习资料、紧急资料。
         客户目录候选（仅当类别是客户资料时用）：\(clients.joined(separator: "、"))
 
         若类别是客户资料，target 必须从上面的客户目录里原样选一个。
         其他类别的 target 只能从这些里选，不许自创：\(allowed.joined(separator: "、"))
-        拿不准就填 high/mid/low 里最低的那个，不要把不确定装成确定。
 
         规则引擎的初步判断：\(hint)
         \(lark.isEmpty ? "" : "\n" + lark + "\n")
@@ -229,6 +231,7 @@ enum FDLLM {
                              reason: (o["reason"] as? String) ?? "")
         }.resume()
         _ = sem.wait(timeout: .now() + 15)
+        FDAISkills.noteCall(FDAISkillID.filingClassify, ok: result != nil)
         return result
     }
 
@@ -241,12 +244,10 @@ enum FDLLM {
         let prompt = """
         你是文件标签助手。给这个文件起 2–5 个标签，方便以后靠标签找回它。
 
-        要求：
-        - 标签要短（2–8 个字），是主题 / 型号 / 场景 / 用途这类能区分文件的词
-        - 优先复用「已有标签」里合适的；确实没有合适的才自创新标签
-        - 不要输出「客户资料 / 公司资料 / 个人隐私资料 / 学习资料 / 紧急资料」这类归档类别
-        - 不要输出「文件 / 资料 / 文档 / 报告 / 记录 / 附件」这类泛词，也不要照抄文件名
-        - 这个文件已经有人工标签：\(userTags.isEmpty ? "（无）" : userTags.joined(separator: "、"))，不要重复
+        操作规范（必须遵守）：
+        \(FDAISkills.block(FDAISkillID.filingTag))
+
+        这个文件已经有人工标签：\(userTags.isEmpty ? "（无）" : userTags.joined(separator: "、"))
 
         已有标签（常用的在前）：\(vocab.isEmpty ? "（还没有）" : vocab.joined(separator: "、"))
         规则引擎的候选：\(candidates.isEmpty ? "（无）" : candidates.joined(separator: "、"))
@@ -258,10 +259,18 @@ enum FDLLM {
         只输出一个 JSON，不要任何解释文字：
         {"tags":["标签1","标签2"]}
         """
-        guard let text = ask(prompt, timeout: 16) else { return nil }
+        guard let text = ask(prompt, timeout: 16) else {
+            FDAISkills.noteCall(FDAISkillID.filingTag, ok: false)
+            return nil
+        }
         guard let inner = extractJSON(text),
               let o = try? JSONSerialization.jsonObject(with: inner) as? [String: Any],
-              let arr = o["tags"] as? [String] else { return nil }
+              let arr = o["tags"] as? [String] else {
+            FDAISkills.noteCall(FDAISkillID.filingTag, ok: false)
+            FDAISkills.noteFailure(FDAISkillID.filingTag, input: fileName, output: text, why: "不是 JSON")
+            return nil
+        }
+        FDAISkills.noteCall(FDAISkillID.filingTag, ok: true)
         let base = (fileName as NSString).deletingPathExtension.lowercased()
         var out: [String] = []
         for raw in arr {

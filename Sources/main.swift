@@ -210,6 +210,60 @@ if CommandLine.arguments.contains("--todo-flow") {
     exit(0)
 }
 
+// 豆包（办公模式）· 2026-12-14：AI 技能（每个用到模型的功能一条规范，缺了自动整理生成，攒够纠正就优化）
+//   KuroCat --skills                 列出每条技能与状态
+//   KuroCat --skills-generate        缺的补上（模型可用时让模型整理）
+//   KuroCat --skills-optimize [id]   按记住的纠正优化（不给 id 就全部）
+//   KuroCat --skills-test            离线自检（配合 FILEDROP_SKILLS 指向临时文件）
+if CommandLine.arguments.contains("--skills-test") {
+    _ = NSApplication.shared
+    exit(FDAISkillsSelfTest.run() ? 0 : 1)
+}
+// 豆包（办公模式）· 2026-12-14：AI 技能界面离屏截图（配合 FILEDROP_SKILLS 指向临时文件，不动真实数据）
+//   FILEDROP_SKILLS=<临时>/ai-skills.json KuroCat --skills-ui-shot <截图前缀>
+if let idx = CommandLine.arguments.firstIndex(of: "--skills-ui-shot"),
+   idx + 1 < CommandLine.arguments.count {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    exit(AISkillUIShot.run(prefix: CommandLine.arguments[idx + 1]) ? 0 : 1)
+}
+if CommandLine.arguments.contains("--skills-generate") {
+    _ = NSApplication.shared
+    let made = FDAISkills.bootstrap(wait: true)
+    for id in made {
+        print("[\(FDAISkills.originLabel(FDAISkills.skill(id)?.origin ?? ""))] \(FDAISkills.spec(id)?.title ?? id)")
+    }
+    print(made.isEmpty ? "每条技能都齐了" : "补了 \(made.count) 条")
+    exit(0)
+}
+if let i = CommandLine.arguments.firstIndex(of: "--skills-optimize") {
+    _ = NSApplication.shared
+    var ids = FDAISkills.specs.map { $0.id }
+    if i + 1 < CommandLine.arguments.count, !CommandLine.arguments[i + 1].hasPrefix("--") {
+        ids = [CommandLine.arguments[i + 1]]
+    }
+    var n = 0
+    for id in ids where FDAISkills.optimize(id, manual: true, wait: true) { n += 1 }
+    print("优化了 \(n) 条技能")
+    exit(0)
+}
+if CommandLine.arguments.contains("--skills") {
+    _ = NSApplication.shared
+    let o = FDAISkills.options()
+    print("自动生成：\(o.autoGenerate ? "开" : "关") · 自动优化：\(o.autoOptimize ? "开" : "关") · 攒 \(o.threshold) 条纠正就优化")
+    for (spec, s) in FDAISkills.list() {
+        guard let s else {
+            print("[\(spec.id)] \(spec.title) —— 还没建档")
+            continue
+        }
+        let lock = s.locked ? " · 已锁定" : ""
+        print("[\(spec.id)] \(spec.title) · \(FDAISkills.originLabel(s.origin)) v\(s.version)\(s.enabled ? "" : " · 已停用")\(lock)")
+        print("    \(spec.place)；调用 \(s.stats.calls) 次，失败 \(s.stats.fails)，纠正 \(s.stats.corrections)，历史 \(s.history.count) 版")
+        print("    " + s.text.replacingOccurrences(of: "\n", with: " / "))
+    }
+    exit(0)
+}
+
 // 豆包（办公模式）· 2026-12-14：线索（把同一件事的几条待办归到一起）
 //   KuroCat --threads            列出每条线索
 //   KuroCat --threads-test       离线自检（配合 KUROCAT_LARK_STATE / FILEDROP_STATE 指向临时目录）
@@ -623,12 +677,15 @@ if let idx = CommandLine.arguments.firstIndex(of: "--answer"),
     let prompt = """
     你在帮用户查他自己的知识库。只根据下面给出的笔记片段回答，不许编造。
     \(FDProfile.stylePrompt().isEmpty ? "" : "\n" + FDProfile.stylePrompt() + "\n")
-    要求：中文，3–5 条要点，每条一句话；末尾用 [[笔记标题]] 标来源；没写的就说「笔记里没写到」。
+    操作规范（必须遵守）：
+    \(FDAISkills.block(FDAISkillID.kbAnswer))
     问题：\(q)
     片段：
     \(refs)
     """
-    if let a = FDLLM.ask(prompt) { print(a) } else { print("模型不可用") }
+    let a = FDLLM.ask(prompt)
+    FDAISkills.noteCall(FDAISkillID.kbAnswer, ok: a != nil)
+    if let a { print(a) } else { print("模型不可用") }
     exit(0)
 }
 

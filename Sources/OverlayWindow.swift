@@ -1555,7 +1555,7 @@ private enum DressingPalette {
     static let footer = NSColor(calibratedRed: 0.702, green: 0.651, blue: 0.608, alpha: 1)       // #B3A69B
 }
 
-private final class FlippedView: NSView {
+final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
@@ -1813,7 +1813,7 @@ final class DressingRoomWindowController: NSWindowController {
 
 // MARK: - Unified KuroCat Settings & Batch Skin Manager (Minimal Pure-White Operate UI, Vector-Only)
 
-private enum KuroUITheme {
+enum KuroUITheme {
     private static func adaptive(light: NSColor, dark: NSColor) -> NSColor {
         NSColor(name: nil) { appearance in
             let match = appearance.bestMatch(from: [.darkAqua, .aqua])
@@ -1887,7 +1887,7 @@ private enum KuroUITheme {
     )
 }
 
-private final class SettingsCardView: NSView {
+final class SettingsCardView: NSView {
     var fillColor: NSColor = KuroUITheme.cardBg
     var strokeColor: NSColor = KuroUITheme.border
     var cornerRadius: CGFloat = 10
@@ -1904,7 +1904,7 @@ private final class SettingsCardView: NSView {
     }
 }
 
-private final class KuroBadgePillView: NSView {
+final class KuroBadgePillView: NSView {
     private let text: String
     private let bg: NSColor
     private let fg: NSColor
@@ -1928,7 +1928,7 @@ private final class KuroBadgePillView: NSView {
     }
 }
 
-private final class KuroThemedButton: NSButton {
+final class KuroThemedButton: NSButton {
     enum Variant { case primary, secondary, danger, dangerSolid }
 
     var variant: Variant = .secondary { didSet { needsDisplay = true } }
@@ -1986,7 +1986,7 @@ private final class KuroThemedButton: NSButton {
 }
 
 /// Minimal monochrome vector toggle switch (zero bitmap overhead).
-private final class KuroSwitchControl: NSControl {
+final class KuroSwitchControl: NSControl {
     var isOn: Bool = false { didSet { needsDisplay = true } }
     override var isEnabled: Bool { didSet { needsDisplay = true } }
     override var isFlipped: Bool { true }
@@ -2025,7 +2025,7 @@ private final class KuroSwitchControl: NSControl {
     }
 }
 
-private final class KuroTabBarView: NSView {
+final class KuroTabBarView: NSView {
     var titles: [String] = [] { didSet { needsDisplay = true } }
     var selectedIndex: Int = 0 { didSet { needsDisplay = true } }
     var onSelect: ((Int) -> Void)?
@@ -2108,9 +2108,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     private var hotkeyRecording: FDHotkeyAction?
     private var hotkeyMonitor: Any?
+    /// 豆包（办公模式）· 2026-12-14：AI 技能编辑窗口、页签里的提示行、变更监听
+    private var skillWindow: AISkillWindowController?
+    private var skillHintLabel: NSTextField?
+    private var skillsObserver: NSObjectProtocol?
     private var liquidGlassSwitch: KuroSwitchControl?
 
-    private var activeTab: Int = 0
+    var activeTab: Int = 0
     private var skinPopup: NSPopUpButton?
     private var skinsDirLabel: NSTextField?
     private var resetSkinsDirBtn: KuroThemedButton?
@@ -2171,10 +2175,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: win)
         win.delegate = self
         win.center()
+        skillsObserver = NotificationCenter.default.addObserver(forName: .fdAISkillsChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.onAISkillsChanged()
+        }
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        if let o = skillsObserver { NotificationCenter.default.removeObserver(o) }
     }
 
     private func tr(_ zh: String, _ en: String, _ ru: String) -> String {
@@ -2203,6 +2214,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         autoStartSwitch = nil; hourlySwitch = nil
         rotSlider = nil; rotValLabel = nil; scaleSlider = nil; scaleValLabel = nil
         liquidGlassSwitch = nil
+        skillHintLabel = nil
     }
 
     func syncWindowLevel() {
@@ -2236,7 +2248,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         return btn
     }
 
-    private func rebuildUI() {
+    func rebuildUI() {
         guard let win = window else { return }
         clearControlRefs()
         let s = CatSettings.shared
@@ -2283,7 +2295,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         tabBar.titles = [
             tr("外观", "Appearance", "Внешний вид"),
             tr("互动", "Interaction", "Взаимодействие"),
-            tr("系统", "System", "Система")
+            tr("系统", "System", "Система"),
+            tr("AI 技能", "AI Skills", "ИИ-навыки")
         ]
         tabBar.selectedIndex = activeTab
         tabBar.onSelect = { [weak self] idx in
@@ -2674,7 +2687,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 pVolVal.frame = NSRect(x: 416, y: pVolRow + 11, width: 48, height: 18)
                 card.addSubview(pVolVal); purrValLabel = pVolVal
             }
-        } else {
+        } else if activeTab == 2 {
             addCard(rows: 10) { card, rh in
                 card.addSubview(makeLabel(tr("全屏应用上方置顶显示", "Always On Top Over Fullscreen", "Поверх полноэкранных приложений"), yPos: 3, width: 360))
                 let fsSw = makeSwitch(s.fullScreenOverlay, action: #selector(onToggleFullscreenOverlay), yPos: 3)
@@ -2782,6 +2795,83 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                                         frame: NSRect(x: cardW - 16 - 84, y: y + 8, width: 84, height: 24),
                                         fontSize: 12))
             }
+        } else if activeTab == 3 {
+            // 豆包（办公模式）· 2026-12-14：AI 技能。每个用到模型的功能一份操作规范
+            let opt = FDAISkills.options()
+            let items = FDAISkills.list()
+            addCard(rows: 3) { card, rh in
+                card.addSubview(makeLabel(tr("缺规范时让 AI 整理生成", "Generate missing rules with AI", "Создавать правила с помощью ИИ"), yPos: 3, width: 320))
+                card.addSubview(makeSwitch(opt.autoGenerate, action: #selector(onToggleSkillAutoGenerate(_:)), yPos: 3))
+                addRowDivider(card, yPos: 3 + rh)
+
+                let r1 = 3 + rh
+                card.addSubview(makeLabel(tr("攒够纠正后自动优化", "Auto-optimize after enough corrections", "Автооптимизация после исправлений"), yPos: r1, width: 320))
+                card.addSubview(makeSwitch(opt.autoOptimize, action: #selector(onToggleSkillAutoOptimize(_:)), yPos: r1))
+                addRowDivider(card, yPos: r1 + rh)
+
+                let r2 = 3 + rh * 2
+                card.addSubview(makeLabel(tr("攒够几条纠正就优化", "Corrections needed to optimize", "Сколько исправлений нужно"), yPos: r2, width: 320))
+                let pop = NSPopUpButton(frame: NSRect(x: cardW - 16 - 110, y: r2 + 8, width: 110, height: 24), pullsDown: false)
+                let choices = [2, 3, 5, 8]
+                for c in choices { pop.addItem(withTitle: tr("\(c) 条", "\(c) items", "\(c) шт.")) }
+                pop.selectItem(at: choices.firstIndex(of: opt.threshold) ?? 1)
+                pop.target = self
+                pop.action = #selector(onSkillThreshold(_:))
+                card.addSubview(pop)
+            }
+            addCard(rows: items.count) { card, rh in
+                for (i, item) in items.enumerated() {
+                    let y = 3 + rh * CGFloat(i)
+                    let lbl = makeLabel(item.spec.title, yPos: y - 6, width: 250)
+                    lbl.toolTip = item.spec.purpose
+                    card.addSubview(lbl)
+                    let sub = NSTextField(labelWithString: skillStatusLine(item.skill))
+                    sub.font = .systemFont(ofSize: 10.5)
+                    sub.textColor = KuroUITheme.secondaryInk
+                    sub.lineBreakMode = .byTruncatingTail
+                    sub.frame = NSRect(x: 16, y: y + 24, width: 250, height: 13)
+                    card.addSubview(sub)
+                    let sw = makeSwitch(item.skill?.enabled ?? true, action: #selector(onToggleSkillEnabled(_:)), yPos: y)
+                    sw.tag = i
+                    card.addSubview(sw)
+                    let b = makeBtn(tr("编辑…", "Edit…", "Изменить…"), variant: .secondary,
+                                    action: #selector(onTapEditSkill(_:)),
+                                    frame: NSRect(x: cardW - 16 - 36 - 10 - 58, y: y + 8, width: 58, height: 24),
+                                    fontSize: 12)
+                    b.tag = i
+                    card.addSubview(b)
+                    if i < items.count - 1 { addRowDivider(card, yPos: y + rh) }
+                }
+            }
+            addCard(rows: 2) { card, rh in
+                let tip = NSTextField(wrappingLabelWithString: tr("规范只管软规则；输出格式、候选清单这类硬约束留在代码里。你在应用里改掉模型的结果会自动记成纠正，攒够就让它重新整理。",
+                                                                  "Rules only cover soft guidance; hard constraints (output format, candidate lists) stay in code. Changing the model's result in the app is recorded as a correction.",
+                                                                  "Правила — только мягкие указания; жёсткие ограничения остаются в коде. Изменение результата модели записывается как исправление."))
+                tip.font = .systemFont(ofSize: 11)
+                tip.textColor = KuroUITheme.secondaryInk
+                tip.preferredMaxLayoutWidth = cardW - 32
+                tip.frame = NSRect(x: 16, y: 8, width: cardW - 32, height: 32)
+                card.addSubview(tip)
+                addRowDivider(card, yPos: 3 + rh)
+                let y = 3 + rh
+                let cfg = FDLLMConfig.load()
+                let ready = FDLLM.available
+                let st = makeLabel(tr("模型：\(cfg.provider) · \(cfg.model)", "Model: \(cfg.provider) · \(cfg.model)", "Модель: \(cfg.provider) · \(cfg.model)")
+                    + (ready ? tr("（已就绪）", " (ready)", " (готова)") : tr("（未就绪）", " (not ready)", " (не готова)")), yPos: y, width: 200)
+                st.font = .systemFont(ofSize: 11.5)
+                st.textColor = ready ? KuroUITheme.secondaryInk : KuroUITheme.danger
+                card.addSubview(st)
+                let hint = NSTextField(labelWithString: "")
+                hint.font = .systemFont(ofSize: 11)
+                hint.textColor = KuroUITheme.secondaryInk
+                hint.lineBreakMode = .byTruncatingTail
+                hint.frame = NSRect(x: 222, y: y + 13, width: cardW - 222 - 16 - 112 - 8, height: 15)
+                card.addSubview(hint)
+                skillHintLabel = hint
+                card.addSubview(makeBtn(tr("补齐缺失的规范", "Fill Missing", "Дополнить"),
+                                        variant: .secondary, action: #selector(onTapFillSkills),
+                                        frame: NSRect(x: cardW - 16 - 112, y: y + 8, width: 112, height: 24), fontSize: 12))
+            }
         }
 
         doc.frame = NSRect(x: 0, y: 0, width: winW, height: max(bodyH, y + 6))
@@ -2805,6 +2895,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             fontSize: 12
         )
         batchBtn.isEnabled = (customCount > 0)
+        batchBtn.isHidden = (activeTab == 3)
         root.addSubview(batchBtn)
 
         let importFooterBtn = makeBtn(
@@ -2814,7 +2905,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             frame: NSRect(x: winW - padX - 128, y: winH - 40, width: 128, height: 28),
             fontSize: 12
         )
+        importFooterBtn.isHidden = (activeTab == 3)
         root.addSubview(importFooterBtn)
+
+        if activeTab == 3 {
+            root.addSubview(makeBtn(tr("打开技能文件", "Open Skills File", "Открыть файл навыков"),
+                                    variant: .secondary, action: #selector(onTapSkillsFile),
+                                    frame: NSRect(x: padX, y: winH - 40, width: 132, height: 28), fontSize: 12))
+            root.addSubview(makeBtn(tr("✨ 全部按纠正优化", "✨ Optimize All", "✨ Оптимизировать все"),
+                                    variant: .primary, action: #selector(onTapOptimizeAllSkills),
+                                    frame: NSRect(x: winW - padX - 168, y: winH - 40, width: 168, height: 28), fontSize: 12))
+        }
 
         win.contentView = root
     }
@@ -2870,6 +2971,89 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// 豆包（办公模式）· 2026-12-10
     @objc private func onTapLark() {
         onOpenLark?()
+    }
+
+    // MARK: AI 技能（豆包（办公模式）· 2026-12-14）
+
+    private func skillStatusLine(_ s: FDAISkill?) -> String {
+        guard let s else { return tr("还没建档", "Not created yet", "Ещё не создано") }
+        var parts = ["\(FDAISkills.originLabel(s.origin)) v\(s.version)"]
+        if s.locked { parts.append(tr("已锁定", "locked", "заблокировано")) }
+        if !s.enabled { parts.append(tr("已停用", "disabled", "отключено")) }
+        if s.stats.corrections > 0 {
+            parts.append(tr("纠正 \(s.stats.corrections)", "\(s.stats.corrections) corrections", "исправлений: \(s.stats.corrections)"))
+        }
+        if s.stats.calls > 0 {
+            parts.append(tr("调用 \(s.stats.calls)", "\(s.stats.calls) calls", "вызовов: \(s.stats.calls)"))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func setSkillHint(_ s: String) {
+        skillHintLabel?.stringValue = s
+        skillHintLabel?.toolTip = s
+    }
+
+    @objc private func onAISkillsChanged() {
+        guard window?.isVisible == true, activeTab == 3 else { return }
+        rebuildUI()
+    }
+
+    @objc private func onToggleSkillAutoGenerate(_ sender: NSControl) {
+        FDAISkills.setOptions(autoGenerate: (sender as? KuroSwitchControl)?.isOn == true)
+    }
+
+    @objc private func onToggleSkillAutoOptimize(_ sender: NSControl) {
+        FDAISkills.setOptions(autoOptimize: (sender as? KuroSwitchControl)?.isOn == true)
+    }
+
+    @objc private func onSkillThreshold(_ sender: NSPopUpButton) {
+        let choices = [2, 3, 5, 8]
+        let i = sender.indexOfSelectedItem
+        guard i >= 0, i < choices.count else { return }
+        FDAISkills.setOptions(threshold: choices[i])
+    }
+
+    @objc private func onToggleSkillEnabled(_ sender: NSControl) {
+        let items = FDAISkills.list()
+        let i = sender.tag
+        guard i >= 0, i < items.count else { return }
+        FDAISkills.setEnabled(items[i].spec.id, (sender as? KuroSwitchControl)?.isOn == true)
+    }
+
+    @objc private func onTapEditSkill(_ sender: NSButton) {
+        let items = FDAISkills.list()
+        let i = sender.tag
+        guard i >= 0, i < items.count else { return }
+        skillWindow?.close()
+        let w = AISkillWindowController(id: items[i].spec.id)
+        skillWindow = w
+        w.present()
+    }
+
+    @objc private func onTapFillSkills() {
+        let missing = FDAISkills.bootstrap()
+        setSkillHint(missing.isEmpty
+            ? tr("没有缺失的规范", "Nothing missing", "Ничего не отсутствует")
+            : tr("已排队补齐 \(missing.count) 项…", "Queued \(missing.count) to fill…", "В очереди: \(missing.count)"))
+    }
+
+    @objc private func onTapSkillsFile() {
+        NSWorkspace.shared.open(FDAISkills.file)
+    }
+
+    @objc private func onTapOptimizeAllSkills() {
+        guard FDAISkills.modelReady() else {
+            setSkillHint(tr("模型未就绪：先在 ~/.filedrop/llm.json 里配好",
+                            "Model not ready: configure ~/.filedrop/llm.json",
+                            "Модель не готова: настройте ~/.filedrop/llm.json"))
+            return
+        }
+        var n = 0
+        for s in FDAISkills.specs where FDAISkills.optimize(s.id, manual: true) { n += 1 }
+        setSkillHint(n == 0
+            ? tr("没有可优化的规范", "Nothing to optimize", "Нечего оптимизировать")
+            : tr("已排队 \(n) 项，模型正在逐个整理…", "Queued \(n); the model is working…", "В очереди: \(n)"))
     }
 
     // MARK: 液态玻璃 / 热键（豆包（办公模式）· 2026-12-11）

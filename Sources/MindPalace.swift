@@ -1853,12 +1853,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let prompt = """
         你是用户自己的知识库助手。用户问一个问题，你只能根据下面给出的笔记片段回答。
         \(styleBlock)
-        要求：
-        1. 中文，先给结论，再给必要的展开；总共不超过 5 句
-        2. 每条关键结论后面用 [[笔记标题]] 标出依据
-        3. 片段不足以回答时，用一句话说清「笔记里没有覆盖 X」，不要重复声明，也不要用通用知识冒充笔记内容
-        4. 最多补一条「通用方向」的建议，并标明这是通用方法、不是你的笔记
-        5. 不要复述问题，不要寒暄
+        操作规范（必须遵守）：
+        \(FDAISkills.block(FDAISkillID.kbAnswer))
 
         问题：\(q)
 
@@ -1867,6 +1863,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         """
         DispatchQueue.global(qos: .userInitiated).async {
             let a = FDLLM.ask(prompt, timeout: 18)
+            FDAISkills.noteCall(FDAISkillID.kbAnswer, ok: a != nil)
             DispatchQueue.main.async {
                 guard seq == self.answerSeq else { return }
                 if let a, !a.isEmpty {

@@ -145,19 +145,26 @@ enum FDLarkRole {
         公司产品线候选：\(FDProfile.orgList("product_lines").joined(separator: "、"))
         已有画像（可能为空）：\(existing.isEmpty ? "（空）" : existing)
 
-        要求：
-        - 岗位写具体一点（如「FAE 现场应用工程师」），依据是群名和本人发言里反复出现的工作内容
-        - customers 只能从上面的客户名单里挑；productLines 只能从产品线候选里挑
-        - 拿不准的字段留空；confidence 表示整体把握：high = 群名和发言都指向同一岗位，mid = 只有一方面，low = 线索很少
-        - evidence 写 2–4 条，每条一句话，说明是从哪条线索推出来的
-        - recommendations 给 3–4 条，是「这只知识库猫接下来可以帮他做什么」的具体建议，分别围绕：知识库里该重点补哪块、该盯哪些飞书群、学习成长目标、待办与工作记录。每条 title 不超过 12 字，detail 不超过 60 字
+        硬约束：customers 只能从上面的客户名单里挑；productLines 只能从产品线候选里挑
+
+        操作规范（必须遵守）：
+        \(FDAISkills.block(FDAISkillID.larkRole))
 
         只输出一个 JSON，不要任何解释：
         {"confidence":"high|mid|low","dept1":"","dept2":"","dept3":"","jobTitle":"","jobLevel":"","manager":"","productLines":"","customers":"","techDomains":"","tools":"","focus":"","expect":"","learnKind":"语言|编程|工具|其他","learnGoal":"","learnDeadline":"","evidence":[""],"recommendations":[{"title":"","detail":""}]}
         """
-        guard let text = FDLLM.ask(prompt, timeout: 60),
-              let d = FDLLM.extractJSON(text),
-              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+        guard let text = FDLLM.ask(prompt, timeout: 60) else {
+            FDAISkills.noteCall(FDAISkillID.larkRole, ok: false)
+            return nil
+        }
+        guard let d = FDLLM.extractJSON(text),
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else {
+            FDAISkills.noteCall(FDAISkillID.larkRole, ok: false)
+            FDAISkills.noteFailure(FDAISkillID.larkRole, input: s.chatNames.prefix(5).joined(separator: "、"),
+                                   output: text, why: "不是 JSON")
+            return nil
+        }
+        FDAISkills.noteCall(FDAISkillID.larkRole, ok: true)
 
         var r = Report()
         r.ok = true
@@ -290,6 +297,9 @@ enum FDLarkRole {
                 p.set(k, v)
             } else if cur != v {
                 kept.append("\(FDProfileData.label(k))：保留你改过的「\(cur)」，这次识别为「\(v)」")
+                // 豆包（办公模式）· 2026-12-14：你手填的值和模型这次识别的不一样 = 一次纠正
+                FDAISkills.noteCorrection(FDAISkillID.larkRole, input: "画像字段「\(FDProfileData.label(k))」",
+                                          ai: v, user: cur)
             }
         }
         p.updatedAt = FDLark.isoNow()
@@ -308,17 +318,27 @@ enum FDLarkRole {
     @discardableResult
     static func saveManual(_ fields: [String: String]) -> URL? {
         var p = FDProfile.load()
+        var sec = FDLark.section("recognition")
+        var filled = Set(sec["filled_keys"] as? [String] ?? [])
+        var corrected: [(String, String, String)] = []
         for (k, v) in fields where FDProfileData.label(k) != k {
-            p.set(k, v.lkTrim)
+            let old = p.value(k)
+            let nv = v.lkTrim
+            // 豆包（办公模式）· 2026-12-14：模型填过的字段被你改掉 = 一次纠正
+            if filled.contains(k), !nv.isEmpty, old != nv {
+                corrected.append((FDProfileData.label(k), old, nv))
+            }
+            p.set(k, nv)
         }
         p.updatedAt = FDLark.isoNow()
         p.saved = true
         FDProfile.save(p)
-        var sec = FDLark.section("recognition")
-        var filled = Set(sec["filled_keys"] as? [String] ?? [])
         for k in fields.keys { filled.remove(k) }
         sec["filled_keys"] = Array(filled)
         FDLark.setSection("recognition", sec)
+        for c in corrected {
+            FDAISkills.noteCorrection(FDAISkillID.larkRole, input: "画像字段「\(c.0)」", ai: c.1, user: c.2)
+        }
         return FDProfile.writeNote(p, by: "手动修正")
     }
 }

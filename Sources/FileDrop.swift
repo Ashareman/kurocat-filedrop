@@ -2004,6 +2004,13 @@ final class FDController {
                 ?? (it?.planLabel.isEmpty == false ? it!.planLabel : lastPlanLabel)
             FDLearn.record(fileName: FDTags.plainName(f.lastPathComponent),
                            suggested: suggested, chosen: label, via: "manual")
+            // 豆包（办公模式）· 2026-12-14：模型判的归宿被你改掉 = 一次纠正，记进「文件归宿复核」技能
+            if let it, let v = it.verdict, !v.target.isEmpty {
+                let ai = "\(v.category)/\(v.target)"
+                if !label.hasPrefix(ai) {
+                    FDAISkills.noteCorrection(FDAISkillID.filingClassify, input: it.name, ai: ai, user: label)
+                }
+            }
             // 豆包（办公模式）· 2026-12-11：判断链条跟着归档记录走
             if let it, it.url == f { chains[f.path] = chain(for: it, chosen: label) }
             else { chains[f.path] = manualChain(chosen: label) }
@@ -2147,6 +2154,13 @@ final class FDController {
                            suggested: it.planLabel.isEmpty ? lastPlanLabel : it.planLabel,
                            chosen: it.assigned!,
                            via: it.byUser ? "manual" : (it.verdict == nil ? "rule" : "llm"))
+            // 豆包（办公模式）· 2026-12-14：模型判的归宿被你改掉 = 一次纠正，记进「文件归宿复核」技能
+            if it.byUser, let v = it.verdict, !v.target.isEmpty {
+                let ai = "\(v.category)/\(v.target)"
+                if !it.assigned!.hasPrefix(ai) {
+                    FDAISkills.noteCorrection(FDAISkillID.filingClassify, input: it.name, ai: ai, user: it.assigned!)
+                }
+            }
         }
         let plan: [(String, [URL], String, [String: FDChain])] = groups.keys.sorted().map { label in
             let idxs = groups[label]!
