@@ -238,6 +238,91 @@ enum FDTodoClean {
     }
 }
 
+// MARK: - 重新打开（把已收尾的待办放回清单）
+
+/// 豆包（办公模式）· 2026-12-14：看板里把「已完成 / 已取消」的卡拖回前面的列时用。
+/// 状态由流程那边先改回来（已完成 → 撤掉完成记录、源头那一行还原成未勾）；这里负责把源头补回清单：
+/// · 飞书收进来的：重新打开那一条
+/// · 笔记里的：被自动清理挪进归档笔记的整行搬回来；源头里已经没有这一行的就重新写一行
+/// 返回补完之后清单里能不能扫到它
+enum FDTodoRevive {
+
+    @discardableResult
+    static func restore(_ t: FDTodo) -> Bool {
+        if FDLarkInbox.isInbox(t) {
+            FDLarkInbox.restore(t)
+        } else if let p = FDTodoSource.path(t) {
+            restoreLine(t, in: p)
+        }
+        FDIdle.shared.invalidateCaches()
+        return FDIdle.openTodos().contains { FDDone.key($0) == FDDone.key(t) }
+    }
+
+    private static func restoreLine(_ t: FDTodo, in path: String) {
+        let probe = String(t.text.prefix(18))
+        let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+        if text.components(separatedBy: "\n").contains(where: { $0.contains("- [ ]") && $0.contains(probe) }) { return }
+
+        // 1) 被自动清理挪进归档笔记的：整行搬回来
+        let arch = FDTodoClean.archiveURL
+        if let atext = try? String(contentsOf: arch, encoding: .utf8) {
+            var alines = atext.components(separatedBy: "\n")
+            if let i = alines.firstIndex(where: { $0.contains("- [-]") && $0.contains(probe) }) {
+                var raw = alines[i].replacingOccurrences(
+                    of: #"（⏰[^）]*到点未处理，自动清理）"#, with: "", options: .regularExpression)
+                raw = raw.replacingOccurrences(of: "- [-]", with: "- [ ]")
+                alines.remove(at: i)
+                var embed: String?
+                if i < alines.count, alines[i].trimmingCharacters(in: .whitespaces).hasPrefix("![[") {
+                    embed = alines[i]
+                    alines.remove(at: i)
+                }
+                try? alines.joined(separator: "\n").write(to: arch, atomically: true, encoding: .utf8)
+                append(raw, embed: embed, t: t, to: path)
+                FD.log("已从归档笔记搬回：\(t.text.prefix(24))")
+                return
+            }
+        }
+
+        // 2) 源头里已经没有了：重新写一行（图片待办把嵌图那行也带上）
+        var embed: String?
+        if let img = t.image, !img.isEmpty {
+            embed = "  ![[\(URL(fileURLWithPath: img).lastPathComponent)]]"
+        }
+        append("- [ ] " + t.text, embed: embed, t: t, to: path)
+        FD.log("已在源头重新写一行：\(t.text.prefix(24))")
+    }
+
+    private static func append(_ line: String, embed: String?, t: FDTodo, to path: String) {
+        var text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+        if text.isEmpty {
+            // 源头笔记整个没了：现建一个最小的，署名按知识库的规矩来
+            let title = t.noteTitle.isEmpty ? "剪藏待办" : t.noteTitle
+            let df = DateFormatter()
+            df.dateFormat = "yyyy-MM-dd"
+            text = """
+            ---
+            title: \(title)
+            type: 收件箱
+            tags:
+              - 类型/待办
+            status: 生效
+            author: KuroCat（豆包（办公模式）开发）
+            updated_by: KuroCat
+            updated: \(df.string(from: Date()))
+            ---
+
+            # \(title)
+
+            """
+        }
+        if !text.hasSuffix("\n") { text += "\n" }
+        text += line + "\n"
+        if let embed { text += embed + "\n" }
+        try? text.write(toFile: path, atomically: true, encoding: .utf8)
+    }
+}
+
 // MARK: - 到点未处理 → 自动清理
 
 final class FDTodoCleaner {

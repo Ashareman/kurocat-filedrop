@@ -587,6 +587,14 @@ final class MPIssueDrawer: NSView {
             let b = MPTapButton(title: "标记完成")
             b.onTap = { [weak self] in self?.applyStatus(.done, it: it) }
             acts.append(b)
+        } else {
+            // 豆包（办公模式）· 2026-12-14：已收尾的可以重新打开（等同于把卡拖回前面的列）
+            let b = MPTapButton(title: "重新打开")
+            b.onTap = { [weak self] in self?.applyStatus(.todo, it: it) }
+            acts.append(b)
+            let k = MPTapButton(title: "标为阻塞")
+            k.onTap = { [weak self] in self?.applyStatus(.blocked, it: it) }
+            acts.append(k)
         }
         if !it.noteTitle.isEmpty || it.link != nil {
             let b = MPTapButton(title: "打开来源")
@@ -1388,29 +1396,86 @@ final class MPTodoBoard: NSView {
         onChanged?()
     }
 
-    /// 改一张卡的状态；合并显示时整条线索里还看得见的成员一起改
+    /// 改一张卡的状态；合并显示时跟它同一组的成员一起改（见 groupKeys）
     func applyStatus(_ s: FDFlowStatus, key: String) {
+        setGroup(groupKeys(of: key), to: s, column: nil)
+    }
+
+    /// 豆包（办公模式）· 2026-12-14：这张卡代表谁 —— 合并显示时是它那条线索里跟它同一组的成员：
+    /// 同样还没做完的在一起，同样已收尾（已完成 / 已取消）的在一起，第一条是这一组的代表卡。
+    /// 没合并显示、或没归进线索，就是它自己。
+    private func groupKeys(of key: String) -> [String] {
         let flow = FDTodoFlow.shared
-        let keys = affectedKeys(key)
-        for (i, k) in keys.enumerated() {
-            guard let iss = flow.issue(k), iss.status != s else { continue }
-            if s == .done {
-                flow.setStatus(.done, key: k)
-                if i == 0 { FDConclusionPanel.shared.ask(iss.todo) }
-            } else {
-                flow.setStatus(s, key: k)
+        guard FDTodoThreads.collapsed, let t = FDTodoThreads.shared.thread(ofKey: key) else { return [key] }
+        let terminal = flow.issue(key)?.status.isTerminal ?? false
+        let ks = t.members.compactMap { m -> String? in
+            guard let i = flow.issue(m.key), i.status.isTerminal == terminal else { return nil }
+            return m.key
+        }
+        return ks.contains(key) ? ks : [key] + ks
+    }
+
+    /// 把一组卡改成某个状态。column 给了就按那一列的含义改（拖放），否则直接用 target（抽屉里点的）。
+    /// 整组里只要有一条是从「已完成 / 已取消」往回走的，就是重新打开：先把状态挪回来，
+    /// 再把源头放回清单（归档的那一行搬回来 / 飞书那条重新打开）；源头找不回来的那条放回已完成列，不留半截。
+    private func setGroup(_ group: [String], to target: FDFlowStatus, column: Int?) {
+        let flow = FDTodoFlow.shared
+        func status(for it: FDFlowIssue) -> FDFlowStatus {
+            guard let column else { return target }
+            if column == 0 { return it.status == .backlog ? .backlog : .todo }
+            if column == 4 { return it.status == .cancelled ? .cancelled : .done }
+            return FDFlowStatus.boardColumns[column].statuses[0]
+        }
+        let keys = group.compactMap { flow.issue($0) }
+            .filter { status(for: $0) != $0.status }.map { $0.key }
+        guard !keys.isEmpty else { return }
+
+        let reopening = keys.filter { (flow.issue($0)?.status.isTerminal ?? false)
+            && !(status(for: flow.issue($0)!).isTerminal) }
+        var reopened = 0
+        var stuck = 0
+        if !reopening.isEmpty {
+            for k in reopening {
+                guard let it = flow.issue(k) else { continue }
+                flow.setStatus(status(for: it), key: k)            // 已完成 → 顺带撤掉完成记录
+                if let now = flow.issue(k) { FDTodoRevive.restore(now.todo) }
+            }
+            FDIdle.shared.invalidateCaches()
+            open = FDIdle.shared.allTodos()
+            let openKeys = Set(open.map { FDDone.key($0) })
+            for k in reopening where !openKeys.contains(k) {
+                flow.setStatus(.cancelled, key: k)                 // 源头不在清单里：放回已完成列
+                stuck += 1
+            }
+            reopened = reopening.count - stuck
+            if reopened == 0 {
+                flashHint("拖不回来：源头已经不在清单里（已转办或已清理）")
+                reload(open: open)
+                onChanged?()
+                return
+            }
+            if let first = reopening.first(where: { openKeys.contains($0) }) {
+                selectedKey = groupKeys(of: first).first
+            }
+        } else {
+            for (i, k) in keys.enumerated() {
+                guard let cur = flow.issue(k) else { continue }
+                let s = status(for: cur)
+                if s == .done {
+                    flow.setStatus(.done, key: k)
+                    if i == 0 { FDConclusionPanel.shared.ask(cur.todo) }
+                } else {
+                    flow.setStatus(s, key: k)
+                }
             }
         }
         reload(open: open)
         onChanged?()
-    }
-
-    private func affectedKeys(_ key: String) -> [String] {
-        let th = FDTodoThreads.shared
-        guard FDTodoThreads.collapsed, let t = th.thread(ofKey: key) else { return [key] }
-        let visible = Set(open.map { FDDone.key($0) })
-        let ks = th.memberKeys(of: t.id, visible: visible)
-        return ks.isEmpty ? [key] : ks
+        if reopened > 0 {
+            let name = column.map { FDFlowStatus.boardColumns[$0].title } ?? target.label
+            flashHint("已重新打开 \(reopened) 条 · 回到「\(name)」"
+                + (stuck > 0 ? "；另有 \(stuck) 条源头不在清单里，没动" : ""))
+        }
     }
 
     // MARK: 倒计时
@@ -1511,12 +1576,24 @@ final class MPTodoBoard: NSView {
         let openKeys = Set(todos.map { FDDone.key($0) })
         // 豆包（办公模式）· 2026-12-14：合并显示时，线索里非代表的成员先不画
         let hidden = FDTodoThreads.collapsed ? th.hiddenKeys(visible: openKeys) : []
+        // 豆包（办公模式）· 2026-12-14：已收尾的（已完成 / 已取消）也按线索合并成一张卡
+        let doneKeys = Set(all.filter { $0.status.isTerminal }.map { $0.key })
+        let hiddenDone = FDTodoThreads.collapsed ? th.hiddenKeys(visible: doneKeys) : []
         var badges: [String: String] = [:]
         for k in openKeys { if let b = th.badge(forKey: k) { badges[k] = b } }
+        for k in doneKeys where !hiddenDone.contains(k) {
+            if let t = th.thread(ofKey: k), t.members.count >= 2 {
+                let closed = t.members.filter { (flow.issue($0.key)?.status.isTerminal ?? false) }.count
+                badges[k] = "线索 · \(t.members.count) 条 · 已结 \(closed)"
+            }
+        }
         // 豆包（办公模式）· 2026-12-14：合并显示时，代表卡上显示线索的名字（每次聚合都按内容重新起的）
         var titles: [String: String] = [:]
         if FDTodoThreads.collapsed {
             for k in openKeys {
+                if let t = th.thread(ofKey: k), t.members.count >= 2 { titles[k] = t.title }
+            }
+            for k in doneKeys where !hiddenDone.contains(k) {
                 if let t = th.thread(ofKey: k), t.members.count >= 2 { titles[k] = t.title }
             }
         }
@@ -1531,7 +1608,8 @@ final class MPTodoBoard: NSView {
                     .filter { ($0.status == .todo || $0.status == .backlog) && !hidden.contains($0.key) }
                     + items.filter { !openKeys.contains($0.key) }
             } else if i == 4 {
-                items = Array(items.sorted { $0.updatedAt > $1.updatedAt }.prefix(40))
+                items = Array(items.filter { !hiddenDone.contains($0.key) }
+                    .sorted { $0.updatedAt > $1.updatedAt }.prefix(40))
             }
             col.setCards(items, selected: selectedKey, badges: badges, titles: titles, multi: multiSel)
             col.onBlankPress = { [weak self] ev in self?.blankPress(ev) }
@@ -1669,8 +1747,8 @@ final class MPTodoBoard: NSView {
         } else { return }
 
         let tid = th.thread(ofKey: b)?.id ?? th.thread(ofKey: a)?.id
-        let visible = Set(open.map { FDDone.key($0) })
-        if let tid, let rep = th.memberKeys(of: tid, visible: visible).first { selectedKey = rep }
+        // 选中拖过来的这张所在的那一组（已完成的卡并进线索后，还选已完成那一组）
+        if let rep = groupKeys(of: a).first { selectedKey = rep }
         reload(open: open)
         let t = tid.flatMap { th.thread(id: $0) }
         flashHint("已并成一条线索：\(t?.title ?? "") · \(t?.members.count ?? 0) 条待办（抽屉里可拆散）")
@@ -1815,8 +1893,7 @@ final class MPTodoBoard: NSView {
         }
         multiSel.removeAll()
         applyMulti()
-        let visible = Set(open.map { FDDone.key($0) })
-        if let tid, let rep = th.memberKeys(of: tid, visible: visible).first { selectedKey = rep }
+        if let rep = ks.first.flatMap({ groupKeys(of: $0).first }) { selectedKey = rep }
         reload(open: open)
         let t = tid.flatMap { th.thread(id: $0) }
         flashHint("已并成一条线索：\(t?.title ?? "") · \(t?.members.count ?? 0) 条待办（抽屉里可拆散）")
@@ -1848,28 +1925,11 @@ final class MPTodoBoard: NSView {
         for c in columns { c.isDropTarget = false }
     }
 
-    /// 把一张卡放到某一列 = 改状态（合并显示时整条线索一起改）
+    /// 把一张卡放到某一列 = 改状态（合并显示时跟它同一组的成员一起改；已完成的卡可以拖回前面的列）
     func drop(key: String, toColumn index: Int) {
-        let flow = FDTodoFlow.shared
         guard index >= 0, index < FDFlowStatus.boardColumns.count,
-              flow.issue(key) != nil else { return }
-        let keys = affectedKeys(key)
-        for (i, k) in keys.enumerated() {
-            guard let cur = flow.issue(k) else { continue }
-            let target: FDFlowStatus
-            if index == 0 { target = cur.status == .backlog ? .backlog : .todo }
-            else if index == 4 { target = cur.status == .cancelled ? .cancelled : .done }
-            else { target = FDFlowStatus.boardColumns[index].statuses[0] }
-            guard target != cur.status else { continue }
-            if target == .done {
-                flow.setStatus(.done, key: k)
-                if i == 0 { FDConclusionPanel.shared.ask(cur.todo) }
-            } else {
-                flow.setStatus(target, key: k)
-            }
-        }
-        reload(open: open)
-        onChanged?()
+              FDTodoFlow.shared.issue(key) != nil else { return }
+        setGroup(groupKeys(of: key), to: FDFlowStatus.boardColumns[index].statuses[0], column: index)
     }
 
     // MARK: 浮层
@@ -1945,6 +2005,10 @@ final class MPTodoBoard: NSView {
     func debugToggleCollapse() { toggleCollapse() }
 
     /// 豆包（办公模式）· 2026-12-14：自检拖动聚拢用
+    /// 豆包（办公模式）· 2026-12-14：某张卡上的角标文字
+    func debugBadge(key: String) -> String? {
+        columns.flatMap { $0.cardViews }.first { $0.issue.key == key }?.threadBadge
+    }
     func debugCardKeys(inColumn index: Int) -> [String] {
         guard index >= 0, index < columns.count else { return [] }
         return columns[index].cardViews.map { $0.issue.key }
@@ -2304,6 +2368,109 @@ extension FDTodoFlowSelfTest {
             board.reload(open: open)
             check(board.debugCardText(gB) == open.first { FDDone.key($0) == gB }?.text,
                   "拆散后卡片恢复成待办原文")
+
+            // 已完成的也保持聚合、可以拖回前面（豆包（办公模式）· 2026-12-14）
+            let notePath = FDClip.vaultInbox.appendingPathComponent("剪藏待办.md").path
+            func noteText() -> String { (try? String(contentsOfFile: notePath, encoding: .utf8)) ?? "" }
+            func todoOf(_ k: String) -> FDTodo? { open.first { FDDone.key($0) == k } }
+            FDConclusionPanel.askSecondsOverride = 1
+            board.reload(open: FDIdle.scanClips())
+            if let t = th.create(title: "周报与客户邮件",
+                                 members: [kW, kM].compactMap { todoOf($0).map { FDThreadMember(todo: $0) } }) {
+                let wHead = "- [ ] " + String((todoOf(kW)?.text ?? "").prefix(8))
+                let mHead = "- [ ] " + String((todoOf(kM)?.text ?? "").prefix(8))
+                board.reload(open: FDIdle.scanClips())
+                // 整条线索做完
+                board.drop(key: kW, toColumn: 4)
+                FDConclusionPanel.shared.hide()
+                check(flow.issue(kW)?.status == .done && flow.issue(kM)?.status == .done,
+                      "整条线索拖到已完成：一起完成")
+                check(noteText().contains(wHead.replacingOccurrences(of: "- [ ] ", with: "- [x] ")),
+                      "源头那一行勾掉了")
+                check(board.debugCardKeys(inColumn: 4).contains(kW)
+                    && !board.debugCardKeys(inColumn: 4).contains(kM),
+                    "已完成列里也按线索合成一张卡")
+                check(board.debugBadge(key: kW)?.contains("线索 · 2 条") == true,
+                      "已完成列的代表卡挂着线索角标：" + (board.debugBadge(key: kW) ?? "无"))
+                check(board.debugCardText(kW) == t.title, "已完成列的代表卡显示线索名字")
+                board.debugSelect(kW)
+                snap(holder, prefix + "-board-done-thread.png")
+                check(FileManager.default.fileExists(atPath: prefix + "-board-done-thread.png"),
+                      "已完成列的线索卡能离屏截图")
+                // 拖回待办
+                board.drop(key: kW, toColumn: 0)
+                check(flow.issue(kW)?.status == .todo && flow.issue(kM)?.status == .todo,
+                      "已完成的卡拖回待办：整条线索重新打开")
+                check(noteText().contains(wHead) && noteText().contains(mHead), "源头笔记里两行都还原成未勾")
+                check(board.debugCardKeys(inColumn: 0).contains(kW)
+                    && !board.debugCardKeys(inColumn: 0).contains(kM),
+                    "回到待办列：还是合成一张卡")
+                check(!board.debugCardKeys(inColumn: 4).contains(kW), "已完成列里没有了")
+                check(board.debugHint().contains("已重新打开 2 条"),
+                      "提示写明重新打开：" + board.debugHint())
+                // 拖回阻塞
+                board.drop(key: kW, toColumn: 3)
+                check(flow.issue(kW)?.status == .blocked && flow.issue(kM)?.status == .blocked,
+                      "拖回阻塞：整条线索一起标为阻塞")
+                check(board.debugCardKeys(inColumn: 3).contains(kW), "阻塞列里出现这条线索")
+                // 混着做完的：做完的留在已完成，没做完的不动
+                flow.setStatus(.done, key: kM)
+                board.reload(open: FDIdle.scanClips())
+                check(flow.issue(kM)?.status == .done && flow.issue(kW)?.status == .blocked,
+                      "只做完其中一条：另一条不动")
+                check(board.debugCardKeys(inColumn: 4).contains(kM)
+                    && board.debugCardKeys(inColumn: 3).contains(kW), "两个列里各有一张卡")
+                board.drop(key: kW, toColumn: 0)
+                check(flow.issue(kW)?.status == .todo && flow.issue(kM)?.status == .done,
+                      "拖没做完的那张：已完成的不会被带回来")
+                board.drop(key: kM, toColumn: 0)
+                check(flow.issue(kM)?.status == .todo && flow.issue(kW)?.status == .todo,
+                      "把已完成的那张拖回待办：只有它重新打开")
+                th.dissolve(id: t.id)
+            } else {
+                check(false, "能建出周报与客户邮件这条线索")
+            }
+            // 已取消的卡：源头那一行被删掉了，拖回来时重新写一行
+            if let gone = flow.allIssues().first(where: { $0.text.hasPrefix("GONE") }) {
+                let kGone = gone.key
+                board.reload(open: FDIdle.scanClips())
+                check(flow.issue(kGone)?.status == .cancelled, "源头删掉的那条在已完成列（已取消）")
+                board.drop(key: kGone, toColumn: 0)
+                check(flow.issue(kGone)?.status == .todo, "已取消的卡拖回待办：重新打开")
+                check(noteText().contains("- [ ] " + gone.todo.text), "源头笔记里重新写回这一行")
+                check(board.debugCardKeys(inColumn: 0).contains(kGone), "待办列里出现这张卡")
+            } else {
+                check(false, "清单里有源头被删掉的那条")
+            }
+            // 两条都做完的卡，在已完成列里并成线索，再整条拖回阻塞
+            board.reload(open: FDIdle.scanClips())
+            board.drop(key: gC, toColumn: 4)
+            board.drop(key: gD, toColumn: 4)
+            FDConclusionPanel.shared.hide()
+            board.debugRelease(key: gC, over: gD)
+            check(th.thread(ofKey: gC)?.id == th.thread(ofKey: gD)?.id,
+                  "已完成列里两张卡松手聚合：并成一条线索")
+            check(board.debugCardKeys(inColumn: 4).contains(gC)
+                && !board.debugCardKeys(inColumn: 4).contains(gD), "聚合成一张卡")
+            board.drop(key: gC, toColumn: 3)
+            check(flow.issue(gC)?.status == .blocked && flow.issue(gD)?.status == .blocked,
+                  "拖回阻塞：两条一起")
+            // 被自动清理的（那一行已经挪进归档笔记）：拖回来时搬回源头
+            if let dTodo = todoOf(gD) {
+                let arch = FDTodoClean.archiveURL
+                let moved = FDTodoClean.move(dTodo, dueAt: Date())
+                board.reload(open: FDIdle.scanClips())
+                check(moved && flow.issue(gD)?.status == .cancelled,
+                      "到点自动清理：那一行挪进归档笔记，卡进已完成列")
+                board.drop(key: gD, toColumn: 0)
+                let archText = (try? String(contentsOf: arch, encoding: .utf8)) ?? ""
+                check(flow.issue(gD)?.status == .todo, "清理掉的卡拖回待办：重新打开")
+                check(noteText().contains("- [ ] " + dTodo.text) && !archText.contains(dTodo.text),
+                      "那一行从归档笔记搬回源头")
+                check(flow.issue(gC)?.status == .blocked, "同一条线索里另一条不动")
+            }
+            FDConclusionPanel.askSecondsOverride = nil
+            board.reload(open: FDIdle.scanClips())
         } else {
             check(false, "清单里有可以聚拢的待办")
         }

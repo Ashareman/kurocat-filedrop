@@ -153,6 +153,15 @@ enum FDLarkInbox {
         }
     }
 
+    /// 重新打开：被清理掉 / 手动清掉的又放回清单（豆包（办公模式）· 2026-12-14）
+    static func restore(_ t: FDTodo) {
+        let k = FDDone.key(t)
+        mutate { _, items in
+            for i in items.indices where FDDone.key(todo(items[i])) == k { items[i].state = "open" }
+        }
+        FDIdle.shared.invalidateCaches()
+    }
+
     /// 把还没做的全部清掉
     static func dismissAll() {
         mutate { _, items in
