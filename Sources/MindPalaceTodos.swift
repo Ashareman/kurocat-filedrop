@@ -439,7 +439,11 @@ final class MPTodoPage: NSView {
         board.isHidden = true
         board.onChanged = { [weak self] in self?.reload() }
         board.onOpenSource = { [weak self] it in
-            if let l = it.link, !l.isEmpty, let u = URL(string: l) { NSWorkspace.shared.open(u) }
+            // 豆包（办公模式）· 2026-12-14：图片待办直接打开图片
+            if let p = it.image, FileManager.default.fileExists(atPath: p) {
+                NSWorkspace.shared.open(URL(fileURLWithPath: p))
+            }
+            else if let l = it.link, !l.isEmpty, let u = URL(string: l) { NSWorkspace.shared.open(u) }
             else { self?.openRel(it.noteRel) }
         }
         addSubview(board)
@@ -517,7 +521,11 @@ final class MPTodoPage: NSView {
             }
             r.onOpen = { [weak self] in
                 // 豆包（办公模式）· 2026-12-11：飞书收进来的跳到那条消息，剪藏的打开笔记
-                if let l = t.link, !l.isEmpty, let u = URL(string: l) { NSWorkspace.shared.open(u) }
+                // 豆包（办公模式）· 2026-12-14：图片待办直接打开图片
+                if let p = t.image, FileManager.default.fileExists(atPath: p) {
+                    NSWorkspace.shared.open(URL(fileURLWithPath: p))
+                }
+                else if let l = t.link, !l.isEmpty, let u = URL(string: l) { NSWorkspace.shared.open(u) }
                 else { self?.openRel(t.noteRel) }
             }
             r.onSelect = { [weak self] in self?.select(k) }

@@ -174,19 +174,26 @@ enum FDTodoClean {
         var lines = text.components(separatedBy: "\n")
         guard let i = FDTodoSource.line(in: text, probe: String(t.text.prefix(18)), open: true) else { return false }
         let raw = lines[i]
+        // 豆包（办公模式）· 2026-12-14：图片待办下面缩进的那行嵌图跟着一起挪走，别在源头留一张没主的图
+        var extra: String?
+        if i + 1 < lines.count, lines[i + 1].trimmingCharacters(in: .whitespaces).hasPrefix("![[") {
+            extra = lines[i + 1]
+            lines.remove(at: i + 1)
+        }
         lines.remove(at: i)
         try? lines.joined(separator: "\n").write(toFile: p, atomically: true, encoding: .utf8)
-        archive(line: raw, dueAt: dueAt)
+        archive(line: raw, dueAt: dueAt, extra: extra)
         return true
     }
 
-    /// 归档笔记里的一行：`- [-] 文本 （⏰ 12-11 17:20 到点未处理，自动清理）`
-    static func archive(line: String, dueAt: Date) {
+    /// 归档笔记里的一行：`- [-] 文本 （⏰ 12-11 17:20 到点未处理，自动清理）`；extra 是跟着走的下一行（嵌图）
+    static func archive(line: String, dueAt: Date, extra: String? = nil) {
         let fm = FileManager.default
         let url = archiveURL
         try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let body = line.replacingOccurrences(of: "- [ ]", with: "- [-]")
+        var body = line.replacingOccurrences(of: "- [ ]", with: "- [-]")
             + " （⏰ \(fmt(dueAt, "MM-dd HH:mm")) 到点未处理，自动清理）"
+        if let extra { body += "\n" + extra }
         let day = fmt(dueAt, "yyyy-MM-dd")
         guard let text = try? String(contentsOf: url, encoding: .utf8) else {
             let head = """

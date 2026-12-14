@@ -18,6 +18,8 @@ struct FDTodo {
     var link: String? = nil
     var source: String = "知识库"
     var urgency: String = "mid"
+    /// 豆包（办公模式）· 2026-12-14：图片待办 —— 下一行 `![[xxx.png]]` 指到的那个文件（绝对路径）
+    var image: String? = nil
 }
 
 // MARK: - 完成记录
@@ -234,6 +236,29 @@ final class FDIdle {
         return out
     }
 
+    /// 豆包（办公模式）· 2026-12-14：图片待办下面缩进的那一行 `![[文件名]]`（只认「🖼」开头的任务）
+    private static let embedRe = try! NSRegularExpression(pattern: #"^[ \t]*!\[\[([^\]\|]+)(\|[^\]]+)?\]\][ \t]*$"#)
+
+    /// 图片待办对应的图片文件：先看收件箱的「剪藏图片」，再看笔记所在目录，最后按库根目录找
+    static func imagePath(after range: NSRange, in ns: NSString, noteRel: String) -> String? {
+        let lineEnd = NSMaxRange(ns.lineRange(for: range))
+        guard lineEnd < ns.length else { return nil }
+        let next = ns.lineRange(for: NSRange(location: lineEnd, length: ns.length - lineEnd))
+        let line = ns.substring(with: next)
+        let lns = line as NSString
+        guard let m = embedRe.firstMatch(in: line, range: NSRange(location: 0, length: lns.length)) else { return nil }
+        let name = lns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, !name.contains("/") else { return nil }
+        let fm = FileManager.default
+        let vault = MPIndex.vault
+        let candidates = [
+            FDClip.imageDir.appendingPathComponent(name),
+            vault.appendingPathComponent(noteRel).deletingLastPathComponent().appendingPathComponent(name),
+            vault.appendingPathComponent(name)
+        ]
+        return candidates.first { fm.fileExists(atPath: $0.path) }?.path
+    }
+
     /// 把一篇笔记里的 `- [ ] xxx` 解析成待办；已完成 / 被过滤掉的不返回
     static func parse(text: String, rel: String, title: String, mtime: Date, source: String, limit: Int = 400) -> [FDTodo] {
         let ns = text as NSString
@@ -248,6 +273,7 @@ final class FDIdle {
             if s.count > 4 {
                 var cand = FDTodo(text: s, noteRel: rel, noteTitle: title, modified: mtime)
                 cand.source = source
+                if s.hasPrefix("🖼") { cand.image = imagePath(after: m.range, in: ns, noteRel: rel) }
                 if !FDDone.isDone(cand), !FDTodoFlow.shared.isCancelled(cand), FDIdle.filterOut?(cand) != true { out.append(cand) }
             }
             if out.count >= limit { stop.pointee = true }
@@ -464,9 +490,11 @@ final class FDTodoPanel: NSObject {
         root.addSubview(closeBtn)
 
         let cleaning = todos.contains { FDTodoCleaner.shared.remaining(FDDone.key($0)) != nil }
+        // 豆包（办公模式）· 2026-12-14：有图片待办时点文字直接打开图片
+        let openHint = todos.contains { $0.image != nil } ? "点文字＝跳过去 / 打开图片" : "点文字＝跳过去"
         let foot = NSTextField(labelWithString: cleaning
             ? "🔴 到点没处理，倒计时走完就自动清理 · 点方框＝做完了"
-            : "点方框＝做完了 · 点文字＝跳过去 · 点 ⏱＝25 分钟倒计时（再点取消）")
+            : "点方框＝做完了 · \(openHint) · 点 ⏱＝25 分钟倒计时（再点取消）")
         foot.font = NSFont.systemFont(ofSize: 10)
         foot.textColor = MPSkin.active.text3
         foot.frame = NSRect(x: 16, y: 8, width: FDTodoPanel.w - 32, height: 14)

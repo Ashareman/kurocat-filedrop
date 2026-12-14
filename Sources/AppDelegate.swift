@@ -201,23 +201,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 : "已取消倒计时")
         }
 
-        // 复制东西时猫头冒💡
-        clipBubble.onSave = { text in
-            let rel = FDClip.saveToVault(text)
-            // 豆包（办公模式）· 2026-12-11：提示条改成会折行，路径整条显示
-            self.overlayWindow.catView.showToast(text: "已收进知识库 · \(rel)")
+        // 复制东西时猫头冒💡（文字或图片，豆包（办公模式）· 2026-12-14）
+        clipBubble.onSave = { item in
+            switch item {
+            case .text(let text):
+                let rel = FDClip.saveToVault(text)
+                // 豆包（办公模式）· 2026-12-11：提示条改成会折行，路径整条显示
+                self.overlayWindow.catView.showToast(text: "已收进知识库 · \(rel)")
+            case .image(let img):
+                if let rel = FDClip.saveImageToVault(img) {
+                    self.overlayWindow.catView.showToast(text: "图片已收进知识库 · \(rel)")
+                } else {
+                    self.overlayWindow.catView.showToast(text: "图片没存进去")
+                }
+            }
         }
-        clipBubble.onTodo = { text in
-            let one = FDClip.saveAsTodo(text)
-            // 豆包（办公模式）· 2026-12-11：待办内容整条显示（原来只露前 18 个字）
-            self.overlayWindow.catView.showToast(text: "已存成待办 · \(one)")
+        clipBubble.onTodo = { item in
+            switch item {
+            case .text(let text):
+                let one = FDClip.saveAsTodo(text)
+                // 豆包（办公模式）· 2026-12-11：待办内容整条显示（原来只露前 18 个字）
+                self.overlayWindow.catView.showToast(text: "已存成待办 · \(one)")
+            case .image(let img):
+                if let r = FDClip.saveImageAsTodo(img) {
+                    self.overlayWindow.catView.showToast(text: "图片已存成待办 · \(r.title) · 点这条待办就能打开图（\(r.imageRel)）")
+                } else {
+                    self.overlayWindow.catView.showToast(text: "图片没存进去")
+                }
+            }
         }
-        clipBubble.onAsk = { text in
-            MindPalace.shared.openSearch(text)
+        clipBubble.onAsk = { item in
+            switch item {
+            case .text(let text): MindPalace.shared.openSearch(text)
+            case .image(let img): MindPalace.shared.openSearch(img.caption)   // 跟着的文字不像正文时，气泡里不显示这个按钮
+            }
         }
-        clipBubble.onWeekly = { text in
-            _ = FDWeekly.appendMaterial(text)
-            self.overlayWindow.catView.showToast(text: "已记入本周素材 · \(FDWeekly.weekKey())")
+        clipBubble.onWeekly = { item in
+            switch item {
+            case .text(let text):
+                _ = FDWeekly.appendMaterial(text)
+                self.overlayWindow.catView.showToast(text: "已记入本周素材 · \(FDWeekly.weekKey())")
+            case .image(let img):
+                if FDWeekly.appendImageMaterial(img) != nil {
+                    self.overlayWindow.catView.showToast(text: "图片已记入本周素材 · \(FDWeekly.weekKey())")
+                } else {
+                    self.overlayWindow.catView.showToast(text: "图片没存进去")
+                }
+            }
         }
         clipWatcher.onClip = { [weak self] text in
             guard let self else { return }
@@ -228,6 +258,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 FD.log("💡 重复内容：\(when)收进过\(action)")
             }
             self.clipBubble.show(text, near: self.overlayWindow.frame, duplicate: dup)
+        }
+        // 豆包（办公模式）· 2026-12-14：剪贴板里是图片（截图 / 右键复制图片）
+        clipWatcher.onClipImage = { [weak self] img in
+            guard let self else { return }
+            var dup: String?
+            if let (action, mins) = FDClip.previous(h: img.digest) {
+                let when = mins < 1 ? "刚刚" : (mins < 60 ? "\(mins) 分钟前" : "\(mins / 60) 小时前")
+                dup = "⚠️ \(when)已经收进\(action)了"
+                FD.log("💡 重复图片：\(when)收进过\(action)")
+            }
+            self.clipBubble.show(image: img, near: self.overlayWindow.frame, duplicate: dup)
         }
         clipWatcher.isBubbleVisible = { [weak self] in self?.clipBubble.visible ?? false }
         clipWatcher.isEnabled = { [weak self] in
@@ -1899,7 +1940,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 豆包（办公模式）· 2026-12-11：把剪藏待办卡片叫出来（热键 / 菜单 / 空闲提醒 / 倒计时到点都用它）
     func showTodos(_ todos: [FDTodo]? = nil, title: String? = nil) {
         todoPanel.onOpen = { [weak self] t in
-            if let l = t.link, !l.isEmpty, let u = URL(string: l) { NSWorkspace.shared.open(u) }
+            // 豆包（办公模式）· 2026-12-14：图片待办直接打开图片
+            if let p = t.image, FileManager.default.fileExists(atPath: p) {
+                NSWorkspace.shared.open(URL(fileURLWithPath: p))
+            }
+            else if let l = t.link, !l.isEmpty, let u = URL(string: l) { NSWorkspace.shared.open(u) }
             else if !t.noteRel.isEmpty { self?.openNoteRel(t.noteRel) }
         }
         let list = todos ?? Array(idle.pick(3))
@@ -1937,8 +1982,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .showTodos:
             showTodos()
         case .clipVault:
-            guard let text = NSPasteboard.general.string(forType: .string),
-                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            let pb = NSPasteboard.general
+            let text = pb.string(forType: .string).map(FDClip.normalize) ?? ""
+            // 豆包（办公模式）· 2026-12-14：剪贴板里是图片就收图片（后台转 PNG，不卡界面）
+            if FDClip.classify(text: text, hasImage: FDClip.hasImage(pb), hasFileURL: FDClip.hasFileURL(pb)) == .image,
+               let raw = FDClip.rawImage(from: pb) {
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    let img = FDClip.makeImage(raw: raw, caption: text)
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        guard let img, let rel = FDClip.saveImageToVault(img) else {
+                            self.overlayWindow.catView.showToast(text: "剪贴板里的图片读不出来")
+                            return
+                        }
+                        self.overlayWindow.catView.showToast(text: "图片已收进知识库 · \(rel)")
+                    }
+                }
+                return
+            }
+            guard !text.isEmpty else {
                 overlayWindow.catView.showToast(text: "剪贴板里没有文字")
                 return
             }

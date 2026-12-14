@@ -60,6 +60,19 @@ if let idx = CommandLine.arguments.firstIndex(of: "--clip-shot"),
     exit(0)
 }
 
+// 豆包（办公模式）· 2026-12-14：调试：KuroCat --clip-image-shot /tmp/ci.png [跟着图的文字]
+if let idx = CommandLine.arguments.firstIndex(of: "--clip-image-shot"),
+   idx + 1 < CommandLine.arguments.count {
+    let path = CommandLine.arguments[idx + 1]
+    let caption = (idx + 2 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 2] : ""
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let b = FDClipBubble()
+    b.debugShow(image: FDClip.sampleImage(caption: caption), to: path)
+    RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+    exit(0)
+}
+
 // 调试：KuroCat --palace-zoom 0.35 /tmp/p.png
 if let idx = CommandLine.arguments.firstIndex(of: "--palace-zoom"),
    idx + 2 < CommandLine.arguments.count {
@@ -164,7 +177,9 @@ if let idx = CommandLine.arguments.firstIndex(of: "--map-bench") {
 // 豆包（办公模式）· 2026-12-14：待办类自检的护栏。
 // 这两项自检会整篇覆盖收件箱里的「剪藏待办.md」，还会改写流程 / 线索 / 飞书状态；
 // 没指向临时目录就直接拒绝运行 —— 2026-12-14 回归时漏配环境变量，真实笔记被测试内容盖过一次。
-func requireSandbox(_ names: [String], _ flag: String) {
+func requireSandbox(_ names: [String], _ flag: String,
+                    _ what: String = "这项自检会整篇覆盖「剪藏待办.md」并改写流程、线索、飞书状态",
+                    checkVault: Bool = true) {
     let env = ProcessInfo.processInfo.environment
     let missing = names.filter { (env[$0] ?? "").isEmpty }
     let home = NSHomeDirectory()
@@ -180,28 +195,96 @@ func requireSandbox(_ names: [String], _ flag: String) {
         .resolvingSymlinksInPath
     var why: [String] = []
     if !missing.isEmpty { why.append("缺少 " + missing.joined(separator: " / ")) }
-    if !realVault.isEmpty, inbox == realVault + "/00_收件箱" || inbox.hasPrefix(realVault + "/") {
+    if checkVault, !realVault.isEmpty, inbox == realVault + "/00_收件箱" || inbox.hasPrefix(realVault + "/") {
         why.append("知识库落点还是真实库（\(inbox)）")
     }
     if state == realState { why.append("状态落点还是真实目录（\(state)）") }
     guard why.isEmpty else {
         FileHandle.standardError.write(Data("""
         拒绝运行 \(flag)：\(why.joined(separator: "；"))。
-        这项自检会整篇覆盖「剪藏待办.md」并改写流程、线索、飞书状态，必须先指向临时目录（放家目录下，别放 /tmp）：
+        \(what)，必须先指向临时目录（放家目录下，别放 /tmp）：
           D=$(mktemp -d "$HOME/.kc_test.XXXXXX"); mkdir -p "$D/state" "$D/vault" "$D/shots"
           FILEDROP_VAULT="$D/vault" FILEDROP_STATE="$D/state" KUROCAT_LARK_STATE="$D/state/lark.json" \
           KuroCat \(flag) "$D/shots/x"
+        （该入口上方注释里写了它还要哪些环境变量）
 
         """.utf8))
         exit(2)
     }
 }
 
+// 豆包（办公模式）· 2026-12-14：自检护栏（续）。
+// 2026-12-14 18:01 回归时，这几个自检因为没配环境变量跑在了真实状态上：
+// 线索自检先删掉了真实的 todo-flow.json / todo-threads.json / done.jsonl，飞书收件箱自检盖掉了 lark.json，
+// 归位自检清空了归档流水、往别名表里塞了测试客户。现在没指向临时目录就拒绝运行。
+
+/// 只要求状态目录是临时的（自检不碰知识库时用）
+func requireTempState(_ names: [String], _ flag: String, _ what: String) {
+    requireSandbox(names, flag, what, checkVault: false)
+}
+
+/// 要求这几个环境变量指着临时文件（不能是真实状态目录里的文件）
+func requireTempFiles(_ names: [String], _ flag: String, _ what: String) {
+    let env = ProcessInfo.processInfo.environment
+    let realState = (NSHomeDirectory() + "/.filedrop" as NSString).resolvingSymlinksInPath
+    var why: [String] = []
+    for n in names {
+        guard let p = env[n], !p.isEmpty else { why.append("缺少 \(n)"); continue }
+        let dir = (URL(fileURLWithPath: p).deletingLastPathComponent().path as NSString)
+            .resolvingSymlinksInPath
+        if dir == realState || dir.hasPrefix(realState + "/") {
+            why.append("\(n) 还是真实状态目录里的文件（\(p)）")
+        }
+    }
+    guard why.isEmpty else {
+        FileHandle.standardError.write(Data("""
+        拒绝运行 \(flag)：\(why.joined(separator: "；"))。
+        \(what)，必须先指向临时文件（放家目录下，别放 /tmp）：
+          D=$(mktemp -d "$HOME/.kc_test.XXXXXX"); mkdir -p "$D/state"
+          FILEDROP_ARCHIVE_FILE="$D/state/archive.jsonl" FILEDROP_ALIAS_FILE="$D/state/alias.json" \
+          KuroCat \(flag)
+
+        """.utf8))
+        exit(2)
+    }
+}
+
+// 豆包（办公模式）· 2026-12-14：剪贴板图片自检的护栏 —— 除了知识库和状态，剪藏历史也要指向临时文件
+func requireClipSandbox(_ flag: String) {
+    requireSandbox(["FILEDROP_VAULT", "FILEDROP_STATE", "FILEDROP_CLIP_HISTORY"], flag,
+                   "这项自检会往收件箱写「剪藏待办.md」「剪藏-当天.md」「周报素材」，并写完成记录和剪藏历史")
+    let real = (NSHomeDirectory() + "/.filedrop/clip-history.jsonl" as NSString).resolvingSymlinksInPath
+    let cur = (FDClip.historyFile.path as NSString).resolvingSymlinksInPath
+    guard cur != real else {
+        FileHandle.standardError.write(Data("拒绝运行 \(flag)：剪藏历史还是真实文件（\(cur)）。\n".utf8))
+        exit(2)
+    }
+}
+
+// 豆包（办公模式）· 2026-12-14：剪贴板图片自检（临时知识库 + 临时状态 + 临时剪藏历史；不碰系统剪贴板、不动真实数据）
+//   D=$(mktemp -d "$HOME/.kc_test.XXXXXX"); mkdir -p "$D/state" "$D/vault" "$D/shots"
+//   FILEDROP_VAULT="$D/vault" FILEDROP_STATE="$D/state" FILEDROP_CLIP_HISTORY="$D/state/clip-history.jsonl" \
+//   KuroCat --clip-image-test "$D/shots/x"
+if let idx = CommandLine.arguments.firstIndex(of: "--clip-image-test") {
+    guard idx + 1 < CommandLine.arguments.count else {
+        FileHandle.standardError.write(Data("拒绝运行 --clip-image-test：后面要跟截图前缀（临时目录里的路径）。\n".utf8))
+        exit(2)
+    }
+    requireClipSandbox("--clip-image-test")
+    let prefix = CommandLine.arguments[idx + 1]
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    exit(FDClipImageSelfTest.run(prefix: prefix) ? 0 : 1)
+}
+
 // 豆包（办公模式）· 2026-12-11：待办收尾自检（临时知识库 + 临时状态目录，不动真实数据）
 //   FILEDROP_VAULT=<临时库> FILEDROP_STATE=<临时状态> KUROCAT_LARK_STATE=<临时状态>/lark.json \
 //   KuroCat --todo-test <截图前缀>
-if let idx = CommandLine.arguments.firstIndex(of: "--todo-test"),
-   idx + 1 < CommandLine.arguments.count {
+if let idx = CommandLine.arguments.firstIndex(of: "--todo-test") {
+    guard idx + 1 < CommandLine.arguments.count else {
+        FileHandle.standardError.write(Data("拒绝运行 --todo-test：后面要跟截图前缀（临时目录里的路径）。\n".utf8))
+        exit(2)
+    }
     requireSandbox(["FILEDROP_VAULT", "FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--todo-test")
     let prefix = CommandLine.arguments[idx + 1]
     let app = NSApplication.shared
@@ -212,8 +295,11 @@ if let idx = CommandLine.arguments.firstIndex(of: "--todo-test"),
 // 豆包（办公模式）· 2026-12-14：待办流程自检（临时知识库 + 临时状态目录 + 假智能体，不动真实数据）
 //   FILEDROP_VAULT=<临时库> FILEDROP_STATE=<临时状态> KUROCAT_LARK_STATE=<临时状态>/lark.json \
 //   KuroCat --todo-flow-test <截图前缀>
-if let idx = CommandLine.arguments.firstIndex(of: "--todo-flow-test"),
-   idx + 1 < CommandLine.arguments.count {
+if let idx = CommandLine.arguments.firstIndex(of: "--todo-flow-test") {
+    guard idx + 1 < CommandLine.arguments.count else {
+        FileHandle.standardError.write(Data("拒绝运行 --todo-flow-test：后面要跟截图前缀（临时目录里的路径）。\n".utf8))
+        exit(2)
+    }
     requireSandbox(["FILEDROP_VAULT", "FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--todo-flow-test")
     let prefix = CommandLine.arguments[idx + 1]
     let app = NSApplication.shared
@@ -307,6 +393,8 @@ if CommandLine.arguments.contains("--skills") {
 //   KuroCat --threads-test       离线自检（配合 KUROCAT_LARK_STATE / FILEDROP_STATE 指向临时目录）
 //   KuroCat --threads-rename     给所有归了两条以上的线索按内容重新起名（模型可用时用模型）
 if CommandLine.arguments.contains("--threads-test") {
+    requireTempState(["FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--threads-test",
+                     "这项自检会先删掉状态目录里的 todo-threads.json / done.jsonl / todo-flow.json，再写测试数据")
     _ = NSApplication.shared
     exit(FDTodoThreadsSelfTest.run() ? 0 : 1)
 }
@@ -852,6 +940,8 @@ if CommandLine.arguments.contains("--lark-inbox") {
 //   离线自检（不联网）：KuroCat --lark-inbox-test
 //   配合 KUROCAT_LARK_STATE / FILEDROP_STATE 指向临时目录，不碰真实状态
 if CommandLine.arguments.contains("--lark-inbox-test") {
+    requireTempState(["FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--lark-inbox-test",
+                     "这项自检会清空并改写飞书收件箱清单（lark.json）")
     _ = NSApplication.shared
     exit(FDLarkInboxSelfTest.run() ? 0 : 1)
 }
@@ -912,6 +1002,8 @@ if let idx = CommandLine.arguments.firstIndex(of: "--watch-ui-shot"),
 }
 
 if CommandLine.arguments.contains("--filing-test") {
+    requireTempFiles(["FILEDROP_ARCHIVE_FILE", "FILEDROP_ALIAS_FILE"], "--filing-test",
+                     "这项自检会清空并重写归档流水、往别名表里加测试客户")
     _ = NSApplication.shared
     exit(FDFilingSelfTest.run() ? 0 : 1)
 }

@@ -200,6 +200,8 @@ struct FDFlowIssue: Codable {
     var blockedReason: String?
     var runs: [FDFlowRun]
     var events: [FDFlowEvent]
+    /// 豆包（办公模式）· 2026-12-14：图片待办对应的图片文件（绝对路径）；老记录没有这个字段就是 nil
+    var image: String? = nil
 
     var activeRuns: [FDFlowRun] { runs.filter { $0.isActive } }
     var lastRun: FDFlowRun? { runs.last }
@@ -211,6 +213,7 @@ struct FDFlowIssue: Codable {
         var t = FDTodo(text: text, noteRel: noteRel, noteTitle: noteTitle, modified: updatedAt)
         t.link = link
         t.source = source
+        t.image = image
         return t
     }
 }
@@ -485,6 +488,7 @@ final class FDTodoFlow {
             if it.text != t.text { it.text = t.text; dirty = true }
             if it.noteTitle != t.noteTitle { it.noteTitle = t.noteTitle; dirty = true }
             if it.link != t.link { it.link = t.link; dirty = true }
+            if it.image != t.image { it.image = t.image; dirty = true }
             if dirty { it.updatedAt = Date(); issues[k] = it; saveLocked() }
             lock.unlock()
             return it
@@ -495,7 +499,7 @@ final class FDTodoFlow {
                              createdAt: now, updatedAt: now, blockedReason: nil, runs: [], events: [
                                 FDFlowEvent(at: now, kind: "system", who: "系统", text: "进入流程：待办 · 指派给我",
                                             from: nil, to: nil)
-                             ])
+                             ], image: t.image)
         issues[k] = it
         saveLocked()
         lock.unlock()

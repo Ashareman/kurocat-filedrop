@@ -72,6 +72,29 @@ enum FDWeekly {
         return s.count > 40 ? String(s.prefix(39)) + "…" : s
     }
 
+    /// 豆包（办公模式）· 2026-12-14：剪贴板里的图片记入周报素材。
+    /// 图片先落到收件箱的「剪藏图片」，这里只留一行 + 缩进嵌图（收集时嵌图行不算一条）。
+    @discardableResult
+    static func appendImageMaterial(_ img: FDClipImage, source: String = "剪贴板") -> URL? {
+        guard let file = FDClip.writeImage(img) else { return nil }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: materialDir, withIntermediateDirectories: true)
+        let f = materialFile()
+        let df = DateFormatter()
+        df.dateFormat = "MM-dd HH:mm"
+        df.locale = Locale(identifier: "zh_CN")
+
+        var body = ""
+        if !fm.fileExists(atPath: f.path) {
+            body += "# 周报素材 · \(weekKey())\n\n> 复制时点「记入周报」会攒到这里，周五一起整理。\n\n"
+        }
+        body += "- \(df.string(from: Date())) **\(FDClip.imageTitle(img))**（\(source)）\n"
+        body += "  ![[\(file.lastPathComponent)]]\n"
+        append(body, to: f)
+        FD.log("周报素材 +1：图片")
+        return f
+    }
+
     private static func append(_ s: String, to f: URL) {
         if let h = try? FileHandle(forWritingTo: f) {
             h.seekToEndOfFile()
