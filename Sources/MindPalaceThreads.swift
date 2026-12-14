@@ -127,7 +127,10 @@ final class MPThreadRow: NSView {
         }
 
         let tag = thread.isAuto ? "自动归类" : "手动聚合"
-        let meta = "\(tag) · \(thread.members.count) 条待办 · 未完成 \(live) · 更新于 "
+        // 豆包（办公模式）· 2026-12-14：名字是谁起的
+        let nameTag = thread.titleBy == "ai" ? " · AI 起名"
+            : (thread.titleBy == "local" ? " · 本地起名" : (thread.titleBy == "manual" ? " · 手动起名" : ""))
+        let meta = "\(tag) · \(thread.members.count) 条待办 · 未完成 \(live)\(nameTag) · 更新于 "
             + FDTodoFlow.stamp(thread.updatedAt)
         NSAttributedString(string: meta, attributes: [
             .font: MPG.font(10.5, .medium), .foregroundColor: MPG.accent

@@ -213,16 +213,31 @@ if CommandLine.arguments.contains("--todo-flow") {
 // 豆包（办公模式）· 2026-12-14：线索（把同一件事的几条待办归到一起）
 //   KuroCat --threads            列出每条线索
 //   KuroCat --threads-test       离线自检（配合 KUROCAT_LARK_STATE / FILEDROP_STATE 指向临时目录）
+//   KuroCat --threads-rename     给所有归了两条以上的线索按内容重新起名（模型可用时用模型）
 if CommandLine.arguments.contains("--threads-test") {
     _ = NSApplication.shared
     exit(FDTodoThreadsSelfTest.run() ? 0 : 1)
+}
+if CommandLine.arguments.contains("--threads-rename") {
+    let th = FDTodoThreads.shared
+    let before = Dictionary(th.all().map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
+    let n = th.renameAll()
+    let deadline = Date().addingTimeInterval(240)
+    while FDThreadNaming.busy() && Date() < deadline { Thread.sleep(forTimeInterval: 0.3) }
+    for t in th.all() where t.members.count >= 2 {
+        let who = t.titleBy == "ai" ? "AI" : (t.titleBy == "local" ? "本地" : t.titleBy)
+        print("[\(who)] \(before[t.id] ?? "")  →  \(t.title)  · \(t.members.count) 条")
+    }
+    print("重新起了 \(n) 条线索的名字")
+    exit(0)
 }
 if CommandLine.arguments.contains("--threads") {
     let th = FDTodoThreads.shared
     let open = Set(FDIdle.openTodos().map { FDDone.key($0) })
     for t in th.all() {
         let live = t.members.filter { open.contains($0.key) }.count
-        print("[\(t.isAuto ? "自动" : "手动")] \(t.title)  · \(t.members.count) 条（未完成 \(live)）")
+        let who = t.titleBy == "ai" ? " · AI 起名" : (t.titleBy == "local" ? " · 本地起名" : "")
+        print("[\(t.isAuto ? "自动" : "手动")] \(t.title)  · \(t.members.count) 条（未完成 \(live)）\(who)")
         print("    \(t.summary)")
         for m in t.members {
             print("    · \(open.contains(m.key) ? " " : "✓") \(m.text)  — \(m.title)")

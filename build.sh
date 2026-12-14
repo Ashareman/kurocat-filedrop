@@ -107,6 +107,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/FDTodoFlow.swift"   # 豆包（办公模式）· 2026-12-14：待办流程（状态 / 指派 / 运行 / 评审门 / 收件箱，移植自 Multica）
     "$ROOT/Sources/MindPalaceBoard.swift"   # 豆包（办公模式）· 2026-12-14：待办看板 + 详情抽屉
     "$ROOT/Sources/FDTodoThreads.swift"   # 豆包（办公模式）· 2026-12-14：线索（同一件事的几条待办归一起 + 补充说明）
+    "$ROOT/Sources/FDThreadNaming.swift"   # 豆包（办公模式）· 2026-12-14：线索起名（本地兜底 + 模型，每次聚合都重新起）
     "$ROOT/Sources/MindPalaceThreads.swift"   # 豆包（办公模式）· 2026-12-14：线索总览页 + 并入待办的菜单
     "$ROOT/Sources/FDOrganize.swift"
     "$ROOT/Sources/FDTags.swift"      # 豆包（办公模式）· 2026-12-10：开放标签层

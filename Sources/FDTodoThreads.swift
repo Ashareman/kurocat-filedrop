@@ -227,8 +227,39 @@ struct FDThread: Codable {
     var createdAt: Date
     var updatedAt: Date
     var lastAt: Date             // 最近一条消息的时间
+    /// 豆包（办公模式）· 2026-12-14：标题是谁起的
+    /// first = 第一条消息的第一句；local = 本地按内容起的；ai = 模型起的；manual = 你自己改的
+    var titleBy: String = "first"
+    /// 标题被手动改过（下次聚合仍按内容重新起名，旧名记在备注里）
+    var titleManual: Bool = false
+    /// 聚合次数：每次并入都 +1，模型起名回来时靠它对号（期间又并了别的就不采用）
+    var nameSeq: Int = 0
 
     var isAuto: Bool { origin == "auto" }
+}
+
+extension FDThread {
+    /// 老文件里没有后三个字段，按默认值读
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        summaryManual = try c.decodeIfPresent(Bool.self, forKey: .summaryManual) ?? false
+        origin = try c.decodeIfPresent(String.self, forKey: .origin) ?? "auto"
+        chatKey = try c.decodeIfPresent(String.self, forKey: .chatKey) ?? ""
+        chatName = try c.decodeIfPresent(String.self, forKey: .chatName) ?? ""
+        feishuThread = try c.decodeIfPresent(String.self, forKey: .feishuThread) ?? ""
+        members = try c.decodeIfPresent([FDThreadMember].self, forKey: .members) ?? []
+        notes = try c.decodeIfPresent([FDThreadNote].self, forKey: .notes) ?? []
+        keywords = try c.decodeIfPresent([String: Double].self, forKey: .keywords) ?? [:]
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+        lastAt = try c.decodeIfPresent(Date.self, forKey: .lastAt) ?? Date()
+        titleBy = try c.decodeIfPresent(String.self, forKey: .titleBy) ?? "first"
+        titleManual = try c.decodeIfPresent(Bool.self, forKey: .titleManual) ?? false
+        nameSeq = try c.decodeIfPresent(Int.self, forKey: .nameSeq) ?? 0
+    }
 }
 
 // MARK: - 存储与操作
@@ -252,6 +283,8 @@ final class FDTodoThreads {
     private let lock = NSLock()
     private var threads: [FDThread] = []
     private var loaded = false
+    /// 豆包（办公模式）· 2026-12-14：聚合后要交给模型起名的活（解锁之后再派出去）
+    private var nameJobs: [FDThreadNaming.Job] = []
 
     private init() {}
 
@@ -345,6 +378,87 @@ final class FDTodoThreads {
         return "线索 · \(t.members.count) 条"
     }
 
+    // MARK: 起名（豆包（办公模式）· 2026-12-14）
+
+    /// 每次聚合之后重新起名：先落一个本地名，再排一个模型起名的活
+    /// · 手动改过的标题也会被重新起（你要的是每次聚合都重新生成），旧名记进备注里
+    private func renameLocked(_ i: Int, now: Date, urgent: Bool) {
+        guard threads[i].members.count >= 2 else { return }
+        let old = threads[i].title
+        let wasManual = threads[i].titleManual
+        let name = FDThreadNaming.local(threads[i].members)
+        guard !name.isEmpty else { return }
+        threads[i].title = name
+        threads[i].titleBy = "local"
+        threads[i].titleManual = false
+        threads[i].nameSeq += 1
+        if wasManual, old != name {
+            threads[i].notes.append(FDThreadNote(id: "tn-" + FDTodoThreads.newID(), at: now, who: "系统",
+                                                 text: "原标题「\(old)」已按内容重新起名", kind: "sys"))
+        }
+        if threads[i].notes.count > 100 { threads[i].notes = Array(threads[i].notes.suffix(100)) }
+        nameJobs.append(FDThreadNaming.Job(id: threads[i].id, seq: threads[i].nameSeq,
+                                           members: threads[i].members, notes: threads[i].notes,
+                                           urgent: urgent))
+    }
+
+    /// 把攒着的起名活派出去（必须在放掉锁之后调）
+    private func flushNames() {
+        lock.lock()
+        let jobs = nameJobs
+        nameJobs = []
+        lock.unlock()
+        for j in jobs {
+            FDThreadNaming.request(id: j.id, seq: j.seq, members: j.members, notes: j.notes, urgent: j.urgent)
+        }
+    }
+
+    /// 模型起的名字回来了：期间这条线索又并过别的、或者你手动改过标题，就不采用
+    func applyModelName(id: String, seq: Int, name: String) {
+        lock.lock()
+        ensureLocked()
+        guard let i = threads.firstIndex(where: { $0.id == id }) else { lock.unlock(); return }
+        guard threads[i].nameSeq == seq, !threads[i].titleManual, threads[i].members.count >= 2 else {
+            lock.unlock()
+            return
+        }
+        threads[i].title = name
+        threads[i].titleBy = "ai"
+        saveLocked()
+        lock.unlock()
+        post()
+    }
+
+    /// 手动让它重新起一次名
+    func regenerate(id: String, now: Date = Date()) {
+        lock.lock()
+        ensureLocked()
+        guard let i = threads.firstIndex(where: { $0.id == id }) else { lock.unlock(); return }
+        renameLocked(i, now: now, urgent: true)
+        threads[i].updatedAt = now
+        saveLocked()
+        lock.unlock()
+        flushNames()
+        post()
+    }
+
+    /// 给所有归了两条以上的线索重新起名（命令行 --threads-rename 用）
+    @discardableResult
+    func renameAll(now: Date = Date()) -> Int {
+        lock.lock()
+        ensureLocked()
+        var n = 0
+        for i in threads.indices where threads[i].members.count >= 2 {
+            renameLocked(i, now: now, urgent: false)
+            n += 1
+        }
+        if n > 0 { saveLocked() }
+        lock.unlock()
+        flushNames()
+        if n > 0 { post() }
+        return n
+    }
+
     /// 这条线索在清单 / 看板里由谁代表：第一条还看得见的成员；都看不见就是第一条
     func memberKeys(of id: String, visible: Set<String>) -> [String] {
         lock.lock(); defer { lock.unlock() }
@@ -431,6 +545,7 @@ final class FDTodoThreads {
         threads[i].lastAt = max(threads[i].lastAt, at)
         threads[i].updatedAt = now
         refreshSummaryLocked(i)
+        renameLocked(i, now: now, urgent: false)      // 又并进来一条：按内容重新起名
     }
 
     private func makeAutoLocked(item: FDLarkInbox.Item, member: FDThreadMember,
@@ -472,6 +587,7 @@ final class FDTodoThreads {
         pruneLocked()
         saveLocked()
         lock.unlock()
+        flushNames()
         post()
         return (joined, created)
     }
@@ -507,13 +623,17 @@ final class FDTodoThreads {
                             FDThreadNote(id: "tn-" + FDTodoThreads.newID(), at: now, who: "系统",
                                          text: "手动聚合成一条线索（\(members.count) 条待办）", kind: "sys")
                          ],
-                         keywords: [:], createdAt: now, updatedAt: now, lastAt: now)
+                         keywords: [:], createdAt: now, updatedAt: now, lastAt: now,
+                         // 给了标题就是你起的；没给就先放第一句，聚合起来后再按内容重新起
+                         titleBy: title.isEmpty ? "first" : "manual", titleManual: !title.isEmpty)
         threads.append(t)
         refreshSummaryLocked(threads.count - 1)
+        if title.isEmpty { renameLocked(threads.count - 1, now: now, urgent: true) }
         pruneLocked()
         saveLocked()
         let out = threads.last
         lock.unlock()
+        flushNames()
         post()
         return out
     }
@@ -537,11 +657,18 @@ final class FDTodoThreads {
                                                  text: "并入：\(t)", kind: "sys"))
         }
         if threads[i].notes.count > 100 { threads[i].notes = Array(threads[i].notes.suffix(100)) }
+        // 手动并过的东西是你自己整理的：以后自动归类不再往里塞，也不再带会话标识
+        threads[i].origin = "manual"
+        threads[i].chatKey = ""
+        threads[i].chatName = ""
+        threads[i].feishuThread = ""
         threads[i].updatedAt = now
         refreshSummaryLocked(i)
+        renameLocked(i, now: now, urgent: true)      // 每次聚合都重新起名
         pruneLocked()
         saveLocked()
         lock.unlock()
+        flushNames()
         post()
     }
 
@@ -589,6 +716,9 @@ final class FDTodoThreads {
         ensureLocked()
         if let i = threads.firstIndex(where: { $0.id == id }) {
             threads[i].title = t
+            threads[i].titleBy = "manual"
+            threads[i].titleManual = true
+            threads[i].nameSeq += 1          // 模型那边在途的名字作废
             threads[i].updatedAt = Date()
             saveLocked()
         }
@@ -696,6 +826,8 @@ enum FDTodoThreadsSelfTest {
         }
 
         let th = FDTodoThreads.shared
+        let modelWas = FDThreadNaming.useModel
+        FDThreadNaming.useModel = false          // 自检不联网：只用本地起名
         th.resetForTest()
         for f in ["todo-threads.json", "done.jsonl", "todo-flow.json"] {
             try? FileManager.default.removeItem(at: FD.stateFile(f))
@@ -749,7 +881,11 @@ enum FDTodoThreadsSelfTest {
         let pcb = th.thread(ofKey: pcbKey)
         check(pcb?.members.count == 2, "PCB 线索里有 2 条待办")
         check(pcb?.origin == "auto" && pcb?.isAuto == true, "来源是自动归类")
-        check(pcb?.title == "让他们抓紧把PCB改一版", "标题取第一条消息：" + (pcb?.title ?? ""))
+        check(pcb?.title == "PCB · 改一版", "聚合后按内容重新起名：" + (pcb?.title ?? ""))
+        check(pcb?.titleBy == "local" && pcb?.nameSeq == 1, "先落本地名，等模型来润色")
+        let emmcThread = th.thread(ofKey: FDDone.key(FDLarkInbox.todo(added1[1])))
+        check(emmcThread?.title == "emmc中间走线过去" && emmcThread?.titleBy == "first",
+              "只有一条消息的线索还用原文第一句")
         check((pcb?.summary ?? "").contains("2 条消息") && (pcb?.summary ?? "").contains("PCB"),
               "补充说明写了来源与关键词：" + (pcb?.summary ?? ""))
         check(th.badge(forKey: pcbKey) == "线索 · 2 条", "卡片角标：线索 · 2 条")
@@ -879,6 +1015,66 @@ enum FDTodoThreadsSelfTest {
               && th.thread(ofKey: FDDone.key(FDLarkInbox.todo(d2[1])))?.members.count == 1,
               "私聊里隔了 90 分钟的两条不并")
 
+        // 起名（豆包（办公模式）· 2026-12-14）：每次聚合都按内容重新起
+        check(FDThreadNaming.phrases("让他们抓紧把PCB改一版") == ["抓紧把", "改一版"],
+              "切出中文片段并剥掉句首客套话")
+        check(FDThreadNaming.phrases("设备打不开") == ["设备打不开"], "否定词不会被剥掉")
+        let burst = th.thread(ofKey: FDDone.key(FDLarkInbox.todo(s1[0])))
+        check(burst?.title == "抓一份开机日志", "连发归到一起后按内容起名：" + (burst?.title ?? ""))
+        check(FDThreadNaming.clean("「SC236 NFC 偶发失败」") == "SC236 NFC 偶发失败", "清洗：去引号")
+        check(FDThreadNaming.clean("名字：抓开机日志。") == "抓开机日志", "清洗：去前缀和句号")
+        check(FDThreadNaming.clean("1. 设备打不开\n2. 抓日志") == "设备打不开", "清洗：只取第一行、去编号")
+        check(FDThreadNaming.clean("抱歉，我无法完成") == nil && FDThreadNaming.clean("待办") == nil
+              && FDThreadNaming.clean("") == nil, "清洗：不像名字的作废")
+        check(FDThreadNaming.clean("SC236 无法开机") == "SC236 无法开机", "清洗：带「无法」的正经名字保留")
+        check(FDThreadNaming.clean("光感sensor日志抓取与QXDM确认中") == "光感sensor日志抓取",
+              "清洗：太长的名字断在虚词处，不把词劈开")
+
+        // 手动改过的标题，下次聚合还是会被重新起（旧名记进备注）
+        let bid = burst?.id ?? ""
+        let seq0 = th.thread(id: bid)?.nameSeq ?? 0
+        th.rename(id: bid, title: "设备打不开")
+        check(th.thread(id: bid)?.titleBy == "manual" && th.thread(id: bid)?.titleManual == true, "手动改标题")
+        let extra = FDLarkInbox.ingest(at: [], dm: [
+            dm("om_d5", "樊航", "下午的会议改到三点半", time: "2026-12-14 15:40"),
+        ], me: me)
+        th.merge([FDThreadMember(item: extra[0])], into: bid)
+        let after = th.thread(id: bid)
+        check(after?.members.count == 5, "并进第 5 条，实际 \(after?.members.count ?? 0)")
+        check(after?.title == FDThreadNaming.local(after?.members ?? []) && after?.title != "设备打不开",
+              "聚合后重新起名：" + (after?.title ?? ""))
+        check(after?.titleManual == false && after?.titleBy == "local", "手动标题被重新起掉")
+        check((after?.notes ?? []).contains { $0.text.contains("原标题「设备打不开」") }, "旧标题记进备注")
+        check(after?.nameSeq == seq0 + 2, "聚合次数对得上（手动改 1 + 并入 1）")
+        check(after?.origin == "manual", "手动并过的线索不再被自动归类塞东西")
+
+        // 模型起的名字回来：期间没再动过才采用
+        let seqNow = th.thread(id: bid)?.nameSeq ?? 0
+        th.applyModelName(id: bid, seq: seqNow, name: "SC236 设备打不开抓日志")
+        check(th.thread(id: bid)?.title == "SC236 设备打不开抓日志" && th.thread(id: bid)?.titleBy == "ai",
+              "模型起的名字替换本地名")
+        th.applyModelName(id: bid, seq: seqNow - 1, name: "过期的名字")
+        check(th.thread(id: bid)?.title == "SC236 设备打不开抓日志", "对不上号的模型名不采用")
+        th.rename(id: bid, title: "我自己起的")
+        th.applyModelName(id: bid, seq: th.thread(id: bid)?.nameSeq ?? 0, name: "模型又来了")
+        check(th.thread(id: bid)?.title == "我自己起的", "手动改过的标题不会被模型覆盖")
+        th.resetForTest()
+        check(th.thread(id: bid)?.titleBy == "manual", "新字段写进文件并能读回来")
+
+        // 老文件（没有新字段）照读
+        let oldJSON = """
+        {"id":"th-old","title":"老线索","origin":"auto","chatName":"某群","members":[{"key":"k1","text":"PCB 改一版","source":"群@","title":"某群 · 人","link":"","at":"2026-12-11T10:00:00Z","msgID":""}],"createdAt":"2026-12-11T10:00:00Z","updatedAt":"2026-12-11T10:00:00Z","lastAt":"2026-12-11T10:00:00Z"}
+        """
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        if let t = try? dec.decode(FDThread.self, from: Data(oldJSON.utf8)) {
+            check(t.titleBy == "first" && t.nameSeq == 0 && !t.titleManual && t.members.count == 1,
+                  "老文件没有新字段也能读")
+        } else {
+            check(false, "老文件解码失败")
+        }
+
+        FDThreadNaming.useModel = modelWas
         print(ok ? "线索自检通过" : "线索自检有失败项")
         return ok
     }
