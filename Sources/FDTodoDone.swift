@@ -750,9 +750,19 @@ final class FDConclusionPanel: NSObject, NSTextViewDelegate {
         guard let p = panel, let host = p.contentView else { return }
         let t = MPSkin.active
         p.appearance = NSAppearance(named: t.isDark ? .darkAqua : .aqua)
-        host.layer?.backgroundColor = t.panelFill.cgColor
+        // 豆包（办公模式）· 2026-12-14：处理结论弹窗改成不透明 —— 半透明时和背后的东西叠在一起看不清
+        host.layer?.backgroundColor = t.panelSolid.cgColor
         host.layer?.cornerRadius = t.panelRadius
         host.layer?.borderColor = t.panelStroke.cgColor
+    }
+
+    /// 自检用：把弹窗搭起来（不显示）
+    func debugBuild() { if panel == nil { build() } }
+    /// 自检用：底板底色的不透明度（1 = 完全不透明）
+    var debugFillAlpha: CGFloat {
+        guard let c = panel?.contentView?.layer?.backgroundColor,
+              let n = NSColor(cgColor: c) else { return -1 }
+        return n.alphaComponent
     }
 
     private func skinChanged() {

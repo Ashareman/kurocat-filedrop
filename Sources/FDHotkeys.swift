@@ -240,9 +240,8 @@ final class FDQuickTodoPanel: NSObject, NSTextFieldDelegate {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.hidesOnDeactivate = false
 
-        let host = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: FDQuickTodoPanel.w, height: FDQuickTodoPanel.h))
-        host.blendingMode = .behindWindow
-        host.state = .active
+        // 豆包（办公模式）· 2026-12-14：快速存待办面板改成不透明 —— 原来是毛玻璃（NSVisualEffectView），和背后的东西叠在一起
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: FDQuickTodoPanel.w, height: FDQuickTodoPanel.h))
         host.wantsLayer = true
         host.layer?.masksToBounds = true
         host.layer?.borderWidth = 1
@@ -280,14 +279,34 @@ final class FDQuickTodoPanel: NSObject, NSTextFieldDelegate {
 
     /// 底板跟着思维宫殿的皮肤模板走
     private func applySkin() {
-        guard let p = panel, let host = p.contentView as? NSVisualEffectView else { return }
+        guard let p = panel, let host = p.contentView else { return }
         let t = MPSkin.active
         p.appearance = NSAppearance(named: t.isDark ? .darkAqua : .aqua)
-        host.material = t.backdropMaterial
+        // 豆包（办公模式）· 2026-12-14：不透明底色（和待办卡片同一个颜色）
+        host.layer?.backgroundColor = t.panelSolid.cgColor
         host.layer?.cornerRadius = t.panelRadius
         host.layer?.borderColor = t.panelStroke.cgColor
         titleLabel?.textColor = t.text
         hint?.textColor = t.text3
+    }
+
+    /// 自检用：把面板搭起来（不显示）
+    func debugBuild() { if panel == nil { build() } }
+    /// 调试：把面板搭起来离屏截图（不显示）
+    func debugShot(to path: String) {
+        if panel == nil { build() }
+        guard let v = panel?.contentView,
+              let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        if let d = rep.representation(using: .png, properties: [:]) {
+            try? d.write(to: URL(fileURLWithPath: path))
+        }
+    }
+    /// 自检用：底板底色的不透明度（1 = 完全不透明）
+    var debugFillAlpha: CGFloat {
+        guard let c = panel?.contentView?.layer?.backgroundColor,
+              let n = NSColor(cgColor: c) else { return -1 }
+        return n.alphaComponent
     }
 
     @objc private func onEnter() {

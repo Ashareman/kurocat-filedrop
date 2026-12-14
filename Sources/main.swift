@@ -73,6 +73,15 @@ if let idx = CommandLine.arguments.firstIndex(of: "--clip-image-shot"),
     exit(0)
 }
 
+// 豆包（办公模式）· 2026-12-14：调试：KuroCat --quick-shot <png>  快速存待办面板离屏截图（不显示）
+if let idx = CommandLine.arguments.firstIndex(of: "--quick-shot"),
+   idx + 1 < CommandLine.arguments.count {
+    let path = CommandLine.arguments[idx + 1]
+    _ = NSApplication.shared
+    FDQuickTodoPanel.shared.debugShot(to: path)
+    exit(0)
+}
+
 // 调试：KuroCat --palace-zoom 0.35 /tmp/p.png
 if let idx = CommandLine.arguments.firstIndex(of: "--palace-zoom"),
    idx + 2 < CommandLine.arguments.count {
@@ -405,7 +414,7 @@ if CommandLine.arguments.contains("--threads-test") {
     _ = NSApplication.shared
     exit(FDTodoThreadsSelfTest.run() ? 0 : 1)
 }
-// 豆包（办公模式）· 2026-12-14：思维宫殿窗口自检（只建一个空窗口，不碰任何状态）
+// 豆包（办公模式）· 2026-12-14：窗口 / 浮窗自检（只把窗口搭起来看属性，不显示、不碰任何状态）
 //   KuroCat --window-test
 if CommandLine.arguments.contains("--window-test") {
     _ = NSApplication.shared

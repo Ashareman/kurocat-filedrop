@@ -1250,6 +1250,14 @@ enum MPWindowSelfTest {
         w.onClose = { closed += 1 }
         w.close()
         check(closed == 1, "点关闭按钮走统一的收尾")
+        // 豆包（办公模式）· 2026-12-14：三个浮窗也必须不透明（快速存待办面板 / 处理结论弹窗 / 剪藏气泡）
+        FDQuickTodoPanel.shared.debugBuild()
+        check(FDQuickTodoPanel.shared.debugFillAlpha >= 0.999, "快速存待办面板的底板不透明")
+        FDConclusionPanel.shared.debugBuild()
+        check(FDConclusionPanel.shared.debugFillAlpha >= 0.999, "处理结论弹窗的底板不透明")
+        let bubble = FDClipBubble()
+        bubble.build()
+        check(bubble.debugFillAlpha >= 0.999, "剪藏气泡的底板不透明")
         print("窗口自检：\(ok) 项通过，\(bad) 项失败")
         return bad == 0
     }

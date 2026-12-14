@@ -496,6 +496,12 @@ final class FDClipBubble {
     static let w: CGFloat = 372
 
     var visible: Bool { panel?.isVisible ?? false }
+    /// 自检用：底板底色的不透明度（1 = 完全不透明）
+    var debugFillAlpha: CGFloat {
+        guard let c = panel?.contentView?.layer?.backgroundColor,
+              let n = NSColor(cgColor: c) else { return -1 }
+        return n.alphaComponent
+    }
 
     /// 调试：直接弹一次并截图
     func debugShow(_ text: String, to path: String) {
@@ -540,7 +546,8 @@ final class FDClipBubble {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let host = FDClipHostView(frame: NSRect(x: 0, y: 0, width: FDClipBubble.w, height: h))
         host.wantsLayer = true
-        host.layer?.backgroundColor = FDTheme.panel.withAlphaComponent(0.97).cgColor
+        // 豆包（办公模式）· 2026-12-14：剪藏气泡改成不透明 —— 原来 97% 不透明，会透出背后的一点东西
+        host.layer?.backgroundColor = FDTheme.panel.cgColor
         host.layer?.cornerRadius = 13
         host.layer?.borderWidth = 1
         host.layer?.borderColor = NSColor(white: 1, alpha: 0.1).cgColor
