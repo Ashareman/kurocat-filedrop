@@ -281,9 +281,9 @@ final class FDIdle {
         return out
     }
 
-    /// 只给剪藏待办，按笔记里的先后顺序
+    /// 只给剪藏待办，按笔记里的先后顺序；同一条线索只给一条（豆包（办公模式）· 2026-12-15：空闲弹出的卡片也用聚合后的）
     func pick(_ n: Int = 3) -> [FDTodo] {
-        Array(scanTodos().prefix(n))
+        Array(FDTodoThreads.shared.representatives(scanTodos()).prefix(n))
     }
 
     // MARK: 旧来源（已不进待办列表，只留给自检与旧脚本）
@@ -400,10 +400,30 @@ final class FDTodoPanel: NSObject {
     /// 点 ⏱：起 / 取消 25 分钟倒计时
     var onClock: ((FDTodo) -> Void)?
 
+    /// 这一行代表一条线索时：线索名 + 归在一起的待办（还没做完的成员）；不是线索就是 nil
+    /// 豆包（办公模式）· 2026-12-15：跟清单 / 看板一个口径
+    private static func threadInfo(of t: FDTodo, in todos: [FDTodo],
+                                   th: FDTodoThreads) -> (title: String?, line: String?) {
+        guard FDTodoThreads.collapsed else { return (nil, nil) }
+        guard let tr = th.thread(ofKey: FDDone.key(t)), tr.members.count >= 2 else { return (nil, nil) }
+        let done = FDDone.all()
+        var texts: [String] = []
+        for m in tr.members where !done.contains(m.key) {
+            texts.append(todos.first(where: { FDDone.key($0) == m.key })?.text ?? m.text)
+        }
+        if texts.isEmpty { texts = [t.text] }
+        return (tr.title, "🧵 线索 · \(tr.members.count) 条：" + texts.joined(separator: " / "))
+    }
+
     /// keepTimer = true 时不自动收起（手动叫出来的）；title 传 nil 用默认标题
     func show(_ todos: [FDTodo], near anchor: NSRect, keepTimer: Bool = false, title: String? = nil) {
         hideWork?.cancel()
-        rows = todos
+        // 豆包（办公模式）· 2026-12-15：卡片也用聚合后的 —— 同一条线索只留一条（代表），行上显示线索名和它归在一起的待办
+        let th = FDTodoThreads.shared
+        let list = th.representatives(todos)
+        let infos = list.map { FDTodoPanel.threadInfo(of: $0, in: todos, th: th) }
+        let hasThread = infos.contains { $0.title != nil }
+        rows = list
         shownTitle = title
         lastAnchor = anchor
         if panel == nil { build() }
@@ -416,13 +436,15 @@ final class FDTodoPanel: NSObject {
         let rowW = FDTodoPanel.w - 20
         let gap: CGFloat = 4
         // 豆包（办公模式）· 2026-12-11：每行按正文实际行数算高度，正文整段折行、不再截断；太高就出滚动条
-        let heights = todos.map { FDTodoRow.height(for: $0, width: rowW) }
-        let rowsH = heights.reduce(0, +) + gap * CGFloat(todos.count) + 2
+        let heights = zip(list, infos).map {
+            FDTodoRow.height(for: $0.0, width: rowW, title: $0.1.title, threadLine: $0.1.line)
+        }
+        let rowsH = heights.reduce(0, +) + gap * CGFloat(list.count) + 2
         let full = headH + rowsH + footH
-        let h = todos.isEmpty ? headH + 44 + footH : min(full, FDTodoPanel.maxHeight(near: anchor))
-        scrolling = !todos.isEmpty && full > h + 0.5
+        let h = list.isEmpty ? headH + 44 + footH : min(full, FDTodoPanel.maxHeight(near: anchor))
+        scrolling = !list.isEmpty && full > h + 0.5
 
-        let defaultHead = todos.isEmpty
+        let defaultHead = list.isEmpty
             ? "待办"
             : (keepTimer ? "待办 · 剪藏 + 飞书" : "歇了 \(FDIdle.shared.minutes) 分钟，这几件还挂着")
         let head = NSTextField(labelWithString: title ?? defaultHead)
@@ -432,7 +454,7 @@ final class FDTodoPanel: NSObject {
         head.frame = NSRect(x: 16, y: h - 30, width: FDTodoPanel.w - 50, height: 18)
         root.addSubview(head)
 
-        if todos.isEmpty {
+        if list.isEmpty {
             let e = NSTextField(labelWithString: "没有没勾的待办。复制内容后点「存成待办」，或按 ⌃⌥T 直接记一条；飞书里 @你 或私聊你的消息会自动收进来。")
             e.font = NSFont.systemFont(ofSize: 11.5)
             e.textColor = MPSkin.active.text2
@@ -441,7 +463,8 @@ final class FDTodoPanel: NSObject {
             root.addSubview(e)
         } else {
             func makeRow(_ i: Int, _ t: FDTodo, _ frame: NSRect) -> FDTodoRow {
-                let btn = FDTodoRow(frame: frame, todo: t, index: i)
+                let btn = FDTodoRow(frame: frame, todo: t, index: i,
+                                    title: infos[i].title, threadLine: infos[i].line)
                 btn.onTap = { [weak self] in
                     self?.onOpen?(t)
                     self?.hide()
@@ -464,13 +487,13 @@ final class FDTodoPanel: NSObject {
                 sv.documentView = doc
                 root.addSubview(sv)
                 var y: CGFloat = 0
-                for (i, t) in todos.enumerated() {
+                for (i, t) in list.enumerated() {
                     doc.addSubview(makeRow(i, t, NSRect(x: 10, y: y, width: rowW, height: heights[i])))
                     y += heights[i] + gap
                 }
             } else {
                 var top = h - headH - 2
-                for (i, t) in todos.enumerated() {
+                for (i, t) in list.enumerated() {
                     let hh = heights[i]
                     root.addSubview(makeRow(i, t, NSRect(x: 10, y: top - hh, width: rowW, height: hh)))
                     top -= hh + gap
@@ -489,12 +512,14 @@ final class FDTodoPanel: NSObject {
         closeBtn.action = #selector(closeTapped)
         root.addSubview(closeBtn)
 
-        let cleaning = todos.contains { FDTodoCleaner.shared.remaining(FDDone.key($0)) != nil }
+        let cleaning = list.contains { FDTodoCleaner.shared.remaining(FDDone.key($0)) != nil }
         // 豆包（办公模式）· 2026-12-14：有图片待办时点文字直接打开图片
-        let openHint = todos.contains { $0.image != nil } ? "点文字＝跳过去 / 打开图片" : "点文字＝跳过去"
+        let openHint = list.contains { $0.image != nil } ? "点文字＝跳过去 / 打开图片" : "点文字＝跳过去"
+        // 豆包（办公模式）· 2026-12-15：这一行代表一条线索时，勾掉是整条线索一起做完
+        let doneHint = hasThread ? "点方框＝整条线索一起做完" : "点方框＝做完了"
         let foot = NSTextField(labelWithString: cleaning
-            ? "🔴 到点没处理，倒计时走完就自动清理 · 点方框＝做完了"
-            : "点方框＝做完了 · \(openHint) · 点 ⏱＝25 分钟倒计时（再点取消）")
+            ? "🔴 到点没处理，倒计时走完就自动清理 · \(doneHint)"
+            : "\(doneHint) · \(openHint) · 点 ⏱＝25 分钟倒计时（再点取消）")
         foot.font = NSFont.systemFont(ofSize: 10)
         foot.textColor = MPSkin.active.text3
         foot.frame = NSRect(x: 16, y: 8, width: FDTodoPanel.w - 32, height: 14)
@@ -562,6 +587,12 @@ final class FDTodoPanel: NSObject {
               let n = NSColor(cgColor: c) else { return -1 }
         return n.alphaComponent
     }
+    /// 自检用：卡片上现在是哪几条（聚合后的）
+    func debugRowKeys() -> [String] { rowViews.map { $0.debugKey } }
+    /// 自检用：这一行显示的标题（代表线索时是线索名）
+    func debugRowTitle(_ key: String) -> String? { rowViews.first { $0.debugKey == key }?.debugTitle }
+    /// 自检用：这一行下面列出的归在一起的待办
+    func debugRowThreadLine(_ key: String) -> String? { rowViews.first { $0.debugKey == key }?.debugThreadLine }
 
     /// 卡片最高能占多少：不超过所在屏幕的可见高度（留 24pt），也不超过 720
     static func maxHeight(near anchor: NSRect) -> CGFloat {
@@ -571,10 +602,29 @@ final class FDTodoPanel: NSObject {
     }
 
     /// 勾掉：记进已完成 + 把源头也勾上 + 从卡里去掉，再问一句「要不要写处理结论」
+    /// 豆包（办公模式）· 2026-12-15：这一行代表一条线索时，线索里还看得见的成员一起完成（跟清单 / 看板一个口径），
+    /// 不然勾掉一条，同一条线索的下一条又冒出来
     func complete(_ t: FDTodo) {
-        FDDone.mark(t)
-        FDDone.closeSource(t)
-        FD.log("完成待办：\(t.text.prefix(24))")
+        let open = FDIdle.openTodos()
+        var members = [t]
+        if FDTodoThreads.collapsed,
+           let tr = FDTodoThreads.shared.thread(ofKey: FDDone.key(t)), tr.members.count >= 2 {
+            let vis = Set(open.map { FDDone.key($0) })
+            for m in tr.members where vis.contains(m.key) && m.key != FDDone.key(t) {
+                if let mt = open.first(where: { FDDone.key($0) == m.key }) { members.append(mt) }
+            }
+        }
+        let flow = FDTodoFlow.shared
+        for mt in members {
+            if flow.issue(FDDone.key(mt)) != nil {
+                flow.setStatus(.done, key: FDDone.key(mt))
+            } else {
+                FDDone.mark(mt)
+                FDDone.closeSource(mt)
+            }
+            FD.log("完成待办：\(mt.text.prefix(24))")
+        }
+        FDIdle.shared.invalidateCaches()
         rows.removeAll { FDDone.key($0) == FDDone.key(t) }
         if rows.isEmpty {
             hide()
@@ -584,11 +634,21 @@ final class FDTodoPanel: NSObject {
         FDConclusionPanel.shared.ask(t)
     }
 
-    /// 外面（到点自动清理）把列表改了：把还在的留下重新摆一遍
+    /// 外面（到点自动清理 / 飞书同步）把列表改了：把还在的留下重新摆一遍
     func refresh() {
         guard visible else { return }
-        let open = FDIdle.openTodos()
-        let keep = rows.filter { r in open.contains { FDDone.key($0) == FDDone.key(r) } }
+        let th = FDTodoThreads.shared
+        let open = th.representatives(FDIdle.openTodos())
+        let keys = Set(open.map { FDDone.key($0) })
+        var keep = rows.filter { keys.contains(FDDone.key($0)) }
+        // 豆包（办公模式）· 2026-12-15：代表被清掉了 → 同一条线索换一条还看得见的来代表
+        for r in rows where !keys.contains(FDDone.key(r)) {
+            guard let tr = th.thread(ofKey: FDDone.key(r)) else { continue }
+            if let next = open.first(where: { o in tr.members.contains { $0.key == FDDone.key(o) } }),
+               !keep.contains(where: { FDDone.key($0) == FDDone.key(next) }) {
+                keep.append(next)
+            }
+        }
         if keep.count == rows.count {
             rowViews.forEach { $0.needsDisplay = true }
         } else if keep.isEmpty {
@@ -629,6 +689,16 @@ final class FDTodoPanel: NSObject {
         NotificationCenter.default.addObserver(forName: .mpSkinChanged, object: nil, queue: .main) { [weak self] _ in
             self?.skinChanged()
         }
+        // 豆包（办公模式）· 2026-12-15：线索变了（并线索 / 重新起名）→ 卡片开着就按聚合后的重摆一遍
+        NotificationCenter.default.addObserver(forName: FDTodoThreads.changed, object: nil, queue: .main) { [weak self] _ in
+            self?.threadsChanged()
+        }
+    }
+
+    private func threadsChanged() {
+        guard visible else { return }
+        let auto = hideWork != nil
+        show(rows, near: lastAnchor, keepTimer: !auto, title: shownTitle)
     }
 
     /// 底板跟着思维宫殿的皮肤模板走（液态玻璃 · 浅色 / 深色）
@@ -671,6 +741,13 @@ private final class FDTodoDocView: NSView {
 final class FDTodoRow: NSView {
     private let todo: FDTodo
     private let index: Int
+    /// 豆包（办公模式）· 2026-12-15：这一行显示的正文 —— 代表一条线索时是线索的名字，否则是待办原文
+    private let title: String?
+    /// 豆包（办公模式）· 2026-12-15：这一行归在一起的待办（「🧵 线索 · N 条：…」），不是线索就没有
+    private let threadLine: String?
+    var debugKey: String { FDDone.key(todo) }
+    var debugTitle: String? { title }
+    var debugThreadLine: String? { threadLine }
     private var hover = false { didSet { needsDisplay = true } }
     var onTap: (() -> Void)?
     var onComplete: (() -> Void)?
@@ -684,21 +761,34 @@ final class FDTodoRow: NSView {
     static func textWidth(rowWidth: CGFloat) -> CGFloat { max(120, rowWidth - 32 - 46) }
 
     /// 正文整段折行后占多高
-    static func textHeight(for todo: FDTodo, width: CGFloat) -> CGFloat {
-        let bb = NSAttributedString(string: todo.text, attributes: [.font: bodyFont])
+    static func textHeight(for text: String, width: CGFloat) -> CGFloat {
+        let bb = NSAttributedString(string: text, attributes: [.font: bodyFont])
             .boundingRect(with: NSSize(width: textWidth(rowWidth: width), height: .greatestFiniteMagnitude),
                           options: [.usesLineFragmentOrigin, .usesFontLeading])
         return max(15, ceil(bb.height))
     }
 
-    /// 这一行要占多高：上面留 6，下面留给笔记名一行（22）
-    static func height(for todo: FDTodo, width: CGFloat) -> CGFloat {
-        28 + textHeight(for: todo, width: width)
+    /// 线索那一行（「🧵 线索 · N 条：…」）整段折行后占多高（豆包（办公模式）· 2026-12-15）
+    static func threadHeight(for text: String, width: CGFloat) -> CGFloat {
+        let bb = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 9.5)])
+            .boundingRect(with: NSSize(width: max(80, width - 118), height: .greatestFiniteMagnitude),
+                          options: [.usesLineFragmentOrigin, .usesFontLeading])
+        return max(12, ceil(bb.height))
     }
 
-    init(frame: NSRect, todo: FDTodo, index: Int) {
+    /// 这一行要占多高：上面留 6，下面留给笔记名一行（22）；代表线索时下面换成线索那一行（整段折行，不截断）
+    static func height(for todo: FDTodo, width: CGFloat,
+                       title: String? = nil, threadLine: String? = nil) -> CGFloat {
+        let body = textHeight(for: (title?.isEmpty == false) ? title! : todo.text, width: width)
+        if let s = threadLine, !s.isEmpty { return body + threadHeight(for: s, width: width) + 16 }
+        return 28 + body
+    }
+
+    init(frame: NSRect, todo: FDTodo, index: Int, title: String? = nil, threadLine: String? = nil) {
         self.todo = todo
         self.index = index
+        self.title = title
+        self.threadLine = threadLine
         super.init(frame: frame)
         addTrackingArea(NSTrackingArea(rect: bounds,
                                        options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
@@ -796,26 +886,39 @@ final class FDTodoRow: NSView {
             .font: FDTodoRow.bodyFont,
             .foregroundColor: MPSkin.active.text.withAlphaComponent(hover ? 1 : 0.86)
         ]
-        let bodyH = bounds.height - 28
-        NSAttributedString(string: todo.text, attributes: a)
+        let bodyText = (title?.isEmpty == false) ? title! : todo.text
+        let bodyH = FDTodoRow.textHeight(for: bodyText, width: bounds.width)
+        NSAttributedString(string: bodyText, attributes: a)
             .draw(with: NSRect(x: 32, y: bounds.height - 6 - bodyH,
                                width: FDTodoRow.textWidth(rowWidth: bounds.width), height: bodyH + 2),
                   options: [.usesLineFragmentOrigin, .usesFontLeading])
 
-        var n = todo.noteTitle
-        let noteRoom = bounds.width - 118          // 右下角留给倒计时
-        while n.count > 4 {
-            let w = NSAttributedString(string: n, attributes: [.font: NSFont.systemFont(ofSize: 9.5)]).size().width
-            if w <= noteRoom { break }
-            n = String(n.dropLast())
+        if let s = threadLine, !s.isEmpty {
+            // 代表线索：下面列出归在一起的待办（整段折行，不截断）
+            let sh = FDTodoRow.threadHeight(for: s, width: bounds.width)
+            NSAttributedString(string: s, attributes: [
+                .font: NSFont.systemFont(ofSize: 9.5),
+                .foregroundColor: MPSkin.active.text2
+            ])
+            .draw(with: NSRect(x: 32, y: bounds.height - 6 - bodyH - 4 - sh,
+                               width: max(80, bounds.width - 118), height: sh + 2),
+                  options: [.usesLineFragmentOrigin, .usesFontLeading])
+        } else {
+            var n = todo.noteTitle
+            let noteRoom = bounds.width - 118          // 右下角留给倒计时
+            while n.count > 4 {
+                let w = NSAttributedString(string: n, attributes: [.font: NSFont.systemFont(ofSize: 9.5)]).size().width
+                if w <= noteRoom { break }
+                n = String(n.dropLast())
+            }
+            if n != todo.noteTitle { n = String(n.dropLast()) + "…" }
+            let b: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 9.5),
+                .foregroundColor: MPSkin.active.text3
+            ]
+            NSAttributedString(string: n, attributes: b)
+                .draw(at: NSPoint(x: 32, y: 4))
         }
-        if n != todo.noteTitle { n = String(n.dropLast()) + "…" }
-        let b: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 9.5),
-            .foregroundColor: MPSkin.active.text3
-        ]
-        NSAttributedString(string: n, attributes: b)
-            .draw(at: NSPoint(x: 32, y: 4))
 
         // 右上角标来源
         let hasBadge = todo.source != "知识库"

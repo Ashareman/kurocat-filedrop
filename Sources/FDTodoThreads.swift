@@ -482,6 +482,17 @@ final class FDTodoThreads {
         return out
     }
 
+    /// 聚合后的清单：同一条线索只留一条（第一条还看得见的成员），非代表的不列 —— 清单 / 看板 / 猫身卡片一个口径。
+    /// 「合并」关掉时原样返回。
+    /// 豆包（办公模式）· 2026-12-15：猫空闲时弹出的待办卡片也用聚合后的
+    func representatives(_ todos: [FDTodo]) -> [FDTodo] {
+        guard FDTodoThreads.collapsed else { return todos }
+        let visible = Set(todos.map { FDDone.key($0) })
+        let hidden = hiddenKeys(visible: visible)
+        guard !hidden.isEmpty else { return todos }
+        return todos.filter { !hidden.contains(FDDone.key($0)) }
+    }
+
     // MARK: 自动归类
 
     /// 会话标识：群用 chat_id，私聊用对方的 open_id，都没有就用会话名兜底

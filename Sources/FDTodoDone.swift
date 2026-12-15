@@ -993,6 +993,48 @@ enum FDTodoSelfTest {
         try? FileManager.default.removeItem(at: FDKeyPerson.file)
         FDKeyPerson.reload()
 
+        // 猫身待办卡片：空闲弹出的是聚合后的（豆包（办公模式）· 2026-12-15）
+        th.resetForTest()
+        let wasCollapsed2 = FDTodoThreads.collapsed
+        let wasModel2 = FDThreadNaming.useModel
+        FDThreadNaming.useModel = false
+        FDTodoThreads.collapsed = true
+        let trio = Array(longs[2...4])
+        if let t = th.create(title: "卡片归类", members: trio.map { FDThreadMember(todo: $0) }) {
+            let k1 = FDDone.key(trio[0])
+            FDIdle.shared.invalidateCaches()
+            let picked = FDIdle.shared.pick(3)
+            check(picked.count == 3 && FDDone.key(picked[0]) == k1
+                  && !picked.contains { FDDone.key($0) == FDDone.key(trio[1]) }
+                  && !picked.contains { FDDone.key($0) == FDDone.key(trio[2]) },
+                  "卡片：空闲弹出的三条是聚合后的（同一条线索只给一条）")
+            let card5 = FDTodoPanel()
+            card5.show(picked, near: near, keepTimer: true)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            check(card5.debugRowKeys() == picked.map { FDDone.key($0) }, "卡片：只列代表行")
+            check(card5.debugRowTitle(k1) == t.title, "卡片：代表行显示线索名（跟清单 / 看板一致）")
+            let line = card5.debugRowThreadLine(k1) ?? ""
+            check(line.contains("线索 · 3 条") && line.contains(String(trio[1].text.prefix(12))),
+                  "卡片：行下列出归在一起的待办")
+            card5.snapshot(to: prefix + "-thread-card.png")
+            FDConclusionPanel.askSecondsOverride = 1
+            card5.complete(trio[0])
+            FDConclusionPanel.shared.hide()
+            FDConclusionPanel.askSecondsOverride = nil
+            check(FDDone.isDone(trio[0]) && FDDone.isDone(trio[1]) && FDDone.isDone(trio[2]),
+                  "卡片：勾掉 = 整条线索一起完成")
+            check(card5.visible && !card5.debugRowKeys().contains(k1)
+                  && card5.debugRowKeys().count == 2, "卡片：这条线索做完后从卡片里去掉，剩下的两条还在")
+            card5.hide()
+            th.dissolve(id: t.id)
+        } else {
+            check(false, "卡片：能建出线索")
+        }
+        FDThreadNaming.useModel = wasModel2
+        FDTodoThreads.collapsed = wasCollapsed2
+        th.resetForTest()
+        FDIdle.shared.invalidateCaches()
+
         // 结论弹窗：长待办不再只露一行
         FDConclusionPanel.shared.ask(longs[0], near: near)
         RunLoop.current.run(until: Date().addingTimeInterval(0.4))

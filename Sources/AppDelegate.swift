@@ -348,7 +348,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 空闲提醒：抬出剪藏待办
         idle.onIdle = { [weak self] todos in
             guard let self else { return }
-            let picked = todos.isEmpty ? [] : Array(todos.prefix(3))
+            // 豆包（办公模式）· 2026-12-15：空闲弹出的卡片也用聚合后的 —— 同一条线索只留一条，再取前 3 条
+            let merged = FDTodoThreads.shared.representatives(todos)
+            let picked = merged.isEmpty ? [] : Array(merged.prefix(3))
             self.showTodos(picked)
         }
         idle.isPanelVisible = { [weak self] in
@@ -1905,7 +1907,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func showLarkInboxTodos() {
         let list = FDLarkInbox.todos()
-        showTodos(list, title: list.isEmpty ? "飞书 @我 / 私聊：没有待办" : "飞书 @我 / 私聊 · \(list.count) 条")
+        // 豆包（办公模式）· 2026-12-15：卡片按聚合后的显示，标题的条数也跟着聚合后的算
+        let merged = FDTodoThreads.shared.representatives(list)
+        let title = list.isEmpty ? "飞书 @我 / 私聊：没有待办"
+            : "飞书 @我 / 私聊 · \(merged.count) 条"
+              + (merged.count < list.count ? "（另 \(list.count - merged.count) 条并在线索里）" : "")
+        showTodos(list, title: title)
     }
 
     @objc private func clearLarkInbox() {
