@@ -1008,4 +1008,48 @@ enum MPDawnSelfTest {
         print(failed == 0 ? "全部通过" : "有 \(failed) 项没过")
         return failed == 0
     }
+
+    /// 运行时换肤自检：真实使用中在猫的菜单里换皮肤走的就是这条路径
+    /// （MPSkin.set → 发 .mpSkinChanged → 宫殿 / 待办卡片 / 结论弹窗 / 快速存待办面板 / 执行设置各自重搭）。
+    /// 2026-12-15 14:58 线上崩溃（EXC_BREAKPOINT，栈里是菜单动作 → 通知 → 观察者）就是这条路径。
+    static func runSkinSwitch() -> Bool {
+        failed = 0
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        func pump(_ sec: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(sec)) }
+
+        print("运行时换肤自检")
+        let keep = MPSkin.override
+        MPSkin.override = MPSTemplate.glassDark.id
+        MindPalace.shared.open()
+        pump(0.8)
+        check(MindPalace.shared.isOpen, "宫殿开出来了（液态玻璃 · 深色）")
+        // 三个浮窗 + 一个独立的看板也搭起来
+        FDQuickTodoPanel.shared.debugBuild()
+        FDConclusionPanel.shared.debugBuild()
+        let board = MPTodoBoard(frame: NSRect(x: 0, y: 0, width: 1320, height: 680))
+        board.reload(open: FDIdle.scanClips())
+        // 五个页签都过一遍
+        for tab in 0...4 {
+            MindPalace.shared.selectTab(tab, animated: false)
+            pump(0.25)
+        }
+        for id in [MPSTemplate.dawn.id, MPSTemplate.glassLight.id, MPSTemplate.glassDark.id, MPSTemplate.dawn.id] {
+            MPSkin.override = id
+            NotificationCenter.default.post(name: .mpSkinChanged, object: nil)
+            pump(0.7)
+            check(MindPalace.shared.isOpen, "换成「\(MPSkin.active.name)」之后宫殿还开着")
+            check(MPDawn.on == (id == MPSTemplate.dawn.id), "套件跟着模板走：\(MPSkin.active.name)")
+            for tab in 0...4 {
+                MindPalace.shared.selectTab(tab, animated: false)
+                pump(0.15)
+            }
+            check(MindPalace.shared.isOpen, "换肤后五个页签都能切")
+        }
+        MindPalace.shared.close()
+        pump(0.2)
+        MPSkin.override = keep
+        print(failed == 0 ? "全部通过" : "有 \(failed) 项没过")
+        return failed == 0
+    }
 }

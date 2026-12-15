@@ -1821,7 +1821,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     }
 
     /// 切页签（和鼠标点击走同一条路径：滑块滑动 + 切页）
-    private func selectTab(_ i: Int, animated: Bool = true) {
+    /// 豆包（办公模式）· 2026-12-15：放开给运行时换肤自检用
+    func selectTab(_ i: Int, animated: Bool = true) {
         modeControl?.setSelected(i, animated: animated)
         applyMode(i)
     }
@@ -2397,6 +2398,10 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     }
 
     private func buildKnowledgePage(_ nb: NSView, w: CGFloat, h: CGFloat, bodyH: CGFloat) {
+        // 豆包（办公模式）· 2026-12-15：换肤会整窗重搭（close → build），这四组按钮每次构建都要重新收集。
+        // 以前没清空 → 越攒越多 → kbStylePills() 按 3 个下标取标题时数组越界（EXC_BREAKPOINT）→ 在菜单里换肤就崩。
+        kbSideTabs.removeAll(); kbViewTabs.removeAll()
+        kbTypePills.removeAll(); kbClusterPills.removeAll()
         let tabH: CGFloat = 38, statusH: CGFloat = 26, sideW: CGFloat = 212, drawerW: CGFloat = 348
         let midH = bodyH - tabH - statusH
         let cw = w - sideW - drawerW
@@ -2809,8 +2814,10 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     }
 
     private func kbStylePills() {
-        for (i, b) in kbTypePills.enumerated() { pillStyle(b, on: ["all", "cust", "note"][i] == kbType, color: EHT.cyan) }
-        for (i, b) in kbClusterPills.enumerated() { pillStyle(b, on: ["none", "cust", "folder"][i] == kbCluster, color: EHT.violet) }
+        // 豆包（办公模式）· 2026-12-15：下标越界保护（按钮数超过标题数就跳过，不崩）
+        let typeKeys = ["all", "cust", "note"], clusterKeys = ["none", "cust", "folder"]
+        for (i, b) in kbTypePills.enumerated() where i < typeKeys.count { pillStyle(b, on: typeKeys[i] == kbType, color: EHT.cyan) }
+        for (i, b) in kbClusterPills.enumerated() where i < clusterKeys.count { pillStyle(b, on: clusterKeys[i] == kbCluster, color: EHT.violet) }
     }
 
     // MARK: 左栏 / 抽屉 / 列表内容

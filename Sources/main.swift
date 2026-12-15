@@ -437,6 +437,13 @@ if let idx = CommandLine.arguments.firstIndex(of: "--dawn-test") {
     }
     exit(MPDawnSelfTest.run(prefix: CommandLine.arguments[idx + 1]) ? 0 : 1)
 }
+// 豆包（办公模式）· 2026-12-15：运行时换肤自检（临时知识库 + 临时状态目录，不动真实数据）
+//   FILEDROP_VAULT=<临时库> FILEDROP_STATE=<临时状态> KUROCAT_LARK_STATE=<临时状态>/lark.json \
+//   KuroCat --skin-switch-test
+if CommandLine.arguments.contains("--skin-switch-test") {
+    requireSandbox(["FILEDROP_VAULT", "FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--skin-switch-test")
+    exit(MPDawnSelfTest.runSkinSwitch() ? 0 : 1)
+}
 if CommandLine.arguments.contains("--threads-rename") {
     let th = FDTodoThreads.shared
     let before = Dictionary(th.all().map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })

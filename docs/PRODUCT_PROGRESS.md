@@ -5,6 +5,16 @@
 
 最后更新：2026-12-15（当前最新线上版本：`v1.7.3`）
 
+## 2026-12-15 · 修「在菜单里换皮肤就崩」+ 本机只保留最新版
+
+- 豆包（办公模式）：用户要求「我电脑里已经有好几个 kurocat 了 帮我只保留最新的 删除其他的」；清理时发现最新版今天 14:58 崩溃过（`~/Library/Logs/DiagnosticReports/KuroCat-2026-12-15-145821.ips`，EXC_BREAKPOINT / SIGTRAP，栈：右键菜单项 → 发通知 → 皮肤观察者）。
+- **原因**：换肤会整窗重搭（`applySkinChange()` → `close()` → `build()`），知识库页的四组按钮（`kbSideTabs` / `kbViewTabs` / `kbTypePills` / `kbClusterPills`）每次构建都往类级数组里 append 却不清空 → 第二轮构建后各 6 个 → `kbStylePills()` 按 3 个下标取标题 → 数组越界 → trap。宫殿开着时换肤就会崩，和 DawnUI 皮肤无关（三款皮肤都一样）。
+- **修复**（`Sources/MindPalace.swift`）：`buildKnowledgePage()` 开头清空这四个数组；`kbStylePills()` 加下标保护。
+- **新增运行时换肤自检** `--skin-switch-test`（`Sources/MPDawn.swift` 的 `MPDawnSelfTest.runSkinSwitch()`，入口在 `main.swift`，走 `requireSandbox`）：宫殿开着 + 快速存待办面板 + 处理结论弹窗 + 独立看板，来回换四轮皮肤（深色玻璃 → DawnUI → 浅色玻璃 → 深色玻璃 → DawnUI），每轮再切五个页签，共 13 项。修复前能稳定复现（开发版栈：`applySkinChange → build → kbStylePills`），修复后全过；已并入 `scripts/regress.sh`（`one switch`）。
+- 自检：全量回归 15 项全过，真实状态文件未被触碰；`./build.sh` exit 0（二进制 sha256 `b4ea8e8ed5deede4`）；已替换并重启 `~/Applications/KuroCat-FileDrop.app`。
+- **本机清理**（用户要求只留最新）：退出两个旧实例（备份版 b2、Tauri 调试版）；`~/Library/LaunchAgents/com.chanke.kurocat.plist` 改指 `~/Applications/KuroCat-FileDrop.app`；`~/Library/LaunchAgents/com.kurocat.pet.plist`（原指 Tauri 调试版）移入废纸篓；`~/Library/Application Support/KuroCat/backup/` 里 44 个旧版 `.app`（344 MB，12-08 至 12-15）移入废纸篓，只留 `notes/`；13 个父进程已退出的 `mediaremote-adapter.pl` 孤儿辅助进程清掉。没动：Desktop / Drop Box 上的 4 个 KuroCat 压缩包与 exe、仓库里的构建产物 `KuroCat.app`、Tauri 参考项目。
+- 没动：已有数据、三款皮肤的行为；Windows / Linux 端没有思维宫殿。
+
 ## 2026-12-15 · DawnUI 皮肤：交互组件整套换成 DawnUI 的做法（独立的第三款皮肤）
 
 - 豆包（办公模式）：用户要求「帮我找一下 github 这个 csuyincs-creator/dawnui 项目 并把我们当前项目用到交互组件和这个开源项目的做一个替换。「如果替换成它的会更好也可以增加进来」单独做成一款皮肤」。
@@ -831,3 +841,4 @@
 - 2026-12-15｜豆包（办公模式）｜新增条目：看板卡片上常驻关键角色（底部角标这一行补回来）
 - 2026-12-15｜豆包（办公模式）｜新增条目：抽屉里改这条待办自己的标题 + 执行设置不透明、已部署的排前面
 - 2026-12-15｜豆包（办公模式）｜新增条目：DawnUI 皮肤：交互组件整套换成 DawnUI 的做法（独立的第三款皮肤）
+- 2026-12-15｜豆包（办公模式）｜新增条目：修「在菜单里换皮肤就崩」（换肤重搭时知识库页按钮数组越界）+ 运行时换肤自检并入回归 + 本机旧版本清到只剩最新
