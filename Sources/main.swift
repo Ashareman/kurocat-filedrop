@@ -452,6 +452,18 @@ if CommandLine.arguments.contains("--skin-switch-test") {
     requireSandbox(["FILEDROP_VAULT", "FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--skin-switch-test")
     exit(MPDawnSelfTest.runSkinSwitch() ? 0 : 1)
 }
+// 豆包（办公模式）· 2026-12-15：图片预览自检（读临时状态里的待办流程 / 线索 / 完成记录；只往截图前缀所在的临时目录写图）
+//   FILEDROP_STATE=<临时状态> KuroCat --image-preview-test <截图前缀>
+if let idx = CommandLine.arguments.firstIndex(of: "--image-preview-test") {
+    guard idx + 1 < CommandLine.arguments.count, !CommandLine.arguments[idx + 1].hasPrefix("--") else {
+        FileHandle.standardError.write(Data("拒绝运行 --image-preview-test：后面要跟截图前缀（临时目录里的路径）。\n".utf8))
+        exit(2)
+    }
+    requireTempState(["FILEDROP_STATE"], "--image-preview-test", "这项自检会读待办流程 / 线索 / 完成记录")
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    exit(FDImagePreviewSelfTest.run(prefix: CommandLine.arguments[idx + 1]) ? 0 : 1)
+}
 if CommandLine.arguments.contains("--threads-rename") {
     let th = FDTodoThreads.shared
     let before = Dictionary(th.all().map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })

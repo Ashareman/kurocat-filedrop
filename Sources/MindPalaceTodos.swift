@@ -102,26 +102,42 @@ final class MPTodoRow: NSView {
     private let threadBtn = NSButton(title: "", target: nil, action: nil)
     private var badgeText: String?
     private var badgeRect: NSRect = .zero
+    /// 豆包（办公模式）· 2026-12-15：图片待办在行的右侧带一张缩略图（点开看大图）；读不到图就没有
+    private let thumb: FDImageThumb?
+    /// 正文实际可用宽度（图片行要让开缩略图）
+    private var textW: CGFloat = 0
 
-    /// 正文可用宽度：左边让开勾选框，右边让开剩余时间与倒计时按钮
-    static func textWidth(rowWidth: CGFloat) -> CGFloat { max(80, rowWidth - 202) }
+    /// 豆包（办公模式）· 2026-12-15：缩略图那一块（宽 × 高 + 间距）
+    static let thumbW: CGFloat = 56
+    static let thumbH: CGFloat = 42
+    static let thumbGap: CGFloat = 8
+
+    /// 自检用
+    var debugThumb: FDImageThumb? { thumb }
+    var debugTextRect: NSRect { textRect }
+
+    /// 正文可用宽度：左边让开勾选框，右边让开剩余时间与倒计时按钮（图片行再让开缩略图）
+    static func textWidth(rowWidth: CGFloat, hasImage: Bool = false) -> CGFloat {
+        max(80, rowWidth - 202 - (hasImage ? thumbW + thumbGap : 0))
+    }
 
     /// 正文整段折行后占多高
-    static func textHeight(for text: String, width: CGFloat) -> CGFloat {
+    static func textHeight(for text: String, width: CGFloat, hasImage: Bool = false) -> CGFloat {
         let bb = NSAttributedString(string: text, attributes: [.font: MPG.font(13, .medium)])
-            .boundingRect(with: NSSize(width: textWidth(rowWidth: width), height: .greatestFiniteMagnitude),
+            .boundingRect(with: NSSize(width: textWidth(rowWidth: width, hasImage: hasImage),
+                                       height: .greatestFiniteMagnitude),
                           options: [.usesLineFragmentOrigin, .usesFontLeading])
         return max(16, ceil(bb.height))
     }
 
     /// 这一行要占多高（豆包（办公模式）· 2026-12-11：按正文实际行数算，不再固定一行）
-    static func height(for title: String, width: CGFloat) -> CGFloat {
-        max(40, 18 + textHeight(for: title, width: width))
+    static func height(for title: String, width: CGFloat, hasImage: Bool = false) -> CGFloat {
+        max(40, 18 + textHeight(for: title, width: width, hasImage: hasImage))
     }
 
     /// 按待办原文算高度（猫身卡片等别处还在用）
     static func height(for todo: FDTodo, width: CGFloat) -> CGFloat {
-        height(for: todo.text, width: width)
+        height(for: todo.text, width: width, hasImage: FDImagePreview.available(todo.image))
     }
 
     /// 豆包（办公模式）· 2026-12-11：飞书收进来的待办在正文下面多一行「谁在哪说的 · 时间」
@@ -145,9 +161,12 @@ final class MPTodoRow: NSView {
 
     static func height2(for todo: FDTodo, title: String? = nil, person: String? = nil,
                          width: CGFloat) -> CGFloat {
-        height(for: (title?.isEmpty == false) ? title! : todo.text, width: width)
+        // 豆包（办公模式）· 2026-12-15：图片待办 —— 正文让开缩略图，行高至少够放缩略图
+        let hasImg = FDImagePreview.available(todo.image)
+        let base = height(for: (title?.isEmpty == false) ? title! : todo.text, width: width, hasImage: hasImg)
             + (subtitle(for: todo) == nil ? 0 : 27)
             + ((chips(for: todo) ?? threadBadge(for: todo) ?? person) == nil ? 0 : 20)
+        return max(base, hasImg ? thumbH + 16 : 0)
     }
 
     init(todo: FDTodo, title: String? = nil, person: String? = nil) {
@@ -155,6 +174,7 @@ final class MPTodoRow: NSView {
         self.key = FDDone.key(todo)
         self.title = (title?.isEmpty == false) ? title! : todo.text
         self.person = person
+        self.thumb = FDImageThumb.make(path: todo.image, maxSide: 192)
         // 豆包（办公模式）· 2026-12-15：DawnUI 套件下是它的勾选框（空框 → 实心 + 对勾回弹）
         box = MPDawn.on ? MPDawnCheckBox() : NSButton(checkboxWithTitle: "", target: nil, action: nil)
         titleBtn = NSButton(title: "", target: nil, action: nil)
@@ -192,6 +212,12 @@ final class MPTodoRow: NSView {
         threadBtn.target = self
         threadBtn.action = #selector(tapThread)
         addSubview(threadBtn)
+
+        // 豆包（办公模式）· 2026-12-15：点缩略图 = 和点这条待办一样（图片待办就是开大图预览）
+        if let t = thumb {
+            t.onTap = { [weak self] in self?.onOpen?() }
+            addSubview(t)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -211,11 +237,16 @@ final class MPTodoRow: NSView {
         super.layout()
         let w = bounds.width
         let sub = MPTodoRow.subtitle(for: todo)
-        let th = MPTodoRow.textHeight(for: title, width: w)
+        let th = MPTodoRow.textHeight(for: title, width: w, hasImage: thumb != nil)
         // 正文从顶上 8pt 起排；副标题占底部 27pt（height2 里已经留出来）
         let top = bounds.height - 8
-        textRect = NSRect(x: 36, y: top - th, width: MPTodoRow.textWidth(rowWidth: w), height: th + 1)
+        textW = MPTodoRow.textWidth(rowWidth: w, hasImage: thumb != nil)
+        textRect = NSRect(x: 36, y: top - th, width: textW, height: th + 1)
         titleBtn.frame = textRect
+        // 豆包（办公模式）· 2026-12-15：缩略图放在剩余时间左边，和正文顶对齐
+        thumb?.frame = NSRect(x: w - 10 - 66 - 8 - 74 - MPTodoRow.thumbGap - MPTodoRow.thumbW,
+                              y: bounds.height - 8 - MPTodoRow.thumbH,
+                              width: MPTodoRow.thumbW, height: MPTodoRow.thumbH)
         box.frame = MPDawn.on ? NSRect(x: 10, y: bounds.height - 8 - 18, width: 16, height: 18)
             : NSRect(x: 10, y: bounds.height - 8 - 18, width: 18, height: 20)
         clockBtn.frame = NSRect(x: w - 10 - 66, y: (bounds.height - 26) / 2, width: 66, height: 26)
@@ -244,7 +275,7 @@ final class MPTodoRow: NSView {
         if let sub = MPTodoRow.subtitle(for: todo) {
             NSAttributedString(string: sub, attributes: [
                 .font: MPG.font(10.5), .foregroundColor: MPG.text3
-            ]).draw(with: NSRect(x: 36, y: 5, width: MPTodoRow.textWidth(rowWidth: bounds.width), height: 14),
+            ]).draw(with: NSRect(x: 36, y: 5, width: textW, height: 14),
                     options: [.usesLineFragmentOrigin])
         }
         // 豆包（办公模式）· 2026-12-14：线索角标 + 流程徽标（状态 / 指派 / 运行结果）
@@ -572,9 +603,9 @@ final class MPTodoPage: NSView {
         board.isHidden = true
         board.onChanged = { [weak self] in self?.reload() }
         board.onOpenSource = { [weak self] it in
-            // 豆包（办公模式）· 2026-12-14：图片待办直接打开图片
+            // 豆包（办公模式）· 2026-12-15：图片待办在应用内预览（读不出来才丢给系统「预览」）
             if let p = it.image, FileManager.default.fileExists(atPath: p) {
-                NSWorkspace.shared.open(URL(fileURLWithPath: p))
+                if !FDImagePreview.open(path: p) { NSWorkspace.shared.open(URL(fileURLWithPath: p)) }
             }
             else if let l = it.link, !l.isEmpty, let u = URL(string: l) { NSWorkspace.shared.open(u) }
             else { self?.openRel(it.noteRel) }
@@ -693,9 +724,9 @@ final class MPTodoPage: NSView {
             }
             r.onOpen = { [weak self] in
                 // 豆包（办公模式）· 2026-12-11：飞书收进来的跳到那条消息，剪藏的打开笔记
-                // 豆包（办公模式）· 2026-12-14：图片待办直接打开图片
+                // 豆包（办公模式）· 2026-12-15：图片待办在应用内预览（读不出来才丢给系统「预览」）
                 if let p = t.image, FileManager.default.fileExists(atPath: p) {
-                    NSWorkspace.shared.open(URL(fileURLWithPath: p))
+                    if !FDImagePreview.open(path: p) { NSWorkspace.shared.open(URL(fileURLWithPath: p)) }
                 }
                 else if let l = t.link, !l.isEmpty, let u = URL(string: l) { NSWorkspace.shared.open(u) }
                 else { self?.openRel(t.noteRel) }

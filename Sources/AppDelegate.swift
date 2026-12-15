@@ -224,7 +224,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.overlayWindow.catView.showToast(text: "已存成待办 · \(one)")
             case .image(let img):
                 if let r = FDClip.saveImageAsTodo(img) {
-                    self.overlayWindow.catView.showToast(text: "图片已存成待办 · \(r.title) · 点这条待办就能打开图（\(r.imageRel)）")
+                    // 豆包（办公模式）· 2026-12-15：存进去后在清单 / 看板 / 猫身卡片上都能看缩略图、点开预览大图
+                    self.overlayWindow.catView.showToast(text: "图片已存成待办 · \(r.title) · 点这条待办就能预览大图（\(r.imageRel)）")
                 } else {
                     self.overlayWindow.catView.showToast(text: "图片没存进去")
                 }
@@ -1947,9 +1948,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 豆包（办公模式）· 2026-12-11：把剪藏待办卡片叫出来（热键 / 菜单 / 空闲提醒 / 倒计时到点都用它）
     func showTodos(_ todos: [FDTodo]? = nil, title: String? = nil) {
         todoPanel.onOpen = { [weak self] t in
-            // 豆包（办公模式）· 2026-12-14：图片待办直接打开图片
+            // 豆包（办公模式）· 2026-12-15：图片待办在应用内预览（读不出来才丢给系统「预览」）
             if let p = t.image, FileManager.default.fileExists(atPath: p) {
-                NSWorkspace.shared.open(URL(fileURLWithPath: p))
+                if !FDImagePreview.open(path: p) { NSWorkspace.shared.open(URL(fileURLWithPath: p)) }
             }
             else if let l = t.link, !l.isEmpty, let u = URL(string: l) { NSWorkspace.shared.open(u) }
             else if !t.noteRel.isEmpty { self?.openNoteRel(t.noteRel) }

@@ -492,6 +492,11 @@ final class FDTodoPanel: NSObject {
                 }
                 btn.onComplete = { [weak self] in self?.complete(t) }
                 btn.onClock = { [weak self] in self?.onClock?(t) }
+                // 豆包（办公模式）· 2026-12-15：点缩略图 = 在应用内开大图预览，卡片收起
+                btn.onPreview = { [weak self] in
+                    _ = FDImagePreview.open(path: t.image ?? "")
+                    self?.hide()
+                }
                 rowViews.append(btn)
                 return btn
             }
@@ -534,8 +539,8 @@ final class FDTodoPanel: NSObject {
         root.addSubview(closeBtn)
 
         let cleaning = list.contains { FDTodoCleaner.shared.remaining(FDDone.key($0)) != nil }
-        // 豆包（办公模式）· 2026-12-14：有图片待办时点文字直接打开图片
-        let openHint = list.contains { $0.image != nil } ? "点文字＝跳过去 / 打开图片" : "点文字＝跳过去"
+        // 豆包（办公模式）· 2026-12-15：有图片待办时点文字或缩略图直接预览大图
+        let openHint = list.contains { $0.image != nil } ? "点文字＝跳过去 / 点图预览" : "点文字＝跳过去"
         // 豆包（办公模式）· 2026-12-15：这一行代表一条线索时，勾掉是整条线索一起做完
         let doneHint = hasThread ? "点方框＝整条线索一起做完" : "点方框＝做完了"
         let foot = NSTextField(labelWithString: cleaning
@@ -773,26 +778,40 @@ final class FDTodoRow: NSView {
     var onTap: (() -> Void)?
     var onComplete: (() -> Void)?
     var onClock: (() -> Void)?
+    /// 豆包（办公模式）· 2026-12-15：点缩略图 → 开大图预览（不设就自己在应用内开）
+    var onPreview: (() -> Void)?
+    /// 豆包（办公模式）· 2026-12-15：图片待办在行的右侧带一张缩略图；读不到图就没有
+    private let thumb: NSImage?
     private var overBox = false { didSet { needsDisplay = true } }
     private var overClock = false { didSet { needsDisplay = true } }
 
     static let bodyFont = NSFont.systemFont(ofSize: 12)
+    /// 缩略图那一块：边长 52，行高至少 64（上下各留 6）
+    static let thumbBox: CGFloat = 52
+    static let thumbBlock: CGFloat = 64
 
-    /// 正文可用宽度：左边让开勾选框，右边让开来源角标
-    static func textWidth(rowWidth: CGFloat) -> CGFloat { max(120, rowWidth - 32 - 46) }
+    /// 自检用：缩略图占的矩形（没图就是 nil）
+    var debugThumbRect: NSRect? { thumbRect() }
+
+    /// 正文可用宽度：左边让开勾选框，右边让开来源角标（图片行再让开缩略图）
+    static func textWidth(rowWidth: CGFloat, hasImage: Bool = false) -> CGFloat {
+        max(120, rowWidth - 32 - 46 - (hasImage ? thumbBox + 8 : 0))
+    }
 
     /// 正文整段折行后占多高
-    static func textHeight(for text: String, width: CGFloat) -> CGFloat {
+    static func textHeight(for text: String, width: CGFloat, hasImage: Bool = false) -> CGFloat {
         let bb = NSAttributedString(string: text, attributes: [.font: bodyFont])
-            .boundingRect(with: NSSize(width: textWidth(rowWidth: width), height: .greatestFiniteMagnitude),
+            .boundingRect(with: NSSize(width: textWidth(rowWidth: width, hasImage: hasImage),
+                                       height: .greatestFiniteMagnitude),
                           options: [.usesLineFragmentOrigin, .usesFontLeading])
         return max(15, ceil(bb.height))
     }
 
     /// 线索那一行（「🧵 线索 · N 条：…」）整段折行后占多高（豆包（办公模式）· 2026-12-15）
-    static func threadHeight(for text: String, width: CGFloat) -> CGFloat {
+    static func threadHeight(for text: String, width: CGFloat, hasImage: Bool = false) -> CGFloat {
         let bb = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 9.5)])
-            .boundingRect(with: NSSize(width: max(80, width - 118), height: .greatestFiniteMagnitude),
+            .boundingRect(with: NSSize(width: max(80, width - 118 - (hasImage ? thumbBox + 8 : 0)),
+                                       height: .greatestFiniteMagnitude),
                           options: [.usesLineFragmentOrigin, .usesFontLeading])
         return max(12, ceil(bb.height))
     }
@@ -800,9 +819,16 @@ final class FDTodoRow: NSView {
     /// 这一行要占多高：上面留 6，下面留给笔记名一行（22）；代表线索时下面换成线索那一行（整段折行，不截断）
     static func height(for todo: FDTodo, width: CGFloat,
                        title: String? = nil, threadLine: String? = nil) -> CGFloat {
-        let body = textHeight(for: (title?.isEmpty == false) ? title! : todo.text, width: width)
-        if let s = threadLine, !s.isEmpty { return body + threadHeight(for: s, width: width) + 16 }
-        return 28 + body
+        // 豆包（办公模式）· 2026-12-15：图片待办 —— 正文让开缩略图，行高至少够放缩略图
+        let hasImg = FDImagePreview.available(todo.image)
+        let body = textHeight(for: (title?.isEmpty == false) ? title! : todo.text, width: width, hasImage: hasImg)
+        let base: CGFloat
+        if let s = threadLine, !s.isEmpty {
+            base = body + threadHeight(for: s, width: width, hasImage: hasImg) + 16
+        } else {
+            base = 28 + body
+        }
+        return max(base, hasImg ? thumbBlock : 0)
     }
 
     init(frame: NSRect, todo: FDTodo, index: Int, title: String? = nil, threadLine: String? = nil) {
@@ -810,6 +836,7 @@ final class FDTodoRow: NSView {
         self.index = index
         self.title = title
         self.threadLine = threadLine
+        if let p = todo.image { thumb = FDImagePreview.thumb(at: p, maxSide: 128) } else { thumb = nil }
         super.init(frame: frame)
         addTrackingArea(NSTrackingArea(rect: bounds,
                                        options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
@@ -830,9 +857,27 @@ final class FDTodoRow: NSView {
         NSRect(x: 8, y: bounds.maxY - 23, width: 18, height: 18)
     }
 
+    /// 图片行：右侧那一列（来源角标 / 倒计时）往左让开缩略图
+    private var sideInset: CGFloat { thumb == nil ? 0 : FDTodoRow.thumbBox + 8 }
+
     /// 右下角：倒计时（正在跑）或「⏱ 25′」起计时入口
     private func clockRect() -> NSRect {
-        NSRect(x: bounds.maxX - 76, y: 4, width: 68, height: 18)
+        NSRect(x: bounds.maxX - 76 - sideInset, y: 4, width: 68, height: 18)
+    }
+
+    /// 豆包（办公模式）· 2026-12-15：缩略图那一块 —— 贴右侧、垂直居中
+    private func thumbBoxRect() -> NSRect {
+        NSRect(x: bounds.maxX - 8 - FDTodoRow.thumbBox,
+               y: (bounds.height - FDTodoRow.thumbBox) / 2,
+               width: FDTodoRow.thumbBox, height: FDTodoRow.thumbBox)
+    }
+
+    /// 缩略图实际占的矩形（没图就是 nil）
+    private func thumbRect() -> NSRect? {
+        guard let thumb else { return nil }
+        let box = thumbBoxRect()
+        let fr = FDImagePreview.fit(size: thumb.size, in: box.insetBy(dx: 1, dy: 1).size)
+        return NSRect(x: box.minX + fr.minX, y: box.minY + fr.minY, width: fr.width, height: fr.height)
     }
 
     override func mouseEntered(with event: NSEvent) { hover = true }
@@ -850,6 +895,9 @@ final class FDTodoRow: NSView {
             onComplete?()
         } else if clockRect().contains(p) {
             onClock?()
+        } else if thumbRect() != nil, thumbBoxRect().contains(p) {
+            // 豆包（办公模式）· 2026-12-15：点在缩略图上 = 开大图预览（不算点文字）
+            if let f = onPreview { f() } else { _ = FDImagePreview.open(path: todo.image ?? "") }
         } else {
             onTap?()
         }
@@ -909,25 +957,26 @@ final class FDTodoRow: NSView {
             .foregroundColor: MPSkin.active.text.withAlphaComponent(hover ? 1 : 0.86)
         ]
         let bodyText = (title?.isEmpty == false) ? title! : todo.text
-        let bodyH = FDTodoRow.textHeight(for: bodyText, width: bounds.width)
+        let hasImg = thumb != nil
+        let bodyH = FDTodoRow.textHeight(for: bodyText, width: bounds.width, hasImage: hasImg)
         NSAttributedString(string: bodyText, attributes: a)
             .draw(with: NSRect(x: 32, y: bounds.height - 6 - bodyH,
-                               width: FDTodoRow.textWidth(rowWidth: bounds.width), height: bodyH + 2),
+                               width: FDTodoRow.textWidth(rowWidth: bounds.width, hasImage: hasImg), height: bodyH + 2),
                   options: [.usesLineFragmentOrigin, .usesFontLeading])
 
         if let s = threadLine, !s.isEmpty {
             // 代表线索：下面列出归在一起的待办（整段折行，不截断）
-            let sh = FDTodoRow.threadHeight(for: s, width: bounds.width)
+            let sh = FDTodoRow.threadHeight(for: s, width: bounds.width, hasImage: hasImg)
             NSAttributedString(string: s, attributes: [
                 .font: NSFont.systemFont(ofSize: 9.5),
                 .foregroundColor: MPSkin.active.text2
             ])
             .draw(with: NSRect(x: 32, y: bounds.height - 6 - bodyH - 4 - sh,
-                               width: max(80, bounds.width - 118), height: sh + 2),
+                               width: max(80, bounds.width - 118 - sideInset), height: sh + 2),
                   options: [.usesLineFragmentOrigin, .usesFontLeading])
         } else {
             var n = todo.noteTitle
-            let noteRoom = bounds.width - 118          // 右下角留给倒计时
+            let noteRoom = bounds.width - 118 - sideInset          // 右下角留给倒计时（图片行再让开缩略图）
             while n.count > 4 {
                 let w = NSAttributedString(string: n, attributes: [.font: NSFont.systemFont(ofSize: 9.5)]).size().width
                 if w <= noteRoom { break }
@@ -946,7 +995,7 @@ final class FDTodoRow: NSView {
         let hasBadge = todo.source != "知识库"
         if hasBadge {
             let label = todo.source
-            let tag = NSRect(x: bounds.maxX - 38, y: bounds.maxY - 17, width: 32, height: 14)
+            let tag = NSRect(x: bounds.maxX - 38 - sideInset, y: bounds.maxY - 17, width: 32, height: 14)
             let color: NSColor = label == "飞书" ? NSColor(srgbRed: 0.20, green: 0.42, blue: 0.95, alpha: 0.9)
                               : label == "任务" ? NSColor(srgbRed: 0.16, green: 0.55, blue: 0.42, alpha: 0.92)
                               : label == "剪藏" ? NSColor(srgbRed: 0.62, green: 0.42, blue: 0.10, alpha: 0.94)
@@ -997,6 +1046,19 @@ final class FDTodoRow: NSView {
                                        ])
             let bb = s.boundingRect(with: cr.size, options: .usesLineFragmentOrigin)
             s.draw(at: NSPoint(x: cr.midX - bb.width / 2, y: cr.midY - bb.height / 2))
+        }
+
+        // 豆包（办公模式）· 2026-12-15：图片待办的缩略图（点在上面开大图预览）
+        if let ti = thumb, let tr = thumbRect() {
+            let shape = NSBezierPath(roundedRect: tr, xRadius: 5, yRadius: 5)
+            NSGraphicsContext.saveGraphicsState()
+            shape.addClip()
+            ti.draw(in: tr, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+                    hints: [.interpolation: NSImageInterpolation.high])
+            NSGraphicsContext.restoreGraphicsState()
+            (hover ? MPSkin.active.accent : MPSkin.active.text3.withAlphaComponent(0.5)).setStroke()
+            shape.lineWidth = 1
+            shape.stroke()
         }
     }
 }

@@ -186,18 +186,30 @@ final class MPBoardCard: NSView {
     var onArchive: (() -> Void)?
     private var archiveRect: NSRect = .zero
     private var hover = false
+    /// 豆包（办公模式）· 2026-12-15：图片待办在卡上带一张缩略图（点开看大图）；读不到图就没有
+    private let thumbImg: NSImage?
+    private var thumbRect: NSRect = .zero
+    /// 点缩略图（不设就自己在应用内开大图预览）
+    var onPreview: (() -> Void)?
+    /// 缩略图那一块的高度
+    static let thumbH: CGFloat = 84
+
+    /// 自检用：卡上缩略图实际占的矩形（没图就是空矩形）
+    var debugThumbRect: NSRect { thumbRect }
 
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
     static func height(for it: FDFlowIssue, width: CGFloat, text: String? = nil) -> CGFloat {
         let th = mpTextHeight(text ?? it.text, MPG.font(12.5, .medium), width - 26, maxLines: 4)
-        return 10 + th + 6 + 20 + 9
+        // 豆包（办公模式）· 2026-12-15：图片待办多出缩略图那一块
+        return 10 + th + 6 + (FDImagePreview.available(it.image) ? thumbH + 8 : 0) + 20 + 9
     }
 
     init(issue: FDFlowIssue) {
         self.issue = issue
         displayText = issue.text
+        if let p = issue.image { thumbImg = FDImagePreview.thumb(at: p, maxSide: 320) } else { thumbImg = nil }
         super.init(frame: .zero)
         wantsLayer = true
     }
@@ -213,6 +225,11 @@ final class MPBoardCard: NSView {
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         if canArchive, archiveRect.contains(p) { onArchive?(); return }
+        // 豆包（办公模式）· 2026-12-15：点在缩略图上 = 开大图预览，不算拖卡
+        if thumbRect.contains(p) {
+            if let f = onPreview { f() } else { _ = FDImagePreview.open(path: issue.image ?? "") }
+            return
+        }
         onPress?(self, event)
     }
 
@@ -347,6 +364,25 @@ final class MPBoardCard: NSView {
         NSAttributedString(string: displayText, attributes: [
             .font: MPG.font(12.5, .medium), .foregroundColor: MPG.text
         ]).draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine])
+
+        // 豆包（办公模式）· 2026-12-15：图片待办的缩略图（点在上面开大图预览，不算拖卡）
+        if let ti = thumbImg {
+            let availW = bounds.width - 28
+            let fr = FDImagePreview.fit(size: ti.size, in: NSSize(width: availW, height: MPBoardCard.thumbH))
+            let r = NSRect(x: 14 + fr.minX, y: 9 + th + 6, width: fr.width, height: fr.height)
+            thumbRect = r
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).addClip()
+            ti.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+                    hints: [.interpolation: NSImageInterpolation.high])
+            NSGraphicsContext.restoreGraphicsState()
+            let bp = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+            (MPDawn.on ? MPDawn.ln3 : MPG.hair).setStroke()
+            bp.lineWidth = 1
+            bp.stroke()
+        } else {
+            thumbRect = .zero
+        }
 
         // 底部角标（豆包（办公模式）· 2026-12-15：补回来；关键角色排最前，始终留在卡上）
         var cx: CGFloat = 14
@@ -722,6 +758,15 @@ final class MPIssueDrawer: NSView {
         metaText += " · 更新于 " + FDTodoFlow.stamp(it.updatedAt)
         let meta = mpWrapLabel(metaText, MPG.font(11), MPG.text3, cw, maxLines: 2)
         put(meta, meta.frame.height, gap: 12)
+
+        // 豆包（办公模式）· 2026-12-15：图片待办 —— 抽屉里直接预览（点开看大图）
+        if let p = it.image, let img = FDImagePreview.image(at: p) {
+            let maxH: CGFloat = 220
+            let h = min(maxH, max(60, cw * img.size.height / max(1, img.size.width)))
+            let thumb = FDImageThumb(image: img, path: p)
+            thumb.radius = 8
+            put(thumb, h, gap: 12)
+        }
 
         // 豆包（办公模式）· 2026-12-14：关键角色 —— 除了我之外，这件事最该找谁
         buildKeyPerson(it, cw: cw)

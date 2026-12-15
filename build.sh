@@ -119,6 +119,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/FDAISkills.swift"   # 豆包（办公模式）· 2026-12-14：每个用到模型的功能一条技能（规范 AI 怎么做的说明，自动整理生成 + 逐步优化）
     "$ROOT/Sources/AISkillWindow.swift"   # 豆包（办公模式）· 2026-12-14：AI 技能编辑窗口（看 / 改 / 锁 / 回退 / 让 AI 优化）
     "$ROOT/Sources/FDClip.swift"
+    "$ROOT/Sources/FDImagePreview.swift"   # 豆包（办公模式）· 2026-12-15：图片待办的预览（缩略图 + 应用内大图预览窗）
     "$ROOT/Sources/FDIdle.swift"
     "$ROOT/Sources/FDTodoClock.swift" # 豆包（办公模式）· 2026-12-11：待办倒计时
     "$ROOT/Sources/FDTodoDone.swift"  # 豆包（办公模式）· 2026-12-11：完成时问处理结论 + 到点没处理自动清理

@@ -676,16 +676,15 @@ final class FDClipBubble {
 
         addHead(root, h: h, title: duplicate == nil ? "这张图要收起来吗？" : "这张图刚才收过了")
 
-        // 缩略图
+        // 缩略图（豆包（办公模式）· 2026-12-15：点一下在应用内看大图）
         let thumbW: CGFloat = 160, thumbH: CGFloat = 120
-        let iv = NSImageView(frame: NSRect(x: 44, y: h - 54 - thumbH, width: thumbW, height: thumbH))
-        iv.image = img.image
-        iv.imageScaling = .scaleProportionallyUpOrDown
-        iv.wantsLayer = true
-        iv.layer?.cornerRadius = 8
-        iv.layer?.masksToBounds = true
-        iv.layer?.borderWidth = 1
-        iv.layer?.borderColor = NSColor(white: 1, alpha: 0.14).cgColor
+        let iv = FDImageThumb(image: img.image, path: nil)
+        iv.frame = NSRect(x: 44, y: h - 54 - thumbH, width: thumbW, height: thumbH)
+        iv.radius = 8
+        iv.onTap = { [weak self] in
+            guard let self, case .image(let im) = self.item, let full = im.image else { return }
+            FDImagePreview.open(image: full, title: "剪贴板里的图片")
+        }
         root.addSubview(iv)
 
         // 右侧：尺寸 + 跟着图的文字

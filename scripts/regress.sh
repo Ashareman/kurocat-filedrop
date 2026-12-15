@@ -52,6 +52,8 @@ one flowdawn  -- --skin dawn --todo-flow-test "@D/shots/flow"
 # 豆包（办公模式）· 2026-12-15：运行时换肤自检 —— 宫殿开着 + 三个浮窗 + 看板，来回换四轮皮肤再切五个页签
 # （2026-12-15 14:58 线上崩溃就是这条路：菜单换肤 → 通知 → 观察者里数组越界）
 one switch    -- --skin-switch-test
+# 豆包（办公模式）· 2026-12-15：图片预览自检 —— 缩略图（清单 / 看板 / 猫身卡片）+ 应用内大图预览窗（读临时状态）
+one imagepreview -- --image-preview-test "@D/shots/preview"
 
 B1="$(snap)"
 if [ "$B0" = "$B1" ]; then
