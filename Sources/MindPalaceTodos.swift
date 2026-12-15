@@ -10,7 +10,8 @@
 import AppKit
 
 /// 点了就跑的小按钮（闭包版 target-action）· 液态玻璃胶囊（GlassButton：rounded-full + bg-white/60 + border-black/10）
-final class MPTapButton: NSButton {
+/// 豆包（办公模式）· 2026-12-15：DawnUI 套件下是它的次要按钮 .bt —— 小圆角、无投影
+final class MPTapButton: NSButton, MPDawnOwnHover {
     var onTap: (() -> Void)?
     private var hover = false
 
@@ -23,7 +24,7 @@ final class MPTapButton: NSButton {
         self.layer?.borderWidth = 1
         self.layer?.borderColor = MPG.buttonStroke.cgColor
         self.layer?.shadowColor = NSColor.black.cgColor
-        self.layer?.shadowOpacity = 0.08
+        self.layer?.shadowOpacity = MPDawn.on ? 0 : 0.08
         self.layer?.shadowOffset = NSSize(width: 0, height: -2)
         self.layer?.shadowRadius = 6
         self.target = self
@@ -50,7 +51,7 @@ final class MPTapButton: NSButton {
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = bounds.height / 2
+        layer?.cornerRadius = MPDawn.on ? min(bounds.height / 2, 8) : bounds.height / 2
     }
 
     override func updateTrackingAreas() {
@@ -91,6 +92,8 @@ final class MPTodoRow: NSView {
     var onHover: ((MPTodoRow, Bool) -> Void)?
 
     private let box: NSButton
+    /// 豆包（办公模式）· 2026-12-15：DawnUI 套件下勾选后先让对勾弹出来，再走完成
+    private var doneFired = false
     /// 标题的点击区（透明的按钮），文字由本行自己画：整段折行，不截断
     private let titleBtn: NSButton
     private var textRect: NSRect = .zero
@@ -152,21 +155,22 @@ final class MPTodoRow: NSView {
         self.key = FDDone.key(todo)
         self.title = (title?.isEmpty == false) ? title! : todo.text
         self.person = person
-        box = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+        // 豆包（办公模式）· 2026-12-15：DawnUI 套件下是它的勾选框（空框 → 实心 + 对勾回弹）
+        box = MPDawn.on ? MPDawnCheckBox() : NSButton(checkboxWithTitle: "", target: nil, action: nil)
         titleBtn = NSButton(title: "", target: nil, action: nil)
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 12
+        layer?.cornerRadius = MPDawn.on ? 10 : 12
         layer?.borderWidth = 1
         layer?.borderColor = MPG.hair.cgColor
         layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.07
+        layer?.shadowOpacity = MPDawn.on ? 0 : 0.07
         layer?.shadowOffset = NSSize(width: 0, height: -3)
         layer?.shadowRadius = 8
 
         box.target = self
         box.action = #selector(tapDone)
-        box.controlSize = .small
+        if !MPDawn.on { box.controlSize = .small }
         addSubview(box)
 
         titleBtn.isBordered = false
@@ -212,7 +216,8 @@ final class MPTodoRow: NSView {
         let top = bounds.height - 8
         textRect = NSRect(x: 36, y: top - th, width: MPTodoRow.textWidth(rowWidth: w), height: th + 1)
         titleBtn.frame = textRect
-        box.frame = NSRect(x: 10, y: bounds.height - 8 - 18, width: 18, height: 20)
+        box.frame = MPDawn.on ? NSRect(x: 10, y: bounds.height - 8 - 18, width: 16, height: 18)
+            : NSRect(x: 10, y: bounds.height - 8 - 18, width: 18, height: 20)
         clockBtn.frame = NSRect(x: w - 10 - 66, y: (bounds.height - 26) / 2, width: 66, height: 26)
         remain.frame = NSRect(x: w - 10 - 66 - 8 - 74, y: (bounds.height - 18) / 2, width: 74, height: 18)
         // 豆包（办公模式）· 2026-12-14：线索角标的位置（和流程徽标同一行）
@@ -246,8 +251,9 @@ final class MPTodoRow: NSView {
         var cx: CGFloat = 36
         if let b = badgeText, badgeRect.width > 0 {
             let f = MPG.font(10.5, .semibold)
-            let pill = NSBezierPath(roundedRect: badgeRect, xRadius: 8.5, yRadius: 8.5)
-            MPG.accent.withAlphaComponent(0.13).setFill()
+            let pill = NSBezierPath(roundedRect: badgeRect,
+                                    xRadius: MPDawn.on ? 6 : 8.5, yRadius: MPDawn.on ? 6 : 8.5)
+            if MPDawn.on { MPDawn.s3.setFill() } else { MPG.accent.withAlphaComponent(0.13).setFill() }
             pill.fill()
             let sz = EHDraw.size(b, f)
             EHDraw.line(b, f, MPG.accent, x: badgeRect.minX + 7,
@@ -260,8 +266,9 @@ final class MPTodoRow: NSView {
             let f = MPG.font(10.5, .semibold)
             let pw = EHDraw.size(p, f).width + 14
             let pr = NSRect(x: cx, y: y - 1, width: pw, height: 17)
-            MPG.text3.withAlphaComponent(0.13).setFill()
-            NSBezierPath(roundedRect: pr, xRadius: 8.5, yRadius: 8.5).fill()
+            if MPDawn.on { MPDawn.s3.setFill() } else { MPG.text3.withAlphaComponent(0.13).setFill() }
+            NSBezierPath(roundedRect: pr,
+                         xRadius: MPDawn.on ? 6 : 8.5, yRadius: MPDawn.on ? 6 : 8.5).fill()
             let sz = EHDraw.size(p, f)
             EHDraw.line(p, f, MPG.text2, x: pr.minX + 7, y: pr.minY + (pr.height - sz.height) / 2 + 0.5)
             cx = pr.maxX + 6
@@ -276,11 +283,27 @@ final class MPTodoRow: NSView {
 
     override func mouseDown(with event: NSEvent) { onSelect?() }
 
-    @objc private func tapDone() { onDone?() }
+    @objc private func tapDone() {
+        guard !doneFired else { return }
+        if MPDawn.on {
+            // 豆包（办公模式）· 2026-12-15：先让对勾弹出来，再走完成
+            doneFired = true
+            box.state = .on
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) { [weak self] in self?.onDone?() }
+            return
+        }
+        onDone?()
+    }
     @objc private func tapOpen() { onSelect?(); onOpen?() }
     @objc private func tapThread() { onThread?() }
 
     func setSelected(_ on: Bool) {
+        if MPDawn.on {
+            // 豆包（办公模式）· 2026-12-15：DawnUI 下选中 = 亮一档的面 + 浅色描边
+            layer?.backgroundColor = (on ? MPDawn.s2 : MPDawn.s1).cgColor
+            layer?.borderColor = (on ? MPDawn.hi : MPDawn.ln2).cgColor
+            return
+        }
         layer?.backgroundColor = (on ? MPG.pill : MPG.card).cgColor
         layer?.borderColor = (on ? MPG.accent.withAlphaComponent(0.55) : MPG.hair).cgColor
     }
@@ -311,6 +334,9 @@ final class MPTodoPage: NSView {
     private let clockCard = NSView()
     private let cdCard = NSView()
     private let clockLabel = NSTextField(labelWithString: "00:00:00")
+    /// 豆包（办公模式）· 2026-12-15：DawnUI 套件下时钟 / 倒计时是滚轮计数器
+    private let clockOdo = MPDawnOdometer()
+    private let cdOdo = MPDawnOdometer()
     private let dateLabel = NSTextField(labelWithString: "")
     private let cdTitle = NSTextField(labelWithString: "")
     private let cdLabel = NSTextField(labelWithString: "--:--")
@@ -340,6 +366,8 @@ final class MPTodoPage: NSView {
     private var rowTitles: [String: String] = [:]
     /// 豆包（办公模式）· 2026-12-14：鼠标移到聚合的待办上时弹出来的线索说明
     private var tipView: MPThreadTip?
+    /// 豆包（办公模式）· 2026-12-15：意图提示 —— 指针慢下来才出线索说明
+    private let tipIntent = MPDawnIntent()
     private var personObserver: NSObjectProtocol?
     private let green = MPG.green
     private var laidOutWidth: CGFloat = 0
@@ -398,12 +426,25 @@ final class MPTodoPage: NSView {
 
     /// 豆包（办公模式）· 2026-12-14：鼠标移到一行上：它要是代表一条线索，就把这条例线的说明弹出来
     private func hideTip() {
+        tipIntent.cancel()
         tipView?.removeFromSuperview()
         tipView = nil
     }
 
+    /// 豆包（办公模式）· 2026-12-15：DawnUI 套件下走意图提示 —— 指针慢下来才出，已经开着就即时跟随
     private func showTip(for row: MPTodoRow, _ on: Bool) {
         guard on, mode == 0 else { hideTip(); return }
+        let th = FDTodoThreads.shared
+        guard let t = th.thread(ofKey: row.key), t.members.count >= 2 else { hideTip(); return }
+        if MPDawn.on, tipView == nil {
+            tipIntent.move(to: NSEvent.mouseLocation) { [weak self] in self?.showTipNow(for: row) }
+            return
+        }
+        tipIntent.cancel()
+        showTipNow(for: row)
+    }
+
+    private func showTipNow(for row: MPTodoRow) {
         let th = FDTodoThreads.shared
         guard let t = th.thread(ofKey: row.key), t.members.count >= 2 else { hideTip(); return }
         let flow = FDTodoFlow.shared
@@ -459,7 +500,7 @@ final class MPTodoPage: NSView {
     private func build() {
         wantsLayer = true
         for c in [clockCard, cdCard] {
-            MPGlass.card(c, radius: 24)
+            MPGlass.card(c, radius: MPDawn.on ? 14 : 24)
             addSubview(c)
         }
 
@@ -469,6 +510,17 @@ final class MPTodoPage: NSView {
         dateLabel.textColor = MPG.text2
         clockCard.addSubview(clockLabel)
         clockCard.addSubview(dateLabel)
+        // 豆包（办公模式）· 2026-12-15：DawnUI 套件下时钟是滚轮计数器，底下那个普通标签收起来（否则两层数字叠在一起）
+        clockLabel.isHidden = MPDawn.on
+        if MPDawn.on {
+            // 豆包（办公模式）· 2026-12-15：DawnUI 套件下时钟 / 倒计时换成滚轮计数器
+            clockOdo.font = .monospacedDigitSystemFont(ofSize: 58, weight: .light)
+            clockOdo.color = MPDawn.hi
+            clockCard.addSubview(clockOdo)
+            cdOdo.font = .monospacedDigitSystemFont(ofSize: 46, weight: .medium)
+            cdOdo.color = MPDawn.mu
+            cdCard.addSubview(cdOdo)
+        }
 
         // 豆包（办公模式）· 2026-12-11：倒计时标题折成两行，不再只显示一行
         cdTitle.font = .systemFont(ofSize: 12.5)
@@ -478,6 +530,7 @@ final class MPTodoPage: NSView {
         cdLabel.font = .monospacedDigitSystemFont(ofSize: 46, weight: .medium)
         cdCard.addSubview(cdTitle)
         cdCard.addSubview(cdLabel)
+        cdLabel.isHidden = MPDawn.on
         for m in [5, 15, 25, 45] {
             let b = MPTapButton(title: "\(m) 分钟")
             b.onTap = { [weak self] in self?.startCountdown(minutes: m) }
@@ -537,11 +590,13 @@ final class MPTodoPage: NSView {
         let w = bounds.width, h = bounds.height
         clockCard.frame = NSRect(x: 28, y: 26, width: 400, height: 150)
         clockLabel.frame = NSRect(x: 22, y: 22, width: 356, height: 68)
+        clockOdo.frame = NSRect(x: 20, y: 20, width: 300, height: 72)
         dateLabel.frame = NSRect(x: 24, y: 100, width: 356, height: 22)
 
         cdCard.frame = NSRect(x: 28, y: 196, width: 400, height: 262)
         cdTitle.frame = NSRect(x: 22, y: 16, width: 356, height: 34)
         cdLabel.frame = NSRect(x: 22, y: 50, width: 356, height: 58)
+        cdOdo.frame = NSRect(x: 20, y: 50, width: 220, height: 58)
         for (i, b) in cdButtons.enumerated() {
             b.frame = NSRect(x: 22 + CGFloat(i) * 88, y: 118, width: 80, height: 28)
         }
@@ -711,7 +766,12 @@ final class MPTodoPage: NSView {
         let tf = DateFormatter()
         tf.locale = Locale(identifier: "en_US_POSIX")
         tf.dateFormat = "HH:mm:ss"
-        clockLabel.stringValue = tf.string(from: now)
+        if MPDawn.on {
+            // 豆包（办公模式）· 2026-12-15：DawnUI 套件下只有变了的位在滚
+            clockOdo.set(tf.string(from: now), animated: true)
+        } else {
+            clockLabel.stringValue = tf.string(from: now)
+        }
         let df = DateFormatter()
         df.locale = Locale(identifier: "zh_CN")
         df.dateFormat = "yyyy年M月d日 EEEE"
@@ -721,22 +781,30 @@ final class MPTodoPage: NSView {
         if let k = selectedKey, let e = FDTodoClock.shared.entry(k) { shown = e }
         else { shown = FDTodoClock.shared.active.first }
         if let e = shown, let rem = FDTodoClock.shared.remaining(e.key) {
-            cdLabel.stringValue = FDTodoClock.fmt(rem)
-            cdLabel.textColor = rem < 60 ? MPG.amber : green
+            setCD(FDTodoClock.fmt(rem), rem < 60 ? MPG.amber : green)
             cdTitle.stringValue = "倒计时 · " + e.text
         } else if let k = selectedKey, let left = FDTodoCleaner.shared.remaining(k) {
             // 豆包（办公模式）· 2026-12-11：到点没处理，宽限期走完自动清理
-            cdLabel.stringValue = FDTodoClock.fmt(left)
-            cdLabel.textColor = .systemRed
+            setCD(FDTodoClock.fmt(left), .systemRed)
             cdTitle.stringValue = "到点没处理 · \(FDTodoClock.fmt(left)) 后自动清理"
         } else {
-            cdLabel.stringValue = "--:--"
-            cdLabel.textColor = MPG.text3
+            setCD("--:--", MPG.text3)
             cdTitle.stringValue = todos.isEmpty ? "倒计时 · 先记一条待办" : "倒计时 · 点一条待办，再点下面的分钟数"
         }
         for (k, r) in rows {
             r.setRemaining(FDTodoClock.shared.remaining(k))
             r.setCleanup(FDTodoCleaner.shared.remaining(k))
+        }
+    }
+
+    /// 倒计时数字：液态玻璃是普通标签；DawnUI 是滚轮计数器（豆包（办公模式）· 2026-12-15）
+    private func setCD(_ s: String, _ c: NSColor) {
+        if MPDawn.on {
+            cdOdo.set(s, animated: true)
+            cdOdo.color = c
+        } else {
+            cdLabel.stringValue = s
+            cdLabel.textColor = c
         }
     }
 
@@ -768,7 +836,7 @@ final class MPTodoPage: NSView {
     func debugComplete(_ key: String) { rows[key]?.onDone?() }
     func debugShowTip(key: String) -> Bool {
         guard let r = rows[key] else { return false }
-        showTip(for: r, true)
+        showTipNow(for: r)
         return tipView != nil
     }
     func debugTipText() -> String { tipView?.debugText ?? "" }

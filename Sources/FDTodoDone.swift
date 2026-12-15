@@ -502,15 +502,16 @@ private final class FDPillButton: NSButton {
         focusRingType = .none
         font = .systemFont(ofSize: 12.5, weight: .medium)
         layer?.cornerRadius = 8
+        // 豆包（办公模式）· 2026-12-15：DawnUI 套件下：主按钮 = 底 #ececec + 字 #111；次要按钮 = s3 + ln3 描边
         switch kind {
         case .primary:
-            layer?.backgroundColor = MPSkin.active.accent.cgColor
-            contentTintColor = MPSkin.active.onAccent
+            layer?.backgroundColor = (MPDawn.on ? MPDawn.pri : MPSkin.active.accent).cgColor
+            contentTintColor = MPDawn.on ? MPDawn.priInk : MPSkin.active.onAccent
         case .plain:
-            layer?.backgroundColor = MPSkin.active.buttonFill.cgColor
+            layer?.backgroundColor = (MPDawn.on ? MPDawn.s3 : MPSkin.active.buttonFill).cgColor
             layer?.borderWidth = 1
-            layer?.borderColor = MPSkin.active.buttonStroke.cgColor
-            contentTintColor = MPSkin.active.text
+            layer?.borderColor = (MPDawn.on ? MPDawn.ln3 : MPSkin.active.buttonStroke).cgColor
+            contentTintColor = MPDawn.on ? MPDawn.tx : MPSkin.active.text
         }
     }
 
@@ -556,6 +557,8 @@ final class FDConclusionPanel: NSObject, NSTextViewDelegate {
     private var placeholder: NSTextField?
     private var countLabel: NSTextField?
     private var bar: FDCountdownBar?
+    /// 豆包（办公模式）· 2026-12-15：DawnUI 套件下倒计时是进度环 + 秒数
+    private var ring: MPDawnRing?
 
     /// 猫在哪，浮窗就靠在哪（由 AppDelegate 注入）
     var anchorProvider: (() -> NSRect)?
@@ -623,7 +626,7 @@ final class FDConclusionPanel: NSObject, NSTextViewDelegate {
         if panel == nil { build() }
         guard let p = panel, let root = p.contentView, let t = todo else { return }
         root.subviews.forEach { $0.removeFromSuperview() }
-        textView = nil; placeholder = nil; countLabel = nil; bar = nil
+        textView = nil; placeholder = nil; countLabel = nil; bar = nil; ring = nil
 
         let w = FDConclusionPanel.w
         // 豆包（办公模式）· 2026-12-11：待办正文整段折行显示（最多 6 行），弹窗跟着变高，不再只露一行
@@ -726,11 +729,17 @@ final class FDConclusionPanel: NSObject, NSTextViewDelegate {
             ask.frame = NSRect(x: 16, y: 22, width: 190, height: 18)
             root.addSubview(ask)
 
+            if MPDawn.on {
+                let r = MPDawnRing(frame: NSRect(x: 16, y: 43, width: 16, height: 16))
+                r.color = MPDawn.hi
+                root.addSubview(r)
+                ring = r
+            }
             let count = NSTextField(labelWithString: "")
             count.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
             count.textColor = MPSkin.active.text3
             count.alignment = .left
-            count.frame = NSRect(x: 16, y: 44, width: 190, height: 14)
+            count.frame = NSRect(x: MPDawn.on ? 38 : 16, y: 44, width: 190, height: 14)
             root.addSubview(count)
             countLabel = count
 
@@ -844,6 +853,7 @@ final class FDConclusionPanel: NSObject, NSTextViewDelegate {
         if left <= 0 { hide(); return }                    // 到时间没理它，自己收起
         countLabel?.stringValue = "\(Int(ceil(left))) 秒后自动关闭"
         bar?.fraction = CGFloat(left / FDConclusionPanel.askSeconds)
+        ring?.fraction = CGFloat(left / FDConclusionPanel.askSeconds)
     }
 
     // MARK: 动作

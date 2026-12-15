@@ -92,6 +92,7 @@ fi
 SWIFT_SOURCES=(
   Sources/MPGlass.swift
   Sources/MPSkin.swift      # 豆包（办公模式）· 2026-12-11：思维宫殿皮肤模板（宫殿与待办窗口共用）
+  Sources/MPDawn.swift      # 豆包（办公模式）· 2026-12-15：DawnUI 皮肤套件（调色 / 弹簧 / 虫伸缩 / 勾选框 / 开关 / 滚轮计数器 / 进度环 / 状态点 / 意图提示）
     "$ROOT/Sources/KeyMap.swift"
     "$ROOT/Sources/InputEngine.swift"
     "$ROOT/Sources/CatPhysics.swift"

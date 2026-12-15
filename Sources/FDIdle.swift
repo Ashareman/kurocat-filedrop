@@ -870,8 +870,9 @@ final class FDTodoRow: NSView {
         let br = boxRect()
         let box = NSRect(x: br.midX - 6, y: br.midY - 6, width: 12, height: 12)
         let bp = NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3)
+        // 豆包（办公模式）· 2026-12-15：DawnUI 套件下勾选框是空框 #8a8a8a → 实心 #eee + 深色对勾
         if overBox {
-            MPSkin.active.green.setFill()
+            (MPDawn.on ? MPDawn.boxOn : MPSkin.active.green).setFill()
             bp.fill()
             let tick = NSBezierPath()
             tick.move(to: NSPoint(x: box.minX + 3, y: box.midY))
@@ -880,10 +881,10 @@ final class FDTodoRow: NSView {
             tick.lineWidth = 1.6
             tick.lineCapStyle = .round
             tick.lineJoinStyle = .round
-            NSColor.black.withAlphaComponent(0.8).setStroke()
+            (MPDawn.on ? MPDawn.priInk : NSColor.black.withAlphaComponent(0.8)).setStroke()
             tick.stroke()
         } else {
-            MPSkin.active.text3.setStroke()
+            (MPDawn.on ? MPDawn.boxRing : MPSkin.active.text3).setStroke()
             bp.lineWidth = 1.2
             bp.stroke()
         }

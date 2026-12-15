@@ -45,6 +45,10 @@ one skills    "FILEDROP_SKILLS=@D/state/skills.json" -- --skills-test
 one watch     -- --watch-test
 # 豆包（办公模式）· 2026-12-14：思维宫殿窗口自检（不碰状态）
 one window    -- --window-test
+# 豆包（办公模式）· 2026-12-15：DawnUI 皮肤套件自检（只在本进程里临时指定模板，不碰状态）
+one dawn      -- --dawn-test "@D/shots/dawn"
+# 豆包（办公模式）· 2026-12-15：同一套流程 / 看板自检再在 DawnUI 皮肤下跑一遍（--skin 只在本进程里生效），截图存 flow-dawn-*
+one flowdawn  -- --skin dawn --todo-flow-test "@D/shots/flow"
 
 B1="$(snap)"
 if [ "$B0" = "$B1" ]; then

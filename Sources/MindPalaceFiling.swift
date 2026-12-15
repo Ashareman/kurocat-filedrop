@@ -845,10 +845,13 @@ final class MPFilingStatsView: NSView {
             b.isBordered = false
             b.refusesFirstResponder = true
             b.wantsLayer = true
-            b.layer?.backgroundColor = MPG.accent.cgColor
-            b.layer?.cornerRadius = 10
+            // 豆包（办公模式）· 2026-12-15：DawnUI 套件下是它的次要按钮 .bt
+            b.layer?.backgroundColor = (MPDawn.on ? MPDawn.s3 : MPG.accent).cgColor
+            b.layer?.borderWidth = MPDawn.on ? 1 : 0
+            b.layer?.borderColor = MPDawn.ln3.cgColor
+            b.layer?.cornerRadius = MPDawn.on ? 6 : 10
             b.attributedTitle = NSAttributedString(string: "加进别名表", attributes: [
-                .font: MPG.font(10.5, .medium), .foregroundColor: MPG.onAccent
+                .font: MPG.font(10.5, .medium), .foregroundColor: MPDawn.on ? MPDawn.tx : MPG.onAccent
             ])
             addSubview(b)
         }
@@ -862,10 +865,15 @@ final class MPFilingStatsView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let w = bounds.width
-        let card = NSBezierPath(roundedRect: NSRect(x: 8, y: 6, width: max(w - 16, 40), height: bounds.height - 12),
-                                xRadius: 14, yRadius: 14)
-        MPG.card.setFill(); card.fill()
-        MPG.hair.setStroke(); card.lineWidth = 1; card.stroke()
+        let cr = NSRect(x: 8, y: 6, width: max(w - 16, 40), height: bounds.height - 12)
+        if MPDawn.on {
+            // 豆包（办公模式）· 2026-12-15：DawnUI 的仪表盘卡片
+            MPDawn.tile(cr, radius: 12)
+        } else {
+            let card = NSBezierPath(roundedRect: cr, xRadius: 14, yRadius: 14)
+            MPG.card.setFill(); card.fill()
+            MPG.hair.setStroke(); card.lineWidth = 1; card.stroke()
+        }
 
         @discardableResult
         func text(_ t: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat,
@@ -876,7 +884,14 @@ final class MPFilingStatsView: NSView {
         }
 
         let s = stats
-        var x = 22 + text("手动比例", 22, 18, 11, MPG.text3) + 8
+        var x: CGFloat
+        if MPDawn.on {
+            let a = MPDawn.cap("手动比例 · 归位判断", size: 10.5, color: MPDawn.mu)
+            a.draw(at: NSPoint(x: 22, y: 18))
+            x = 22 + a.size().width + 8
+        } else {
+            x = 22 + text("手动比例", 22, 18, 11, MPG.text3) + 8
+        }
         let pct = s.files > 0 ? String(format: "%.0f%%", s.manualRatio * 100) : "—"
         x += text(pct, x, 10, 22, MPG.text, .semibold) + 10
         if s.files > 0 {

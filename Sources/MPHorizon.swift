@@ -699,12 +699,23 @@ final class MPListView: NSView {
 
 // MARK: - 提示条
 
+/// 通知堆叠里的一条（豆包（办公模式）· 2026-12-15）
+private final class MPToastItem {
+    let box: NSView
+    var timer: Timer?
+    init(box: NSView) { self.box = box }
+}
+
 final class MPToast {
     private let box = NSView()
     private let label = NSTextField(labelWithString: "")
     private var timer: Timer?
+    /// 豆包（办公模式）· 2026-12-15：DawnUI 的通知堆叠 —— 每条提示各占一格，旧的上移
+    private var stack: [MPToastItem] = []
+    private weak var host: NSView?
 
     init(host: NSView) {
+        self.host = host
         box.wantsLayer = true
         box.layer?.backgroundColor = MPG.pill.cgColor
         box.layer?.borderWidth = 1
@@ -723,6 +734,7 @@ final class MPToast {
     }
 
     func show(_ text: String) {
+        if MPDawn.on { showStacked(text); return }
         label.stringValue = text
         label.sizeToFit()
         let w = label.frame.width + 28, h: CGFloat = 30
@@ -738,6 +750,62 @@ final class MPToast {
                 ctx.duration = 0.35
                 self?.box.animator().alphaValue = 0
             } completionHandler: { self?.box.isHidden = true }
+        }
+    }
+
+    /// DawnUI 的通知堆叠：新的一条从下面滑上来，旧的上移并淡一点；最多留 3 条
+    private func showStacked(_ text: String) {
+        guard let host else { return }
+        let label = NSTextField(labelWithString: text)
+        label.font = EHT.mono(11.5)
+        label.textColor = MPDawn.tx
+        label.alignment = .center
+        label.sizeToFit()
+        let w = label.frame.width + 28, h: CGFloat = 32
+        let box = NSView(frame: NSRect(x: host.bounds.midX - w / 2, y: 20, width: w, height: h))
+        box.wantsLayer = true
+        box.layer?.backgroundColor = MPDawn.s2.cgColor
+        box.layer?.borderWidth = 1
+        box.layer?.borderColor = MPDawn.ln3.cgColor
+        box.layer?.cornerRadius = 10
+        box.alphaValue = 0
+        box.addSubview(label)
+        label.frame = NSRect(x: 14, y: (h - 16) / 2, width: label.frame.width, height: 16)
+        host.addSubview(box)
+        let item = MPToastItem(box: box)
+        stack.append(item)
+        while stack.count > 3 { let old = stack.removeFirst(); old.timer?.invalidate(); old.box.removeFromSuperview() }
+        restack(animated: true)
+        item.timer = Timer.scheduledTimer(withTimeInterval: 2.6, repeats: false) { [weak self] _ in
+            self?.dismiss(item)
+        }
+    }
+
+    private func dismiss(_ item: MPToastItem) {
+        guard let i = stack.firstIndex(where: { $0 === item }) else { return }
+        stack.remove(at: i)
+        item.timer?.invalidate()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.3
+            ctx.timingFunction = MPDawn.out
+            item.box.animator().alphaValue = 0
+        } completionHandler: { item.box.removeFromSuperview() }
+        restack(animated: true)
+    }
+
+    /// 重新排位：最新的在最下面贴着 44pt，越旧越往上、越淡
+    private func restack(animated: Bool) {
+        guard let host, !stack.isEmpty else { return }
+        let n = stack.count
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = animated ? 0.42 : 0
+            ctx.timingFunction = MPDawn.spring
+            for (i, it) in stack.enumerated() {
+                let age = n - 1 - i
+                it.box.animator().frame.origin = NSPoint(x: host.bounds.midX - it.box.frame.width / 2,
+                                                         y: 44 + CGFloat(age) * 38)
+                it.box.animator().alphaValue = max(0.45, 1 - 0.25 * CGFloat(age))
+            }
         }
     }
 }

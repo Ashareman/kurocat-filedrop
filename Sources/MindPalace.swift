@@ -2374,6 +2374,18 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
 
     private func pillStyle(_ b: NSButton, on: Bool, color: NSColor) {
         b.wantsLayer = true
+        // 豆包（办公模式）· 2026-12-15：DawnUI 套件下是它的胶囊 —— 选中 = 浅底深字、不描边；没选 = #232323 + 内描边 #3a3a3a
+        if MPDawn.on {
+            b.attributedTitle = NSAttributedString(string: b.title, attributes: [
+                .font: MPG.font(10.5, on ? .semibold : .regular),
+                .foregroundColor: on ? MPDawn.priInk : MPDawn.dim
+            ])
+            b.layer?.backgroundColor = (on ? MPDawn.pri : MPDawn.s3).cgColor
+            b.layer?.cornerRadius = 11
+            b.layer?.borderWidth = on ? 0 : 1
+            b.layer?.borderColor = MPDawn.hex(0x3a, 0x3a, 0x3a).cgColor
+            return
+        }
         b.attributedTitle = NSAttributedString(string: b.title, attributes: [
             .font: MPG.font(10.5, on ? .semibold : .regular),
             .foregroundColor: on ? MPG.text : MPG.text2
@@ -3415,6 +3427,8 @@ final class MPTabBar: NSView {
     var leftOn = 0 { didSet { needsLayout = true } }
     var centerOn = -1 { didSet { needsLayout = true } }
     private let bottomLine = NSView()
+    /// 豆包（办公模式）· 2026-12-15：DawnUI 套件下选中项下面有一条虫伸缩的线
+    private var worm: MPDawnWormView?
 
     override var isFlipped: Bool { true }
 
@@ -3426,6 +3440,12 @@ final class MPTabBar: NSView {
         bottomLine.wantsLayer = true
         bottomLine.layer?.backgroundColor = MPG.line.cgColor
         addSubview(bottomLine)
+        if MPDawn.on {
+            let w = MPDawnWormView(x: 0, width: 0)
+            w.color = MPDawn.hi
+            addSubview(w)
+            worm = w
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -3457,14 +3477,43 @@ final class MPTabBar: NSView {
             b.frame = NSRect(x: cx, y: 8, width: widths[i], height: 22)
             cx += widths[i] + 24
         }
+        if let worm {
+            let sel: NSButton? = leftOn >= 0 && leftOn < left.count ? left[leftOn]
+                : (centerOn >= 0 && centerOn < center.count ? center[centerOn] : nil)
+            if let sel {
+                worm.isHidden = false
+                worm.frame = NSRect(x: sel.frame.minX, y: H - 3, width: sel.frame.width, height: 2)
+                worm.move(to: 0, width: sel.frame.width, animated: worm.bounds.width > 0)
+            } else {
+                worm.isHidden = true
+            }
+        }
+    }
+}
+
+/// 豆包（办公模式）· 2026-12-15：聚焦 / 失焦时通知外面（DawnUI 的橡皮搜索框要用）
+final class MPSearchField: NSSearchField {
+    var onFocus: ((Bool) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        onFocus?(true)
+        return ok
+    }
+
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        onFocus?(false)
     }
 }
 
 /// 图谱区：统计行 + 搜索框 + 筛选药丸，下面是画布
-final class MPGraphArea: NSView {
+final class MPGraphArea: NSView, MPDawnTickable {
     let stats = NSTextField(labelWithString: "")
-    let search = NSSearchField()
+    let search = MPSearchField()
     private let searchWell = MPGlassWell(frame: .zero)
+    /// 豆包（办公模式）· 2026-12-15：DawnUI 的橡皮搜索框 —— 聚焦时弹性展开
+    private let expand = MPDawnSpring(0, response: 0.45, damping: 0.62)
     private(set) var pills: [NSButton] = []
     let canvas: NSView
 
@@ -3483,6 +3532,19 @@ final class MPGraphArea: NSView {
         searchWell.embed(search)
         addSubview(searchWell)
         addSubview(canvas)
+        search.onFocus = { [weak self] on in
+            guard let self, MPDawn.on else { return }
+            self.expand.to(on ? 1 : 0)
+            MPDawnClock.shared.add(self)
+            self.needsLayout = true
+        }
+    }
+
+    /// 橡皮搜索框的弹簧走一帧
+    func dawnTick(_ dt: TimeInterval) -> Bool {
+        let moving = expand.dawnTick(dt)
+        needsLayout = true
+        return moving
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -3502,7 +3564,8 @@ final class MPGraphArea: NSView {
         var y: CGFloat = 10
         stats.frame = NSRect(x: 14, y: y, width: max(W - 28, 40), height: 15)
         y += 15 + 8
-        searchWell.frame = NSRect(x: 14, y: y, width: min(360, max(W - 28, 80)), height: 30)
+        let baseW = min(360, max(W - 28, 80))
+        searchWell.frame = NSRect(x: 14, y: y, width: baseW + (MPDawn.on ? 72 * expand.value : 0), height: 30)
         y += 30 + 8
         var x: CGFloat = 14
         for b in pills {
@@ -3567,8 +3630,16 @@ final class MPHitList: NSView {
         for (i, r) in rows.enumerated() {
             let y = topInset + 34 + CGFloat(i) * Self.rowH
             let box = NSRect(x: 12, y: y, width: bounds.width - 24, height: Self.rowH - 8)
-            (i == hovered ? MPG.cardHi : MPG.card).setFill()
-            NSBezierPath(roundedRect: box, xRadius: 12, yRadius: 12).fill()
+            if MPDawn.on {
+                // 豆包（办公模式）· 2026-12-15：DawnUI 的列表行 = 近黑渐变 + 内描边
+                MPDawn.tile(box, radius: 10,
+                            top: i == hovered ? MPDawn.s2 : MPDawn.hex(0x18, 0x18, 0x1b),
+                            bottom: i == hovered ? MPDawn.s1 : MPDawn.hex(0x11, 0x11, 0x13),
+                            stroke: i == hovered ? MPDawn.ln3 : MPDawn.hex(0x2a, 0x2a, 0x2e))
+            } else {
+                (i == hovered ? MPG.cardHi : MPG.card).setFill()
+                NSBezierPath(roundedRect: box, xRadius: 12, yRadius: 12).fill()
+            }
 
             // 来源色点
             let dot = NSRect(x: box.minX + 8, y: box.minY + 12, width: 7, height: 7)

@@ -428,6 +428,15 @@ if CommandLine.arguments.contains("--window-test") {
     _ = NSApplication.shared
     exit(MPWindowSelfTest.run() ? 0 : 1)
 }
+// 豆包（办公模式）· 2026-12-15：DawnUI 皮肤自检（只在本进程里临时指定模板，不写盘、不碰任何状态）
+//   KuroCat --dawn-test <截图前缀>
+if let idx = CommandLine.arguments.firstIndex(of: "--dawn-test") {
+    guard idx + 1 < CommandLine.arguments.count, !CommandLine.arguments[idx + 1].hasPrefix("--") else {
+        FileHandle.standardError.write(Data("拒绝运行 --dawn-test：后面要跟截图前缀（临时目录里的路径）。\n".utf8))
+        exit(2)
+    }
+    exit(MPDawnSelfTest.run(prefix: CommandLine.arguments[idx + 1]) ? 0 : 1)
+}
 if CommandLine.arguments.contains("--threads-rename") {
     let th = FDTodoThreads.shared
     let before = Dictionary(th.all().map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
@@ -1956,4 +1965,6 @@ func renderCustomShowcaseVideo(bgPath: String, outDir: String) {
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
+// 豆包（办公模式）· 2026-12-15：DawnUI 套件下所有扁平按钮都有按下回弹与悬停变色
+MPDawnPress.shared.install()
 app.run()

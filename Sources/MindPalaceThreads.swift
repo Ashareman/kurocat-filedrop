@@ -94,12 +94,20 @@ final class MPThreadRow: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: r, xRadius: 14, yRadius: 14)
-        (hover ? MPG.cardHi : MPG.card).setFill()
-        path.fill()
-        MPG.hair.setStroke()
-        path.lineWidth = 1
-        path.stroke()
+        if MPDawn.on {
+            // 豆包（办公模式）· 2026-12-15：DawnUI 的线索卡 = 近黑渐变 + 内描边
+            MPDawn.tile(r, radius: 12,
+                        top: hover ? MPDawn.s2 : MPDawn.hex(0x18, 0x18, 0x1b),
+                        bottom: hover ? MPDawn.s1 : MPDawn.hex(0x11, 0x11, 0x13),
+                        stroke: hover ? MPDawn.ln3 : MPDawn.hex(0x2a, 0x2a, 0x2e))
+        } else {
+            let path = NSBezierPath(roundedRect: r, xRadius: 14, yRadius: 14)
+            (hover ? MPG.cardHi : MPG.card).setFill()
+            path.fill()
+            MPG.hair.setStroke()
+            path.lineWidth = 1
+            path.stroke()
+        }
 
         // 左边一条竖线：还有没做完的就亮，已全部做完就淡
         let live = thread.members.filter { openKeys.contains($0.key) }.count
@@ -189,12 +197,13 @@ final class MPThreadTip: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         // 豆包（办公模式）· 2026-12-14：待办预览改成不透明 —— 半透明时和背后的列叠在一起看不清
-        layer?.backgroundColor = MPSkin.active.panelSolid.cgColor
+        // 豆包（办公模式）· 2026-12-15：DawnUI 的弹出层：s2 的面、ln3 的边、没有投影
+        layer?.backgroundColor = (MPDawn.on ? MPDawn.s2 : MPSkin.active.panelSolid).cgColor
         layer?.borderWidth = 1
-        layer?.borderColor = MPG.hair.cgColor
-        layer?.cornerRadius = 12
+        layer?.borderColor = (MPDawn.on ? MPDawn.ln3 : MPG.hair).cgColor
+        layer?.cornerRadius = MPDawn.on ? 10 : 12
         layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.2
+        layer?.shadowOpacity = MPDawn.on ? 0 : 0.2
         layer?.shadowOffset = NSSize(width: 0, height: -4)
         layer?.shadowRadius = 12
     }
@@ -264,8 +273,11 @@ final class MPThreadsPage: NSView {
     }
 
     private let headerLabel = NSTextField(labelWithString: "")
-    private let onlyMultiBtn = MPTapButton(title: "只看多条：开")
-    private let collapseBtn = MPTapButton(title: "🧵 合并：开")
+    /// 豆包（办公模式）· 2026-12-15：DawnUI 套件下这两个开关是拉伸开关（开关 + 一行字）
+    private let onlyMultiBtn: NSView = MPDawn.on ? MPDawnSwitchButton(title: "只看多条：开")
+        : MPTapButton(title: "只看多条：开")
+    private let collapseBtn: NSView = MPDawn.on ? MPDawnSwitchButton(title: "合并：开")
+        : MPTapButton(title: "🧵 合并：开")
     private let hintLabel = NSTextField(labelWithString: "")
     private let scroll = NSScrollView()
     private let doc = MPFlipped()
@@ -279,12 +291,12 @@ final class MPThreadsPage: NSView {
         headerLabel.font = MPG.font(15, .semibold)
         headerLabel.textColor = MPG.text
         addSubview(headerLabel)
-        onlyMultiBtn.onTap = { [weak self] in
+        bind(onlyMultiBtn) { [weak self] in
             MPThreadsPage.onlyMulti.toggle()
             self?.reload()
         }
         addSubview(onlyMultiBtn)
-        collapseBtn.onTap = { [weak self] in
+        bind(collapseBtn) { [weak self] in
             FDTodoThreads.collapsed.toggle()
             self?.reload()
         }
@@ -323,8 +335,8 @@ final class MPThreadsPage: NSView {
         headerLabel.stringValue = only && single > 0
             ? "线索 · \(multi.count) 条（另 \(single) 条只有一条待办）"
             : "线索 · \(all.count) 条"
-        onlyMultiBtn.setTitle(only ? "只看多条：开" : "只看多条：关")
-        collapseBtn.setTitle(FDTodoThreads.collapsed ? "🧵 合并：开" : "🧵 合并：关")
+        label(onlyMultiBtn, only ? "只看多条：开" : "只看多条：关", on: only)
+        label(collapseBtn, FDTodoThreads.collapsed ? "合并：开" : "合并：关", on: FDTodoThreads.collapsed)
         if all.isEmpty {
             hintLabel.stringValue = "还没有线索。飞书里同一件事的消息会自动归到一起；也可以在看板上点开一张卡 →「并入其他待办…」。"
         } else if only {
@@ -339,8 +351,11 @@ final class MPThreadsPage: NSView {
         super.layout()
         let w = bounds.width, h = bounds.height
         headerLabel.frame = NSRect(x: 28, y: 24, width: 300, height: 24)
-        collapseBtn.frame = NSRect(x: w - 28 - 104, y: 22, width: 104, height: 30)
-        onlyMultiBtn.frame = NSRect(x: collapseBtn.frame.minX - 8 - 116, y: 22, width: 116, height: 30)
+        // 豆包（办公模式）· 2026-12-15：DawnUI 的开关更宽
+        let collapseW: CGFloat = MPDawn.on ? 100 : 104
+        let onlyW: CGFloat = MPDawn.on ? 122 : 116
+        collapseBtn.frame = NSRect(x: w - 28 - collapseW, y: 22, width: collapseW, height: 30)
+        onlyMultiBtn.frame = NSRect(x: collapseBtn.frame.minX - 8 - onlyW, y: 22, width: onlyW, height: 30)
         hintLabel.frame = NSRect(x: 336, y: 30, width: max(80, onlyMultiBtn.frame.minX - 336 - 12), height: 18)
         scroll.frame = NSRect(x: 38, y: 76, width: max(200, w - 76), height: max(120, h - 76 - 30))
         let rw = scroll.frame.width
@@ -358,7 +373,8 @@ final class MPThreadsPage: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let r = scroll.frame.insetBy(dx: -10, dy: -10)
         guard r.width > 40, r.height > 40 else { return }
-        let p = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 18, yRadius: 18)
+        let rr: CGFloat = MPDawn.on ? 14 : 18
+        let p = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: rr, yRadius: rr)
         MPG.well.setFill()
         p.fill()
         MPG.hair.setStroke()
@@ -366,9 +382,24 @@ final class MPThreadsPage: NSView {
         p.stroke()
     }
 
+    /// 接上点击回调（两种按钮一个口径）
+    private func bind(_ v: NSView, _ tap: @escaping () -> Void) {
+        if let b = v as? MPTapButton { b.onTap = tap }
+        if let b = v as? MPDawnSwitchButton { b.onTap = tap }
+    }
+
+    /// 改字 + 同步开关状态
+    private func label(_ v: NSView, _ s: String, on: Bool) {
+        if let b = v as? MPTapButton { b.setTitle(MPDawn.on ? s : (s.hasPrefix("合并") ? "🧵 " + s : s)) }
+        if let b = v as? MPDawnSwitchButton { b.setTitle(s); b.setOn(on) }
+    }
+
     // 自检用
     func debugCount() -> Int { rows.count }
     func debugFirstTitle() -> String? { rows.first?.thread.title }
     func debugHeader() -> String { headerLabel.stringValue }
-    func debugToggleOnlyMulti() { onlyMultiBtn.onTap?() }
+    func debugToggleOnlyMulti() {
+        (onlyMultiBtn as? MPTapButton)?.onTap?()
+        (onlyMultiBtn as? MPDawnSwitchButton)?.onTap?()
+    }
 }

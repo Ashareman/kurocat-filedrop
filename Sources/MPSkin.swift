@@ -12,6 +12,13 @@
 
 import AppKit
 
+/// 组件套件：同一组 token 下面，交互组件（按钮 / 页签 / 开关 / 勾选 / 输入）用哪一套画法
+/// 豆包（办公模式）· 2026-12-15：新增 DawnUI 套件（见 MPDawn.swift）
+enum MPKit {
+    case glass   // 液态玻璃：胶囊、白底、虹彩描边、柔和投影
+    case dawn    // DawnUI：近黑砖块、细线、按下回弹、虫伸缩页签
+}
+
 struct MPSTemplate {
     let id: String
     let name: String
@@ -62,6 +69,8 @@ struct MPSTemplate {
     let panelStroke: NSColor
     let panelRadius: CGFloat
     let onAccent: NSColor
+    /// 组件套件（默认液态玻璃）
+    var kit: MPKit = .glass
 
     static func hex(_ r: Int, _ g: Int, _ b: Int, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: a)
@@ -120,10 +129,37 @@ extension MPSTemplate {
         panelFill: NSColor(srgbRed: 0.10, green: 0.11, blue: 0.14, alpha: 0.97),
         panelStroke: NSColor(white: 1, alpha: 0.12),
         panelRadius: 18, onAccent: hex(0x0b, 0x0d, 0x11))
+
+    /// DawnUI · 仪器（github.com/csuyincs-creator/dawnui 的近黑仪器风：砖块、细线、唯一强调色橙）
+    /// 豆包（办公模式）· 2026-12-15：新增。取值全部来自 DawnUI 的 kit.css / site.css；
+    /// 底板与卡片一律不透明、没有投影；按钮 / 页签 / 开关 / 勾选 / 输入的画法见 MPDawn.swift。
+    static let dawn = MPSTemplate(
+        id: "dawn", name: "DawnUI · 仪器", isDark: true,
+        text: hex(0xe8, 0xe8, 0xe8), text2: hex(0xb0, 0xb0, 0xb0),
+        text3: hex(0x8a, 0x8a, 0x8a), dim: hex(0x6e, 0x6e, 0x6e),
+        card: hex(0x17, 0x17, 0x17), cardHi: hex(0x1d, 0x1d, 0x1d),
+        pill: hex(0x25, 0x25, 0x25), well: hex(0x11, 0x11, 0x11),
+        hair: hex(0x34, 0x34, 0x34), line: hex(0x27, 0x27, 0x27),
+        line2: hex(0x34, 0x34, 0x34),
+        accent: hex(0xfe, 0x4d, 0x00), accentSoft: hex(0xfe, 0x4d, 0x00, 0.16),
+        green: hex(0x22, 0xc5, 0x5e), cyan: hex(0x6f, 0xb6, 0xd9), amber: hex(0xff, 0xb2, 0x1e),
+        red: hex(0xef, 0x44, 0x44), violet: hex(0xa7, 0x8b, 0xfa),
+        iri: [hex(0x34, 0x34, 0x34)],
+        rSmall: 6, rCard: 10, rBig: 14,
+        buttonFill: hex(0x25, 0x25, 0x25), buttonFillHi: hex(0x2f, 0x2f, 0x2f),
+        buttonStroke: hex(0x4a, 0x4a, 0x4a), inputFill: hex(0x17, 0x17, 0x17),
+        bar: hex(0x0f, 0x0f, 0x10), field: hex(0x1d, 0x1d, 0x1d),
+        rimInner: hex(0x2a, 0x2a, 0x2e), rowHover: hex(0x22, 0x22, 0x22),
+        shadow: 0,
+        glassTint: NSColor.clear, backdropTint: hex(0x0a, 0x0a, 0x0a),
+        backdropMaterial: .windowBackground,
+        panelFill: hex(0x17, 0x17, 0x17), panelStroke: hex(0x34, 0x34, 0x34),
+        panelRadius: 12, onAccent: hex(0x11, 0x11, 0x11),
+        kit: .dawn)
 }
 
 enum MPSkin {
-    static let all: [MPSTemplate] = [.glassLight, .glassDark]
+    static let all: [MPSTemplate] = [.glassLight, .glassDark, .dawn]
     static let defaultsKey = "MP.skinTemplate"
 
     private static var cached: MPSTemplate?

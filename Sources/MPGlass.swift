@@ -129,6 +129,7 @@ enum MPGlass {
     }
 
     /// 胶囊按钮（GlassButton：rounded-full + bg-white/60 + border-black/10 + 深色字）
+    /// 豆包（办公模式）· 2026-12-15：DawnUI 套件下是它的次要按钮 .bt —— 底 s3 + 内描边 ln3、小圆角、无投影
     static func pillButton(_ b: NSButton, height: CGFloat? = nil) {
         let h = height ?? b.frame.height
         b.isBordered = false
@@ -137,9 +138,9 @@ enum MPGlass {
         b.layer?.backgroundColor = MPG.buttonFill.cgColor
         b.layer?.borderWidth = 1
         b.layer?.borderColor = MPG.buttonStroke.cgColor
-        b.layer?.cornerRadius = h / 2
+        b.layer?.cornerRadius = MPDawn.on ? min(h / 2, 8) : h / 2
         b.layer?.shadowColor = NSColor.black.cgColor
-        b.layer?.shadowOpacity = 0.08
+        b.layer?.shadowOpacity = MPDawn.on ? 0 : 0.08
         b.layer?.shadowOffset = NSSize(width: 0, height: -2)
         b.layer?.shadowRadius = 6
         let f = MPG.font(12.5, .medium)
@@ -147,19 +148,20 @@ enum MPGlass {
     }
 
     /// 主按钮：靛蓝胶囊 + 白字（提问 / 启动这类主动作）
+    /// 豆包（办公模式）· 2026-12-15：DawnUI 套件下是它的主按钮 .bt.pri —— 底 #ececec + 字 #111、小圆角、无投影
     static func primaryButton(_ b: NSButton, height: CGFloat? = nil) {
         let h = height ?? b.frame.height
         b.isBordered = false
         b.refusesFirstResponder = true
         b.wantsLayer = true
-        b.layer?.backgroundColor = MPG.accent.cgColor
-        b.layer?.cornerRadius = h / 2
+        b.layer?.backgroundColor = (MPDawn.on ? MPDawn.pri : MPG.accent).cgColor
+        b.layer?.cornerRadius = MPDawn.on ? min(h / 2, 8) : h / 2
         b.layer?.shadowColor = MPG.accent.cgColor
-        b.layer?.shadowOpacity = 0.30
+        b.layer?.shadowOpacity = MPDawn.on ? 0 : 0.30
         b.layer?.shadowOffset = NSSize(width: 0, height: -3)
         b.layer?.shadowRadius = 8
         b.attributedTitle = NSAttributedString(string: b.title, attributes: [
-            .font: MPG.font(13, .semibold), .foregroundColor: MPG.onAccent
+            .font: MPG.font(13, .semibold), .foregroundColor: MPDawn.on ? MPDawn.priInk : MPG.onAccent
         ])
     }
 }
@@ -169,7 +171,8 @@ enum MPGlass {
 final class MPGlassBackdrop: NSView {
     /// 内容都加到这里（盖在玻璃之上）
     let content = NSView()
-    static let radius: CGFloat = 26
+    /// 豆包（办公模式）· 2026-12-15：DawnUI 套件的窗口圆角更小
+    static var radius: CGFloat { MPDawn.on ? 14 : 26 }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -178,29 +181,38 @@ final class MPGlassBackdrop: NSView {
         layer?.masksToBounds = true
 
         let tp = MPSkin.active
-        let glass: NSView
-        if #available(macOS 26.0, *) {
-            let g = NSGlassEffectView(frame: bounds)
-            g.style = .regular
-            g.cornerRadius = Self.radius
-            g.tintColor = tp.glassTint
-            glass = g
+        if MPDawn.on {
+            // 豆包（办公模式）· 2026-12-15：DawnUI 的底板是一块近黑的实心砖 —— 不做折射也不做模糊
+            let plate = NSView(frame: bounds)
+            plate.wantsLayer = true
+            plate.layer?.backgroundColor = MPDawn.bg.cgColor
+            plate.autoresizingMask = [.width, .height]
+            super.addSubview(plate)
         } else {
-            let v = NSVisualEffectView(frame: bounds)
-            v.material = tp.backdropMaterial
-            v.blendingMode = .behindWindow
-            v.state = .active
-            glass = v
-        }
-        glass.autoresizingMask = [.width, .height]
-        super.addSubview(glass)
+            let glass: NSView
+            if #available(macOS 26.0, *) {
+                let g = NSGlassEffectView(frame: bounds)
+                g.style = .regular
+                g.cornerRadius = Self.radius
+                g.tintColor = tp.glassTint
+                glass = g
+            } else {
+                let v = NSVisualEffectView(frame: bounds)
+                v.material = tp.backdropMaterial
+                v.blendingMode = .behindWindow
+                v.state = .active
+                glass = v
+            }
+            glass.autoresizingMask = [.width, .height]
+            super.addSubview(glass)
 
-        // 乳白：玻璃本身偏透，叠一层白才有 LiquidGlass-Vue 那种「白底 62%」的观感
-        let milk = NSView(frame: bounds)
-        milk.wantsLayer = true
-        milk.layer?.backgroundColor = tp.backdropTint.cgColor
-        milk.autoresizingMask = [.width, .height]
-        super.addSubview(milk)
+            // 乳白：玻璃本身偏透，叠一层白才有 LiquidGlass-Vue 那种「白底 62%」的观感
+            let milk = NSView(frame: bounds)
+            milk.wantsLayer = true
+            milk.layer?.backgroundColor = tp.backdropTint.cgColor
+            milk.autoresizingMask = [.width, .height]
+            super.addSubview(milk)
+        }
 
         content.frame = bounds
         content.autoresizingMask = [.width, .height]
@@ -226,6 +238,14 @@ final class MPGlassRimView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let R = MPGlassBackdrop.radius
+        if MPDawn.on {
+            // 豆包（办公模式）· 2026-12-15：DawnUI 没有虹彩边缘，只有 1pt 的细线
+            let line = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: R - 0.5, yRadius: R - 0.5)
+            MPDawn.ln2.setStroke()
+            line.lineWidth = 1
+            line.stroke()
+            return
+        }
         let outer = NSBezierPath(roundedRect: bounds, xRadius: R, yRadius: R)
         let inner = NSBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), xRadius: R - 1.5, yRadius: R - 1.5)
         let ring = NSBezierPath()
@@ -253,6 +273,9 @@ private final class MPTabText: NSView {
     var rectFor: (Int) -> NSRect = { _ in .zero }
     var selected = 0
     var hovered: Int?
+    /// 豆包（办公模式）· 2026-12-15：DawnUI 套件 —— 选中胶囊盖住的字用深色，没盖住的用灰
+    var dawn = false
+    var lensRect: NSRect = .zero { didSet { needsDisplay = true } }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }   // 鼠标事件留给 MPModeTabs
 
@@ -260,19 +283,27 @@ private final class MPTabText: NSView {
         let f = MPG.font(13, .semibold)
         for (i, s) in labels.enumerated() {
             let r = rectFor(i)
-            let c = i == selected ? MPG.text : (i == hovered ? MPG.text2 : MPG.text3)
+            let c: NSColor
+            if dawn {
+                let covered = lensRect.contains(NSPoint(x: r.midX, y: r.midY))
+                c = covered ? MPDawn.priInk : (i == hovered ? MPDawn.tx : MPDawn.mu)
+            } else {
+                c = i == selected ? MPG.text : (i == hovered ? MPG.text2 : MPG.text3)
+            }
             let sz = EHDraw.size(s, f)
             EHDraw.line(s, f, c, x: r.midX - sz.width / 2, y: r.midY - sz.height / 2 + 0.5)
         }
     }
 }
 
-final class MPModeTabs: NSView {
+final class MPModeTabs: NSView, MPDawnTickable {
     private let labels: [String]
     var onChange: ((Int) -> Void)?
     private(set) var selectedSegment = 0
     private var hovered: Int?
     private let lens = NSView()
+    /// 豆包（办公模式）· 2026-12-15：DawnUI 套件的选中胶囊 —— 虫伸缩（前沿先冲、后沿跟上并回弹）
+    private var worm: MPDawnWormView?
     private let text = MPTabText()
     private var tracking: NSTrackingArea?
 
@@ -286,20 +317,37 @@ final class MPModeTabs: NSView {
         let w = CGFloat(labels.count) * itemW + CGFloat(max(labels.count - 1, 0)) * gap + pad * 2
         super.init(frame: NSRect(x: 0, y: 0, width: w, height: height))
         wantsLayer = true
-        layer?.backgroundColor = MPG.well.cgColor
-        layer?.cornerRadius = height / 2
-        layer?.borderWidth = 1
-        layer?.borderColor = MPG.hair.cgColor
+        let r0 = rectFor(0)
+        if MPDawn.on {
+            layer?.backgroundColor = MPDawn.tabTrack.cgColor
+            layer?.cornerRadius = height / 2
+            layer?.borderWidth = 1
+            layer?.borderColor = MPDawn.tabStroke.cgColor
 
-        lens.wantsLayer = true
-        lens.layer?.backgroundColor = MPG.pill.cgColor
-        lens.layer?.cornerRadius = (height - pad * 2) / 2
-        lens.layer?.shadowColor = NSColor.black.cgColor
-        lens.layer?.shadowOpacity = 0.14
-        lens.layer?.shadowOffset = NSSize(width: 0, height: -2)
-        lens.layer?.shadowRadius = 6
-        addSubview(lens)
-        lens.frame = rectFor(0)
+            let wv = MPDawnWormView(x: r0.minX, width: r0.width)
+            wv.color = MPDawn.tabLens
+            wv.frame = bounds
+            wv.autoresizingMask = [.width, .height]
+            addSubview(wv)
+            worm = wv
+            text.dawn = true
+            text.lensRect = wv.wormRect
+        } else {
+            layer?.backgroundColor = MPG.well.cgColor
+            layer?.cornerRadius = height / 2
+            layer?.borderWidth = 1
+            layer?.borderColor = MPG.hair.cgColor
+
+            lens.wantsLayer = true
+            lens.layer?.backgroundColor = MPG.pill.cgColor
+            lens.layer?.cornerRadius = (height - pad * 2) / 2
+            lens.layer?.shadowColor = NSColor.black.cgColor
+            lens.layer?.shadowOpacity = 0.14
+            lens.layer?.shadowOffset = NSSize(width: 0, height: -2)
+            lens.layer?.shadowRadius = 6
+            addSubview(lens)
+            lens.frame = r0
+        }
         text.frame = bounds
         text.autoresizingMask = [.width, .height]
         text.labels = labels
@@ -316,6 +364,22 @@ final class MPModeTabs: NSView {
         NSRect(x: pad + CGFloat(i) * (itemW + gap), y: pad, width: itemW, height: height - pad * 2)
     }
 
+    // 自检用（豆包（办公模式）· 2026-12-15）
+    var debugLensRect: NSRect { worm?.wormRect ?? lens.frame }
+    var debugLensWidth: CGFloat { debugLensRect.width }
+    func debugItemRect(_ i: Int) -> NSRect { rectFor(i) }
+    var debugSelectedTextDark: Bool {
+        text.lensRect.contains(NSPoint(x: rectFor(selectedSegment).midX, y: rectFor(selectedSegment).midY))
+    }
+
+    func dawnTick(_ dt: TimeInterval) -> Bool {
+        guard let wv = worm else { return false }
+        let moving = wv.step(dt)
+        text.lensRect = wv.wormRect
+        text.needsDisplay = true
+        return moving
+    }
+
     func setSelected(_ i: Int, animated: Bool = true) {
         guard i >= 0, i < labels.count else { return }
         let old = selectedSegment
@@ -323,6 +387,12 @@ final class MPModeTabs: NSView {
         text.selected = i
         text.needsDisplay = true
         let r = rectFor(i)
+        if let wv = worm {
+            wv.move(to: r.minX, width: r.width, animated: animated && old != i)
+            text.lensRect = wv.wormRect
+            MPDawnClock.shared.add(self)
+            return
+        }
         guard animated, old != i, window != nil, let layer = lens.layer else {
             lens.frame = r
             return
@@ -386,23 +456,30 @@ final class MPModeTabs: NSView {
 
 final class MPGlassWell: NSView {
     private let fixedRadius: CGFloat?
+    private var observers: [NSObjectProtocol] = []
 
     init(frame: NSRect, radius: CGFloat? = nil, fill: NSColor = MPG.inputFill) {
         fixedRadius = radius
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = fill.cgColor
-        layer?.cornerRadius = radius ?? frame.height / 2
+        // 豆包（办公模式）· 2026-12-15：DawnUI 的输入框 .fld —— 底 s1 + 内描边 ln2、小圆角
+        layer?.cornerRadius = radius ?? (MPDawn.on ? 8 : frame.height / 2)
         layer?.borderWidth = 1
-        layer?.borderColor = MPG.buttonStroke.cgColor
+        layer?.borderColor = MPDawn.on ? MPDawn.ln2.cgColor : MPG.buttonStroke.cgColor
     }
 
     required init?(coder: NSCoder) { fatalError("MPGlassWell 不支持 xib") }
 
+    deinit {
+        for o in observers { NotificationCenter.default.removeObserver(o) }
+    }
+
     /// 以 .zero 创建、之后才布局的槽：圆角跟着实际高度走，保证是胶囊形
     override func layout() {
         super.layout()
-        if fixedRadius == nil { layer?.cornerRadius = bounds.height / 2 }
+        if MPDawn.on { layer?.cornerRadius = fixedRadius ?? 8 }
+        else if fixedRadius == nil { layer?.cornerRadius = bounds.height / 2 }
     }
 
     /// 把一个文本框塞进胶囊里：无边框、透明底、深色字
@@ -414,5 +491,16 @@ final class MPGlassWell: NSView {
                              width: bounds.width - inset.width * 2, height: bounds.height - inset.height * 2)
         field.autoresizingMask = [.width, .height]
         addSubview(field)
+        // 豆包（办公模式）· 2026-12-15：DawnUI 的输入框聚焦时描边变亮（#9a9a9a），失焦恢复
+        guard MPDawn.on else { return }
+        let on = NotificationCenter.default.addObserver(
+            forName: NSControl.textDidBeginEditingNotification, object: field, queue: .main) { [weak self] _ in
+                self?.layer?.borderColor = MPDawn.focus.cgColor
+            }
+        let off = NotificationCenter.default.addObserver(
+            forName: NSControl.textDidEndEditingNotification, object: field, queue: .main) { [weak self] _ in
+                self?.layer?.borderColor = MPDawn.ln2.cgColor
+            }
+        observers.append(contentsOf: [on, off])
     }
 }

@@ -60,13 +60,14 @@ final class MPAccentButton: NSButton {
         isBordered = false
         refusesFirstResponder = true
         wantsLayer = true
-        layer?.backgroundColor = MPG.accent.cgColor
+        // 豆包（办公模式）· 2026-12-15：DawnUI 套件下是它的主按钮 .bt.pri —— 底 #ececec + 字 #111、无投影
+        layer?.backgroundColor = (MPDawn.on ? MPDawn.pri : MPG.accent).cgColor
         layer?.shadowColor = MPG.accent.cgColor
-        layer?.shadowOpacity = 0.28
+        layer?.shadowOpacity = MPDawn.on ? 0 : 0.28
         layer?.shadowOffset = NSSize(width: 0, height: -3)
         layer?.shadowRadius = 8
         attributedTitle = NSAttributedString(string: title, attributes: [
-            .font: MPG.font(12.5, .semibold), .foregroundColor: MPG.onAccent
+            .font: MPG.font(12.5, .semibold), .foregroundColor: MPDawn.on ? MPDawn.priInk : MPG.onAccent
         ])
         target = self
         action = #selector(fire)
@@ -74,7 +75,8 @@ final class MPAccentButton: NSButton {
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = bounds.height / 2
+        // 豆包（办公模式）· 2026-12-15：DawnUI 的按钮是小圆角
+        layer?.cornerRadius = MPDawn.on ? min(bounds.height / 2, 8) : bounds.height / 2
     }
 
     @objc private func fire() { onTap?() }
@@ -91,14 +93,14 @@ final class MPPopup: NSPopUpButton {
         layer?.backgroundColor = MPG.buttonFill.cgColor
         layer?.borderWidth = 1
         layer?.borderColor = MPG.buttonStroke.cgColor
-        layer?.cornerRadius = 14
+        layer?.cornerRadius = MPDawn.on ? 8 : 14
         target = self
         action = #selector(fire)
     }
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = bounds.height / 2
+        layer?.cornerRadius = MPDawn.on ? min(bounds.height / 2, 8) : bounds.height / 2
     }
 
     @objc private func fire() { onPick?(indexOfSelectedItem) }
@@ -106,6 +108,18 @@ final class MPPopup: NSPopUpButton {
 
 extension FDFlowStatus {
     var color: NSColor {
+        if MPDawn.on {
+            // 豆包（办公模式）· 2026-12-15：DawnUI 的状态色 —— 进行中 = 青柠，待评审 = 琥珀，阻塞 = 红，完成 = 绿
+            switch self {
+            case .backlog: return MPDawn.mu
+            case .todo: return MPDawn.dim
+            case .inProgress: return MPDawn.lime
+            case .inReview: return MPDawn.amber
+            case .blocked: return MPDawn.red
+            case .done: return MPDawn.green
+            case .cancelled: return MPDawn.mu
+            }
+        }
         switch self {
         case .backlog: return MPG.text3
         case .todo: return MPG.cyan
@@ -290,16 +304,38 @@ final class MPBoardCard: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
         let path = NSBezierPath(roundedRect: r, xRadius: 12, yRadius: 12)
-        (selected ? MPG.pill : (multiSelected ? MPG.accentSoft : (hover ? MPG.cardHi : MPG.card))).setFill()
-        path.fill()
-        if multiSelected {
-            MPG.accent.setStroke()
-            path.lineWidth = 2
+        if MPDawn.on {
+            // 豆包（办公模式）· 2026-12-15：DawnUI 的卡片 = 近黑渐变 + 内描边；选中 = 浅色描边；多选 = 橙色描边
+            if multiSelected {
+                MPDawn.s2.setFill()
+                path.fill()
+                MPDawn.accent.setStroke()
+                path.lineWidth = 1.5
+                path.stroke()
+            } else if selected {
+                MPDawn.s3.setFill()
+                path.fill()
+                MPDawn.hi.setStroke()
+                path.lineWidth = 1.5
+                path.stroke()
+            } else {
+                MPDawn.tile(r, radius: 12,
+                            top: hover ? MPDawn.s2 : MPDawn.hex(0x18, 0x18, 0x1b),
+                            bottom: hover ? MPDawn.s1 : MPDawn.hex(0x11, 0x11, 0x13),
+                            stroke: hover ? MPDawn.ln3 : MPDawn.hex(0x2a, 0x2a, 0x2e))
+            }
         } else {
-            (selected ? MPG.accent.withAlphaComponent(0.55) : MPG.hair).setStroke()
-            path.lineWidth = 1
+            (selected ? MPG.pill : (multiSelected ? MPG.accentSoft : (hover ? MPG.cardHi : MPG.card))).setFill()
+            path.fill()
+            if multiSelected {
+                MPG.accent.setStroke()
+                path.lineWidth = 2
+            } else {
+                (selected ? MPG.accent.withAlphaComponent(0.55) : MPG.hair).setStroke()
+                path.lineWidth = 1
+            }
+            path.stroke()
         }
-        path.stroke()
 
         let bar = NSBezierPath(roundedRect: NSRect(x: 6, y: 8, width: 3, height: max(8, bounds.height - 16)),
                                xRadius: 1.5, yRadius: 1.5)
@@ -317,9 +353,11 @@ final class MPBoardCard: NSView {
         let cy = bounds.height - 9 - 18
         for (s, c, f) in visibleChips() {
             let w = EHDraw.size(s, f).width + 14
+            // 豆包（办公模式）· 2026-12-15：DawnUI 的角标是 s3 的小方块，不是带色的胶囊
+            let rad: CGFloat = MPDawn.on ? 6 : 9
             let pill = NSBezierPath(roundedRect: NSRect(x: cx, y: cy, width: w, height: 18),
-                                    xRadius: 9, yRadius: 9)
-            c.withAlphaComponent(0.13).setFill()
+                                    xRadius: rad, yRadius: rad)
+            if MPDawn.on { MPDawn.s3.setFill() } else { c.withAlphaComponent(0.13).setFill() }
             pill.fill()
             let sz = EHDraw.size(s, f)
             EHDraw.line(s, f, c, x: cx + 7, y: cy + (18 - sz.height) / 2 + 0.5)
@@ -339,20 +377,26 @@ final class MPBoardCard: NSView {
             let py = bounds.height - 9 - 18
             MPG.accent.setFill()
             NSBezierPath(roundedRect: NSRect(x: bounds.width - 8 - w, y: py, width: w, height: 18),
-                         xRadius: 9, yRadius: 9).fill()
+                         xRadius: MPDawn.on ? 6 : 9, yRadius: MPDawn.on ? 6 : 9).fill()
             let sz = EHDraw.size(t, f)
             EHDraw.line(t, f, MPG.ink, x: bounds.width - 8 - w + 7, y: py + (18 - sz.height) / 2 + 0.5)
         }
         // 被选择框选中：右下角打个勾
         if multiSelected, mergeHot == 0 {
             let c = NSPoint(x: bounds.width - 17, y: bounds.height - 18)
-            MPG.accent.setFill()
-            NSBezierPath(ovalIn: NSRect(x: c.x - 9, y: c.y - 9, width: 18, height: 18)).fill()
+            if MPDawn.on {
+                MPDawn.pri.setFill()
+                NSBezierPath(roundedRect: NSRect(x: c.x - 9, y: c.y - 9, width: 18, height: 18),
+                             xRadius: 5, yRadius: 5).fill()
+            } else {
+                MPG.accent.setFill()
+                NSBezierPath(ovalIn: NSRect(x: c.x - 9, y: c.y - 9, width: 18, height: 18)).fill()
+            }
             let ck = NSBezierPath()
             ck.move(to: NSPoint(x: c.x - 4.5, y: c.y + 0.5))
             ck.line(to: NSPoint(x: c.x - 1.2, y: c.y - 3))
             ck.line(to: NSPoint(x: c.x + 4.8, y: c.y + 3.6))
-            MPG.ink.setStroke()
+            (MPDawn.on ? MPDawn.priInk : MPG.ink).setStroke()
             ck.lineWidth = 1.8
             ck.lineCapStyle = .round
             ck.lineJoinStyle = .round
@@ -364,7 +408,8 @@ final class MPBoardCard: NSView {
             let t = "归档"
             let w = EHDraw.size(t, f).width + 16
             archiveRect = NSRect(x: bounds.width - 8 - w, y: 7, width: w, height: 18)
-            let pill = NSBezierPath(roundedRect: archiveRect, xRadius: 9, yRadius: 9)
+            let pill = NSBezierPath(roundedRect: archiveRect,
+                                    xRadius: MPDawn.on ? 6 : 9, yRadius: MPDawn.on ? 6 : 9)
             MPG.pill.setFill()
             pill.fill()
             MPG.accent.withAlphaComponent(0.6).setStroke()
@@ -446,6 +491,8 @@ final class MPBoardColumn: NSView {
             doc.addSubview(c)
         }
         head.stringValue = "\(title) · \(items.count)"
+        // 豆包（办公模式）· 2026-12-15：DawnUI 的列头是字距拉开的小标题
+        if MPDawn.on { head.attributedStringValue = MPDawn.cap(head.stringValue, size: 10.5, color: MPDawn.mu) }
         layoutCards()
         applySelection(selected, multi: multi)
     }
@@ -509,7 +556,8 @@ final class MPBoardColumn: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let r = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 18, yRadius: 18)
+        let rr: CGFloat = MPDawn.on ? 14 : 18
+        let r = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: rr, yRadius: rr)
         (isDropTarget ? MPG.accentSoft : MPG.well).setFill()
         r.fill()
         (isDropTarget ? MPG.accent.withAlphaComponent(0.65) : MPG.hair).setStroke()
@@ -1175,7 +1223,8 @@ final class MPIssueDrawer: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let r = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 18, yRadius: 18)
+        let rr: CGFloat = MPDawn.on ? 12 : 18
+        let r = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: rr, yRadius: rr)
         MPG.card.setFill()
         r.fill()
         MPG.hair.setStroke()
@@ -1199,7 +1248,7 @@ final class MPInboxPanel: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        MPGlass.card(self, radius: 18, clip: true)
+        MPGlass.card(self, radius: MPDawn.on ? 12 : 18, clip: true)
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -1324,7 +1373,7 @@ final class MPFlowSettingsPanel: NSView {
 
     /// 豆包（办公模式）· 2026-12-15：不透明底板（和待办卡片同一个颜色），不再透出背后的看板
     private func applySkin() {
-        MPGlass.card(self, radius: 20, fill: MPSkin.active.panelSolid, clip: true)
+        MPGlass.card(self, radius: MPDawn.on ? 12 : 20, fill: MPSkin.active.panelSolid, clip: true)
     }
 
     override func layout() {
@@ -1343,7 +1392,22 @@ final class MPFlowSettingsPanel: NSView {
         let l = NSTextField(labelWithString: s)
         l.font = MPG.font(11.5, .semibold)
         l.textColor = MPG.text3
+        // 豆包（办公模式）· 2026-12-15：DawnUI 的小标题字距拉开
+        if MPDawn.on { l.attributedStringValue = MPDawn.cap(s, size: 10.5, color: MPDawn.mu) }
         put(l, 16, gap: 6)
+    }
+
+    /// 布尔开关：液态玻璃用系统勾选框；DawnUI 用拉伸开关（豆包（办公模式）· 2026-12-15）
+    private func toggle(_ title: String, on: Bool, width: CGFloat) -> NSButton {
+        if MPDawn.on {
+            let sw = MPDawnSwitch(label: title, on: on)
+            sw.frame = NSRect(x: 0, y: 0, width: width, height: 22)
+            return sw
+        }
+        let b = NSButton(checkboxWithTitle: title, target: nil, action: nil)
+        b.state = on ? .on : .off
+        b.font = MPG.font(12.5)
+        return b
     }
 
     func reload() {
@@ -1379,14 +1443,10 @@ final class MPFlowSettingsPanel: NSView {
         y += 30 + 12
 
         section("规则")
-        let a = NSButton(checkboxWithTitle: "排队中的运行自动开工（Autopilot）", target: nil, action: nil)
-        a.state = s.autoStart ? .on : .off
-        a.font = MPG.font(12.5)
+        let a = toggle("排队中的运行自动开工（Autopilot）", on: s.autoStart, width: cw)
         autoStartBox = a
         put(a, 22, gap: 4)
-        let b = NSButton(checkboxWithTitle: "失败后自动重试", target: nil, action: nil)
-        b.state = s.autoRetry ? .on : .off
-        b.font = MPG.font(12.5)
+        let b = toggle("失败后自动重试", on: s.autoRetry, width: cw)
         retryBox = b
         put(b, 22, gap: 8)
 
@@ -1428,15 +1488,16 @@ final class MPFlowSettingsPanel: NSView {
         shownOnline = Dictionary(rts.map { ($0.id, $0.online) }, uniquingKeysWith: { a, _ in a })
         for sp in ordered {
             let rt = rts.first { $0.id == sp.id }
-            let box = NSButton(checkboxWithTitle: "", target: nil, action: nil)
-            box.state = s.agentOff.contains(sp.id) ? .off : .on
-            box.frame = NSRect(x: pad, y: y, width: 20, height: 24)
+            // 豆包（办公模式）· 2026-12-15：DawnUI 下开关更宽，后面几列整体让一让；状态前面加个在线状态点
+            let shift: CGFloat = MPDawn.on ? 18 : 0
+            let box = toggle("", on: !s.agentOff.contains(sp.id), width: 20)
+            box.frame = NSRect(x: pad, y: y, width: 20 + shift, height: 24)
             doc.addSubview(box)
             enableBoxes[sp.id] = box
             let name = NSTextField(labelWithString: sp.name)
             name.font = MPG.font(12.5, .medium)
             name.textColor = MPG.text
-            name.frame = NSRect(x: pad + 24, y: y, width: 150, height: 24)
+            name.frame = NSRect(x: pad + 24 + shift, y: y, width: 150, height: 24)
             doc.addSubview(name)
             let st = NSTextField(labelWithString: rt?.online == true
                                  ? "在线" + (rt?.version.map { " · " + $0 } ?? "")
@@ -1444,15 +1505,21 @@ final class MPFlowSettingsPanel: NSView {
             st.font = MPG.font(11)
             st.textColor = rt?.online == true ? MPG.green : MPG.text3
             st.lineBreakMode = .byTruncatingTail
-            st.frame = NSRect(x: pad + 178, y: y + 2, width: cw - 178, height: 20)
+            if MPDawn.on {
+                let dot = MPDawnPresence(frame: NSRect(x: pad + 178 + shift, y: y + 7, width: 12, height: 12))
+                dot.state = rt?.online == true ? .online : .offline
+                doc.addSubview(dot)
+            }
+            st.frame = NSRect(x: pad + 178 + shift + (MPDawn.on ? 16 : 0), y: y + 2,
+                              width: cw - 178 - shift - (MPDawn.on ? 16 : 0), height: 20)
             doc.addSubview(st)
             y += 26
-            let aw = MPGlassWell(frame: NSRect(x: 0, y: 0, width: cw - 24, height: 26), radius: 8)
+            let aw = MPGlassWell(frame: NSRect(x: 0, y: 0, width: cw - 24 - shift, height: 26), radius: 8)
             let af = NSTextField(string: sp.args.joined(separator: " "))
             af.font = MPG.mono(11)
             af.placeholderString = sp.args.joined(separator: " ")
             aw.embed(af, inset: NSSize(width: 8, height: 2))
-            aw.frame = NSRect(x: pad + 24, y: y, width: cw - 24, height: 26)
+            aw.frame = NSRect(x: pad + 24 + shift, y: y, width: cw - 24 - shift, height: 26)
             doc.addSubview(aw)
             argFields[sp.id] = af
             y += 26 + 8
@@ -1532,7 +1599,11 @@ final class MPTodoBoard: NSView {
     private let inboxBtn = MPTapButton(title: "📥 收件箱")
     private let settingsBtn = MPTapButton(title: "执行设置")
     /// 豆包（办公模式）· 2026-12-14：同一件事的几条待办合并成一张卡
-    private let collapseBtn = MPTapButton(title: "🧵 合并：开")
+    /// 豆包（办公模式）· 2026-12-15：DawnUI 套件下是拉伸开关（开关 + 一行字）
+    private let collapseBtn: NSView = MPDawn.on ? MPDawnSwitchButton(title: "合并：开")
+        : MPTapButton(title: "🧵 合并：开")
+    /// 豆包（办公模式）· 2026-12-15：意图提示 —— 指针慢下来才出线索说明
+    private let tipIntent = MPDawnIntent()
     /// 豆包（办公模式）· 2026-12-14：中间几列可以隐藏（「待办」列始终显示）
     private let colsBtn = MPTapButton(title: "列")
     /// 豆包（办公模式）· 2026-12-14：鼠标移到聚合的待办上时弹出来的线索说明
@@ -1618,7 +1689,8 @@ final class MPTodoBoard: NSView {
         inboxBtn.onTap = { [weak self] in self?.toggleInbox() }
         settingsBtn.onTap = { [weak self] in self?.toggleSettings() }
         clockBtn.onTap = { [weak self] in self?.toggleClock() }
-        collapseBtn.onTap = { [weak self] in self?.toggleCollapse() }
+        if let b = collapseBtn as? MPTapButton { b.onTap = { [weak self] in self?.toggleCollapse() } }
+        if let b = collapseBtn as? MPDawnSwitchButton { b.onTap = { [weak self] in self?.toggleCollapse() } }
         colsBtn.onTap = { [weak self] in self?.popColumnsMenu() }
         addSubview(inboxBtn)
         addSubview(settingsBtn)
@@ -1926,7 +1998,8 @@ final class MPTodoBoard: NSView {
         let hintW: CGFloat = 286
         hintLabel.frame = NSRect(x: w - 96 - 12 - hintW, y: 6, width: hintW, height: 18)
         hintLabel.alignment = .right
-        collapseBtn.frame = NSRect(x: w - 96 - 12 - hintW - 8 - 104, y: 0, width: 104, height: 30)
+        let collapseW: CGFloat = MPDawn.on ? 98 : 104
+        collapseBtn.frame = NSRect(x: w - 96 - 12 - hintW - 8 - collapseW, y: 0, width: collapseW, height: 30)
         colsBtn.frame = NSRect(x: collapseBtn.frame.minX - 8 - 84, y: 0, width: 84, height: 30)
         runtimeLabel.frame = NSRect(x: 364, y: 6,
                                     width: max(60, colsBtn.frame.minX - 12 - 364), height: 18)
@@ -2045,7 +2118,10 @@ final class MPTodoBoard: NSView {
         let flow = FDTodoFlow.shared
         let unread = flow.unreadNotices().count
         inboxBtn.setTitle(unread > 0 ? "📥 收件箱 · \(unread)" : "📥 收件箱")
-        collapseBtn.setTitle(FDTodoThreads.collapsed ? "🧵 合并：开" : "🧵 合并：关")
+        let collapseTitle = FDTodoThreads.collapsed ? "合并：开" : "合并：关"
+        (collapseBtn as? MPTapButton)?.setTitle(FDTodoThreads.collapsed ? "🧵 合并：开" : "🧵 合并：关")
+        (collapseBtn as? MPDawnSwitchButton)?.setTitle(collapseTitle)
+        (collapseBtn as? MPDawnSwitchButton)?.setOn(FDTodoThreads.collapsed)
         let rts = flow.runtimes()
         let on = rts.filter { $0.online }
         if on.isEmpty {
@@ -2389,13 +2465,26 @@ final class MPTodoBoard: NSView {
     // MARK: 悬停说明（豆包（办公模式）· 2026-12-14）
 
     private func hideTip() {
+        tipIntent.cancel()
         tipView?.removeFromSuperview()
         tipView = nil
     }
 
     /// 鼠标移到一张卡上：它要是代表一条线索，就把这条例线的说明弹出来
+    /// 豆包（办公模式）· 2026-12-15：DawnUI 套件下走意图提示 —— 指针慢下来才出，已经开着就即时跟随
     private func showTip(for card: MPBoardCard, _ on: Bool) {
         guard on, drag == nil, inboxPanel == nil, settingsPanel == nil else { hideTip(); return }
+        let th = FDTodoThreads.shared
+        guard let t = th.thread(ofKey: card.issue.key), t.members.count >= 2 else { hideTip(); return }
+        if MPDawn.on, tipView == nil {
+            tipIntent.move(to: NSEvent.mouseLocation) { [weak self] in self?.showTipNow(for: card) }
+            return
+        }
+        tipIntent.cancel()
+        showTipNow(for: card)
+    }
+
+    private func showTipNow(for card: MPBoardCard) {
         let th = FDTodoThreads.shared
         guard let t = th.thread(ofKey: card.issue.key), t.members.count >= 2 else { hideTip(); return }
         let flow = FDTodoFlow.shared
@@ -2528,7 +2617,9 @@ final class MPTodoBoard: NSView {
         columns.contains { $0.cardViews.contains { $0.issue.key == key } }
     }
 
-    func debugCollapseTitle() -> String { collapseBtn.title }
+    func debugCollapseTitle() -> String {
+        (collapseBtn as? MPTapButton)?.title ?? (collapseBtn as? MPDawnSwitchButton)?.title ?? ""
+    }
 
     func debugToggleCollapse() { toggleCollapse() }
 
@@ -2645,7 +2736,7 @@ final class MPTodoBoard: NSView {
         guard let c = columns.flatMap({ $0.cardViews }).first(where: { $0.issue.key == key }) else {
             return false
         }
-        showTip(for: c, true)
+        showTipNow(for: c)
         return tipView != nil
     }
     func debugTipText() -> String { tipView?.debugText ?? "" }
