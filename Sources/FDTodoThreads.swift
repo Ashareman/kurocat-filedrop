@@ -378,8 +378,8 @@ final class FDTodoThreads {
         return "线索 · \(t.members.count) 条"
     }
 
-    /// 豆包（办公模式）· 2026-12-15：改标题 —— 线索里这条成员的主键和文字跟着换（线索名不动，
-    /// 想让它跟着重起就点「✨ 重新起名」）
+    /// 豆包（办公模式）· 2026-12-15：改标题 —— 线索里这条成员的主键和文字跟着换。
+    /// 线索名动不动看这条是不是线索在清单 / 看板上的代表：是就跟着走（见 syncTitleOnRename）
     func rekey(from old: String, to new: String, text: String) {
         guard old != new else { return }
         lock.lock()
@@ -396,6 +396,62 @@ final class FDTodoThreads {
         if hit { saveLocked() }
         lock.unlock()
         if hit { post() }
+    }
+
+    /// 豆包（办公模式）· 2026-12-15：改标题时线索名跟着走。
+    /// 清单 / 看板上这张卡显示的是线索名，而「✏️ 改标题」改的是这张卡代表的这条待办 ——
+    /// 不同步的话卡上还是旧名（用户反馈「我改了标题没有同步过来」）。
+    /// 只在这条是线索的代表时同步（进行中那组的第一条、已收尾那组的第一条，和 memberKeys / hiddenKeys 一个口径）；
+    /// 改的是被合并藏起来的成员，线索名不动。
+    /// 线索名原来不管是模型起的还是手动起的，都以这次改的为准；旧名记进备注，模型起的还会记一次纠正。
+    @discardableResult
+    func syncTitleOnRename(key: String, newTitle: String, openKeys: Set<String>, doneKeys: Set<String>) -> Bool {
+        let t = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return false }
+        lock.lock()
+        ensureLocked()
+        guard let i = indexLocked(ofKey: key), threads[i].members.count >= 2 else { lock.unlock(); return false }
+        let reps: [String?] = [threads[i].members.first { openKeys.contains($0.key) }?.key,
+                               threads[i].members.first { doneKeys.contains($0.key) }?.key]
+        let id = threads[i].id
+        let old = threads[i].title
+        lock.unlock()
+        guard reps.contains(key), old != t else { return false }
+        rename(id: id, title: t)
+        addNote(id: id, who: "系统", text: "线索名跟着改成「\(t)」（原「\(old)」）", kind: "sys")
+        return true
+    }
+
+    /// 豆包（办公模式）· 2026-12-15：补同步 —— 以前改代表待办的标题时线索名不跟着走，
+    /// 这里把带「改标题」活动记录的卡找出来按新规矩补一次（只补本来该同步的，不动别的）。
+    /// 会写真实状态；跑之前先退出猫。
+    @discardableResult
+    static func syncRenamedTitles() -> Int {
+        let flow = FDTodoFlow.shared
+        let openKeys = Set(FDIdle.openTodos().map { FDDone.key($0) })
+        let doneKeys = Set(flow.allIssues().filter { $0.status.isTerminal }.map { $0.key })
+        let issues = Dictionary(flow.allIssues().map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        // 每条线索：代表里最近一次改过标题的那条说了算（和「每次改标题都同步」一个结果）
+        var latest: [String: (at: Date, key: String, text: String)] = [:]
+        for t in shared.all() where t.members.count >= 2 {
+            let reps = [t.members.first { openKeys.contains($0.key) }?.key,
+                        t.members.first { doneKeys.contains($0.key) }?.key].compactMap { $0 }
+            for k in reps {
+                guard let it = issues[k],
+                      let ev = it.events.last(where: { $0.text.hasPrefix("改标题：") }) else { continue }
+                if let cur = latest[t.id], cur.at >= ev.at { continue }
+                latest[t.id] = (ev.at, k, it.text.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+        }
+        var n = 0
+        for (_, v) in latest.sorted(by: { $0.key < $1.key }) {
+            if shared.syncTitleOnRename(key: v.key, newTitle: v.text, openKeys: openKeys, doneKeys: doneKeys) {
+                n += 1
+                print("线索名同步：「\(v.text.prefix(18))」")
+            }
+        }
+        print(n == 0 ? "没有需要补同步的线索名" : "补同步了 \(n) 条线索名")
+        return n
     }
 
     // MARK: 起名（豆包（办公模式）· 2026-12-14）

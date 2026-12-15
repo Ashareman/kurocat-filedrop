@@ -326,6 +326,14 @@ if CommandLine.arguments.contains("--rename-test") {
     exit(FDTodoRenameSelfTest.run() ? 0 : 1)
 }
 
+// 豆包（办公模式）· 2026-12-15：补同步线索名 —— 以前改代表待办的标题时线索名不跟着走，这里补一次。
+// 会写真实状态（~/.filedrop/todo-threads.json）；跑之前先退出猫。
+//   KuroCat --threads-sync-renamed
+if CommandLine.arguments.contains("--threads-sync-renamed") {
+    _ = FDTodoThreads.syncRenamedTitles()
+    exit(0)
+}
+
 // 豆包（办公模式）· 2026-12-14：命令行看待办流程（只读）
 //   KuroCat --todo-flow            列出流程里的每条待办
 //   KuroCat --todo-flow runtimes   列出本机探测到的 agent CLI

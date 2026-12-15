@@ -72,6 +72,13 @@ enum FDTodoRename {
         // 2) 按主键存的状态
         flow.rekey(from: oldKey, to: newKey, text: text)
         FDTodoThreads.shared.rekey(from: oldKey, to: newKey, text: text)
+        // 豆包（办公模式）· 2026-12-15：这条要是线索在清单 / 看板上的代表，线索名同步成新标题
+        // （卡上显示的是线索名，不同步的话改完卡上还是旧名）
+        FDIdle.shared.invalidateCaches()
+        let openKeys = Set(FDIdle.openTodos().map { FDDone.key($0) })
+        let doneKeys = Set(flow.allIssues().filter { $0.status.isTerminal }.map { $0.key })
+        let synced = FDTodoThreads.shared.syncTitleOnRename(key: newKey, newTitle: text,
+                                                            openKeys: openKeys, doneKeys: doneKeys)
         FDKeyPerson.rekey(from: oldKey, to: newKey)
         FDDone.rekey(from: oldKey, to: newKey)
         FDTodoClock.shared.rekey(from: oldKey, to: newKey, text: text)
@@ -82,7 +89,8 @@ enum FDTodoRename {
                           text: text)
         FDIdle.shared.invalidateCaches()
         FD.log("改标题：「\(t.text.prefix(18))」→「\(text.prefix(18))」")
-        return Result(ok: true, changed: true, newKey: newKey, newText: text, message: "已改标题")
+        return Result(ok: true, changed: true, newKey: newKey, newText: text,
+                      message: synced ? "已改标题，线索名也同步了" : "已改标题")
     }
 
     /// 和扫待办时同一套规整（`[[a|b]]` → a、去掉 `**`、去掉首尾空白）
@@ -245,6 +253,10 @@ enum FDTodoRenameSelfTest {
         check(th.thread(ofKey: r.newKey) != nil && th.thread(ofKey: ka) == nil, "线索成员换成新主键")
         check(th.thread(ofKey: r.newKey)?.members.first { $0.key == r.newKey }?.text == r.newText,
               "线索里这条的标题也换了")
+        check(th.thread(ofKey: r.newKey)?.title == r.newText, "改的是线索的代表：线索名同步成新标题")
+        check(th.thread(ofKey: r.newKey)?.titleManual == true, "线索名算你起的：在途的模型名字不会盖掉")
+        check(th.thread(ofKey: r.newKey)?.notes.contains { $0.text.contains("线索名跟着改成") } == true,
+              "旧线索名记进备注")
         check(FDKeyPerson.person(for: na)?.name == "李工", "关键角色还在")
         check(FDTodoClock.shared.entry(r.newKey) != nil && FDTodoClock.shared.entry(ka) == nil, "倒计时跟着走")
         check(FDTodoCleaner.shared.remaining(r.newKey) != nil && FDTodoCleaner.shared.remaining(ka) == nil,
@@ -284,6 +296,7 @@ enum FDTodoRenameSelfTest {
         }
         let rb2 = FDTodoRename.rename(b, to: "BBPOS Gitlab 上库（已建分支）")
         check(rb2.ok && rb2.changed, "撤掉排队后可以改")
+        check(th.thread(ofKey: r.newKey)?.title == r.newText, "改的是被合并藏起来的成员：线索名不动")
 
         // 飞书来源
         let me = "ou_me"
@@ -306,6 +319,29 @@ enum FDTodoRenameSelfTest {
         check(FDLarkInbox.todos().contains { FDDone.key($0) == rl.newKey }, "清单里是新标题")
         check(flow.issue(rl.newKey) != nil && flow.issue(FDDone.key(lt)) == nil, "卡搬到新主键")
         check(FDKeyPerson.person(for: copy(lt, rl.newText))?.name == "古兆强", "关键角色还是发送人")
+
+        // 线索名同步：手动起的线索名也以代表这次改的为准；已收尾那组的代表也算
+        let c2 = copy(c, rc.newText), l2 = copy(lt, rl.newText)
+        let tid = th.create(title: "手动起的线索名",
+                            members: [FDThreadMember(todo: c2), FDThreadMember(todo: l2)])?.id
+        check(tid != nil, "再聚一条线索（名字是手动起的）：一条已完成、一条还在进行中")
+        if let tid {
+            check(th.thread(id: tid)?.titleManual == true, "准备：线索名是手动起的")
+            let r3 = FDTodoRename.rename(l2, to: "帮古兆强看日志（已回复）")
+            check(r3.ok && r3.changed, "改进行中那组的代表")
+            check(th.thread(id: tid)?.title == r3.newText, "手动起的线索名也以这次改的为准")
+            check(th.thread(id: tid)?.notes.contains { $0.text.contains("原「手动起的线索名」") } == true,
+                  "旧线索名记进备注")
+            let r4 = FDTodoRename.rename(c2, to: "周报已发，客户确认收到")
+            check(r4.ok && r4.changed, "改已收尾那组的代表")
+            check(th.thread(id: tid)?.title == r4.newText, "已收尾那组的代表改了，线索名也同步")
+            // 补同步入口（--threads-sync-renamed）：把线索名改回旧的再跑一次，按卡上的新标题补回来
+            th.rename(id: tid, title: "旧名字")
+            check(th.thread(id: tid)?.title == "旧名字", "准备：线索名先改回旧的")
+            let n = FDTodoThreads.syncRenamedTitles()
+            check(n == 1 && th.thread(id: tid)?.title == r4.newText,
+                  "补同步：线索名按最近一次改的标题补回来（\(n) 条）")
+        }
 
         // 没改动的返回
         let same = FDTodoRename.rename(copy(b, rb2.newText), to: rb2.newText)
