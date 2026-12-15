@@ -97,6 +97,35 @@ enum FDTodoConclusion {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// 豆包（办公模式）· 2026-12-15：改标题 —— 结论流水里的主键和标题跟着换（历史结论本身不动）
+    static func rekey(from old: String, to new: String, text: String) {
+        guard old != new else { return }
+        guard let raw = try? String(contentsOf: file, encoding: .utf8) else { return }
+        var hit = false
+        var out: [String] = []
+        for line in raw.split(separator: "\n", omittingEmptySubsequences: false) {
+            guard let d = line.data(using: .utf8),
+                  var o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+                  (o["key"] as? String) == old else {
+                out.append(String(line))
+                continue
+            }
+            o["key"] = new
+            o["text"] = text
+            guard let e = try? JSONSerialization.data(withJSONObject: o),
+                  let s = String(data: e, encoding: .utf8) else {
+                out.append(String(line))
+                continue
+            }
+            out.append(s)
+            hit = true
+        }
+        guard hit else { return }
+        try? out.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+        cache = nil
+        loadedAt = .distantPast
+    }
+
     private static func writeBack(_ t: FDTodo, _ c: String) {
         guard let p = FDTodoSource.path(t),
               let text = try? String(contentsOfFile: p, encoding: .utf8) else { return }
@@ -382,6 +411,17 @@ final class FDTodoCleaner {
     /// 做完了 / 又起了新的倒计时：不清了
     func cancel(key: String) {
         guard pending.removeValue(forKey: key) != nil else { return }
+        save()
+        onChange?()
+    }
+
+    /// 豆包（办公模式）· 2026-12-15：改标题 —— 排上的自动清理跟着新主键走
+    func rekey(from old: String, to new: String, text: String) {
+        guard old != new, var p = pending[old] else { return }
+        pending.removeValue(forKey: old)
+        p.key = new
+        p.text = text
+        pending[new] = p
         save()
         onChange?()
     }

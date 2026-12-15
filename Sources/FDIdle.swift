@@ -69,6 +69,27 @@ enum FDDone {
         FDTodoCleaner.shared.cancel(key: key(t))       // 做了就不清了
     }
 
+    /// 豆包（办公模式）· 2026-12-15：改标题 —— 完成记录跟着新主键走（老的那一行留着当流水）
+    static func rekey(from old: String, to new: String) {
+        guard old != new else { return }
+        var s = all()
+        guard s.contains(old) else { return }
+        s.insert(new)
+        cache = s
+        loadedAt = Date()
+        let row: [String: Any] = ["t": ISO8601DateFormatter().string(from: Date()), "key": new]
+        guard let d = try? JSONSerialization.data(withJSONObject: row),
+              var line = String(data: d, encoding: .utf8) else { return }
+        line += "\n"
+        let fm = FileManager.default
+        try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let h = try? FileHandle(forWritingTo: file) {
+            h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); try? h.close()
+        } else {
+            try? line.write(to: file, atomically: true, encoding: .utf8)
+        }
+    }
+
     /// 顺手把源头也勾掉：知识库笔记 / 生活清单
     static func closeSource(_ t: FDTodo) {
         guard let p = FDTodoSource.path(t),

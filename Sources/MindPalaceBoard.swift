@@ -531,12 +531,20 @@ final class MPIssueDrawer: NSView {
     var onArchive: ((FDFlowIssue) -> Void)?
     /// 能并进来的待办（看板给：清单里的全部）
     var candidates: (() -> [FDTodo])?
+    /// 豆包（办公模式）· 2026-12-15：改标题前后（看板自己改状态时不对账，这里同理）
+    var onRenaming: ((Bool) -> Void)?
+    /// 豆包（办公模式）· 2026-12-15：改成功了 —— 旧主键 → 新主键（看板要把选中的卡切到新主键上）
+    var onRenamed: ((String, String) -> Void)?
 
     private let scroll = NSScrollView()
     private let doc = MPFlipped()
     private var key: String?
     private var expanded: Set<String> = []
     private var editingThread = false
+    /// 豆包（办公模式）· 2026-12-15：正在改这条待办自己的标题（线索的标题在下面单独改）
+    private var editingTitle = false
+    private var renameDraft = ""
+    private var renameError: String?
     private var y: CGFloat = 14
     private var builtWidth: CGFloat = -1
     private let pad: CGFloat = 16
@@ -566,7 +574,13 @@ final class MPIssueDrawer: NSView {
     }
 
     func show(_ it: FDFlowIssue?) {
-        if it?.key != key { expanded.removeAll(); editingThread = false }
+        if it?.key != key {
+            expanded.removeAll()
+            editingThread = false
+            editingTitle = false
+            renameDraft = ""
+            renameError = nil
+        }
         key = it?.key
         rebuild(it)
     }
@@ -617,8 +631,45 @@ final class MPIssueDrawer: NSView {
         }
         let cw = bounds.width - pad * 2
 
-        let title = mpWrapLabel(it.text, MPG.font(14, .semibold), MPG.text, cw)
-        put(title, title.frame.height, gap: 4)
+        // 豆包（办公模式）· 2026-12-15：这条待办自己的标题 —— 右上角「改标题」可以改
+        // （改的是源头：剪藏待办那一行 / 飞书收进来的那条消息；线索的名字在下面单独改）
+        if editingTitle {
+            let tw = MPGlassWell(frame: NSRect(x: 0, y: 0, width: cw, height: 30))
+            let tf = NSTextField(string: renameDraft.isEmpty ? it.text : renameDraft)
+            tf.font = MPG.font(13, .medium)
+            tf.placeholderString = "这条待办的标题"
+            tf.target = self
+            tf.action = #selector(MPIssueDrawer.titleEntered(_:))
+            tw.embed(tf)
+            put(tw, 30, gap: 6)
+            if let e = renameError, !e.isEmpty {
+                let el = mpWrapLabel(e, MPG.font(11.5), MPG.red, cw)
+                put(el, el.frame.height, gap: 6)
+            }
+            let save = MPAccentButton(title: "保存")
+            save.onTap = { [weak self] in self?.commitTitle(tf.stringValue, it: it) }
+            let cancel = MPTapButton(title: "取消")
+            cancel.onTap = { [weak self] in
+                self?.editingTitle = false
+                self?.renameDraft = ""
+                self?.renameError = nil
+                self?.rebuild(flow.issue(key))
+            }
+            putButtons([save, cancel], cw: cw)
+        } else {
+            let editW = EHDraw.size("✏️ 改标题", MPG.font(12.5, .medium)).width + 28
+            let title = mpWrapLabel(it.text, MPG.font(14, .semibold), MPG.text, max(120, cw - editW - 8))
+            put(title, title.frame.height, gap: 4)
+            let edit = MPTapButton(title: "✏️ 改标题")
+            edit.frame = NSRect(x: pad + cw - editW, y: 14, width: editW, height: 24)
+            edit.onTap = { [weak self] in
+                self?.editingTitle = true
+                self?.renameDraft = it.text
+                self?.renameError = nil
+                self?.rebuild(flow.issue(key))
+            }
+            doc.addSubview(edit)
+        }
         var metaText = it.noteTitle.isEmpty ? it.source : "\(it.source) · \(it.noteTitle)"
         metaText += " · 更新于 " + FDTodoFlow.stamp(it.updatedAt)
         let meta = mpWrapLabel(metaText, MPG.font(11), MPG.text3, cw, maxLines: 2)
@@ -862,6 +913,62 @@ final class MPIssueDrawer: NSView {
         y += 30 + 12
     }
 
+    // MARK: 改这条待办自己的标题（豆包（办公模式）· 2026-12-15）
+
+    @objc private func titleEntered(_ sender: NSTextField) {
+        guard let key, let it = FDTodoFlow.shared.issue(key) else { return }
+        commitTitle(sender.stringValue, it: it)
+    }
+
+    private func commitTitle(_ raw: String, it: FDFlowIssue) {
+        onRenaming?(true)
+        let r = FDTodoRename.rename(it.todo, to: raw)
+        onRenaming?(false)
+        if r.ok, r.changed {
+            editingTitle = false
+            renameDraft = ""
+            renameError = nil
+            if let onRenamed {
+                onRenamed(it.key, r.newKey)
+            } else {
+                key = r.newKey
+                rebuild(FDTodoFlow.shared.issue(r.newKey))
+            }
+            return
+        }
+        if r.ok {                               // 没改：当作取消
+            editingTitle = false
+            renameDraft = ""
+            renameError = nil
+            rebuild(FDTodoFlow.shared.issue(it.key))
+            return
+        }
+        renameError = r.message
+        renameDraft = FDTodoConclusion.oneLine(raw)
+        rebuild(FDTodoFlow.shared.issue(it.key))
+    }
+
+    // MARK: 自检用（改标题 · 豆包（办公模式）· 2026-12-15）
+
+    func debugEditButton() -> Bool {
+        doc.subviews.contains { b in (b as? NSButton)?.title.contains("改标题") == true }
+    }
+    func debugTitleEditing() -> Bool { editingTitle }
+    func debugRenameError() -> String? { renameError }
+    func debugBeginTitleEdit() {
+        guard let key else { return }
+        editingTitle = true
+        renameDraft = ""
+        renameError = nil
+        rebuild(FDTodoFlow.shared.issue(key))
+    }
+    @discardableResult
+    func debugCommitTitle(_ raw: String) -> Bool {
+        guard let key, let it = FDTodoFlow.shared.issue(key) else { return false }
+        commitTitle(raw, it: it)
+        return true
+    }
+
     private func applyStatus(_ s: FDFlowStatus, it: FDFlowIssue) {
         if let onStatus {
             onStatus(s, it)
@@ -960,7 +1067,7 @@ final class MPIssueDrawer: NSView {
                 }
                 acts.append(reBtn)
             }
-            let editBtn = MPTapButton(title: "改标题 / 说明")
+            let editBtn = MPTapButton(title: "改线索名 / 说明")
             editBtn.onTap = { [weak self] in
                 self?.editingThread = true
                 self?.rebuild(flow.issue(key))
@@ -1181,21 +1288,44 @@ final class MPFlowSettingsPanel: NSView {
     private var timeoutPop: MPPopup?
     private var enableBoxes: [String: NSButton] = [:]
     private var argFields: [String: NSTextField] = [:]
+    private var skinObserver: NSObjectProtocol?
+    /// 自检用：界面上智能体的顺序（id、是否在线）
+    private var shownIDs: [String] = []
+    private var shownOnline: [String: Bool] = [:]
+
+    /// 自检用：界面上智能体的顺序
+    func debugOrder() -> [(id: String, online: Bool)] {
+        shownIDs.map { ($0, shownOnline[$0] ?? false) }
+    }
 
     override var isFlipped: Bool { true }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        MPGlass.card(self, radius: 20, clip: true)
+        applySkin()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = doc
         addSubview(scroll)
+        // 皮肤模板换了 → 底板跟着换
+        skinObserver = NotificationCenter.default.addObserver(forName: .mpSkinChanged, object: nil,
+                                                              queue: .main) { [weak self] _ in
+            self?.applySkin()
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    deinit {
+        if let o = skinObserver { NotificationCenter.default.removeObserver(o) }
+    }
+
+    /// 豆包（办公模式）· 2026-12-15：不透明底板（和待办卡片同一个颜色），不再透出背后的看板
+    private func applySkin() {
+        MPGlass.card(self, radius: 20, fill: MPSkin.active.panelSolid, clip: true)
+    }
 
     override func layout() {
         super.layout()
@@ -1285,9 +1415,18 @@ final class MPFlowSettingsPanel: NSView {
         doc.addSubview(tp)
         y += 28 + 14
 
-        section("智能体（本机装了才跑得起来；没装的会标「未安装」，派给它的待办会一直排队）")
+        section("智能体（本机装了才跑得起来；已部署的排在前面；没装的会标「未安装」，派给它的待办会一直排队）")
         let rts = flow.runtimes()
-        for sp in flow.specs() {
+        // 豆包（办公模式）· 2026-12-15：已部署（在线）的排前面，组内保持原来的顺序
+        let ordered = flow.specs().enumerated().sorted { lhs, rhs in
+            let a = rts.first { $0.id == lhs.element.id }?.online == true
+            let b = rts.first { $0.id == rhs.element.id }?.online == true
+            if a != b { return a }
+            return lhs.offset < rhs.offset
+        }.map { $0.element }
+        shownIDs = ordered.map { $0.id }
+        shownOnline = Dictionary(rts.map { ($0.id, $0.online) }, uniquingKeysWith: { a, _ in a })
+        for sp in ordered {
             let rt = rts.first { $0.id == sp.id }
             let box = NSButton(checkboxWithTitle: "", target: nil, action: nil)
             box.state = s.agentOff.contains(sp.id) ? .off : .on
@@ -1520,6 +1659,23 @@ final class MPTodoBoard: NSView {
         drawer.onStatus = { [weak self] s, it in self?.applyStatus(s, key: it.key) }
         drawer.onArchive = { [weak self] it in
             self?.archive(keys: self?.groupKeys(of: it.key) ?? [it.key])
+        }
+        // 豆包（办公模式）· 2026-12-15：改标题期间不对账（主键正在搬），改完把选中的卡切到新主键上
+        drawer.onRenaming = { [weak self] on in
+            guard let self else { return }
+            self.mutating += on ? 1 : -1
+        }
+        drawer.onRenamed = { [weak self] old, new in
+            guard let self else { return }
+            self.selectedKey = new
+            if self.multiSel.contains(old) {
+                self.multiSel.remove(old)
+                self.multiSel.insert(new)
+            }
+            // 源头已经改了：按新的清单重读一遍（不能拿旧清单去对账）
+            FDIdle.shared.invalidateCaches()
+            self.reload(open: FDIdle.shared.allTodos())
+            self.onChanged?()
         }
         addSubview(drawer)
 
@@ -2344,6 +2500,20 @@ final class MPTodoBoard: NSView {
         reload(open: open)
     }
 
+    // MARK: 自检用（改标题 / 执行设置 · 豆包（办公模式）· 2026-12-15）
+
+    func debugSelectedKey() -> String? { selectedKey }
+    func debugDrawerHasTitleEdit() -> Bool { drawer.debugEditButton() }
+    func debugDrawerTitleEditing() -> Bool { drawer.debugTitleEditing() }
+    func debugDrawerRenameError() -> String? { drawer.debugRenameError() }
+    func debugBeginTitleEdit() { drawer.debugBeginTitleEdit() }
+    func debugCommitTitle(_ raw: String) { _ = drawer.debugCommitTitle(raw) }
+    func debugSettingsOpaque() -> Bool {
+        guard let c = settingsPanel?.layer?.backgroundColor else { return false }
+        return c.alpha >= 0.999
+    }
+    func debugSettingsOrder() -> [(id: String, online: Bool)] { settingsPanel?.debugOrder() ?? [] }
+
     func debugKey(inColumn index: Int) -> String? {
         guard index >= 0, index < columns.count else { return nil }
         return columns[index].cardViews.first?.issue.key
@@ -2994,6 +3164,43 @@ extension FDTodoFlowSelfTest {
               "⑥ 「全部归档」：已收尾的 \(nAll) 条都收起来了")
         check(board.debugHint().contains("已归档"), "⑥ 提示写明已归档：" + board.debugHint())
         FDConclusionPanel.askSecondsOverride = nil
+
+        // ===== 改标题 + 执行设置（豆包（办公模式）· 2026-12-15）=====
+        board.reload(open: FDIdle.scanClips())
+        if let kR = board.debugCardKeys(inColumn: 0).first(where: {
+            (FDTodoThreads.shared.thread(ofKey: $0)?.members.count ?? 0) < 2
+                && flow.issue($0)?.activeRuns.isEmpty == true
+        }), let oldTodo = FDIdle.scanClips().first(where: { FDDone.key($0) == kR }) {
+            board.debugSelect(kR)
+            check(board.debugDrawerHasTitleEdit() && !board.debugDrawerTitleEditing(),
+                  "抽屉右上角有「改标题」入口，平时不显示输入框")
+            board.debugBeginTitleEdit()
+            check(board.debugDrawerTitleEditing(), "点「改标题」：出现输入框")
+            snap(holder, prefix + "-board-rename.png")
+            board.debugCommitTitle("   ")
+            check(board.debugDrawerRenameError()?.contains("不能为空") == true && board.debugDrawerTitleEditing(),
+                  "空标题：拦下并写明原因，输入框留着")
+            let newText = "改名自检：" + String(oldTodo.text.prefix(6))
+            board.debugCommitTitle(newText)
+            let moved = FDIdle.scanClips().first { $0.text == newText }
+            check(flow.issue(kR) == nil && moved != nil, "源头那一行换成了新标题，旧主键的卡没了")
+            check(board.debugSelectedKey() == moved.map { FDDone.key($0) }, "选中的卡跟着切到新主键")
+            check(!board.debugDrawerTitleEditing(), "改完后收起输入框")
+            if let nk = moved.map({ FDDone.key($0) }) {
+                check(board.debugCardText(nk) == newText, "卡片上显示新标题")
+            }
+        } else {
+            check(false, "待办列里有卡可以改名")
+        }
+        board.debugToggleSettings()
+        board.layoutSubtreeIfNeeded()
+        check(board.debugSettingsOpaque(), "执行设置浮层的底色不透明")
+        let order = board.debugSettingsOrder()
+        let online = order.filter { $0.online }.map { $0.id }
+        check(order.count > 1 && Array(order.prefix(online.count)).map { $0.id } == online,
+              "已部署的智能体排在前面（\(online.count)/\(order.count) 个在线）")
+        snap(holder, prefix + "-board-settings.png")
+        board.debugToggleSettings()
 
         FDThreadNaming.useModel = modelWas
         FDTodoThreads.collapsed = wasCollapsed

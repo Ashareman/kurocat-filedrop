@@ -105,6 +105,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/MindPalaceFiling.swift"
     "$ROOT/Sources/MindPalaceTodos.swift"   # 豆包（办公模式）· 2026-12-11：思维宫殿「待办」页（时钟 + 倒计时）
     "$ROOT/Sources/FDTodoFlow.swift"   # 豆包（办公模式）· 2026-12-14：待办流程（状态 / 指派 / 运行 / 评审门 / 收件箱，移植自 Multica）
+    "$ROOT/Sources/FDTodoRename.swift"   # 豆包（办公模式）· 2026-12-15：改待办标题（换主键并把所有按主键落盘的状态一起搬过去）
     "$ROOT/Sources/MindPalaceBoard.swift"   # 豆包（办公模式）· 2026-12-14：待办看板 + 详情抽屉
     "$ROOT/Sources/FDTodoThreads.swift"   # 豆包（办公模式）· 2026-12-14：线索（同一件事的几条待办归一起 + 补充说明）
     "$ROOT/Sources/FDThreadNaming.swift"   # 豆包（办公模式）· 2026-12-14：线索起名（本地兜底 + 模型，每次聚合都重新起）

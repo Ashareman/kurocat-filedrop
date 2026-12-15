@@ -96,6 +96,30 @@ enum FDLarkTodos {
         hiddenLock.lock(); hiddenAt = .distantPast; hiddenLock.unlock()
     }
 
+    /// 豆包（办公模式）· 2026-12-15：改标题 —— 多维表格的本地对照表（记录 / 已转办 / 已清理）
+    /// 跟着新标题的本地 ID 走，免得下次同步把同一条当成新的再建一遍
+    static func rekey(from old: String, to new: String, text: String) {
+        guard old != new else { return }
+        FDLark.updateState { st in
+            var sec = (st["todo"] as? [String: Any]) ?? [:]
+            var moved = false
+            for name in ["map", "delegated", "cleaned"] {
+                guard var d = sec[name] as? [String: Any], let v = d[old] else { continue }
+                d.removeValue(forKey: old)
+                if name == "map", var m = v as? [String: Any] {
+                    m["text"] = text
+                    d[new] = m
+                } else {
+                    d[new] = v
+                }
+                sec[name] = d
+                moved = true
+            }
+            if moved { st["todo"] = sec }
+        }
+        invalidateCaches()
+    }
+
     /// 已转办给别人的待办：猫不再提醒
     static func isDelegated(_ t: FDTodo) -> Bool { hiddenKeys().contains(FDDone.key(t)) }
 

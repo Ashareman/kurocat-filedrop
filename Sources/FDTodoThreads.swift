@@ -378,6 +378,26 @@ final class FDTodoThreads {
         return "线索 · \(t.members.count) 条"
     }
 
+    /// 豆包（办公模式）· 2026-12-15：改标题 —— 线索里这条成员的主键和文字跟着换（线索名不动，
+    /// 想让它跟着重起就点「✨ 重新起名」）
+    func rekey(from old: String, to new: String, text: String) {
+        guard old != new else { return }
+        lock.lock()
+        ensureLocked()
+        var hit = false
+        for i in threads.indices {
+            for j in threads[i].members.indices where threads[i].members[j].key == old {
+                threads[i].members[j].key = new
+                threads[i].members[j].text = text
+                threads[i].updatedAt = Date()
+                hit = true
+            }
+        }
+        if hit { saveLocked() }
+        lock.unlock()
+        if hit { post() }
+    }
+
     // MARK: 起名（豆包（办公模式）· 2026-12-14）
 
     /// 每次聚合之后重新起名：先落一个本地名，再排一个模型起名的活

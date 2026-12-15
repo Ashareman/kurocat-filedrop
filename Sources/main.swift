@@ -318,6 +318,14 @@ if let idx = CommandLine.arguments.firstIndex(of: "--todo-flow-test") {
     exit(model && ui ? 0 : 1)
 }
 
+// 豆包（办公模式）· 2026-12-15：改标题自检（临时知识库 + 临时状态目录，不动真实数据）
+//   FILEDROP_VAULT=<临时库> FILEDROP_STATE=<临时状态> KUROCAT_LARK_STATE=<临时状态>/lark.json \
+//   KuroCat --rename-test
+if CommandLine.arguments.contains("--rename-test") {
+    requireSandbox(["FILEDROP_VAULT", "FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--rename-test")
+    exit(FDTodoRenameSelfTest.run() ? 0 : 1)
+}
+
 // 豆包（办公模式）· 2026-12-14：命令行看待办流程（只读）
 //   KuroCat --todo-flow            列出流程里的每条待办
 //   KuroCat --todo-flow runtimes   列出本机探测到的 agent CLI

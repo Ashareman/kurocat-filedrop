@@ -162,6 +162,20 @@ enum FDLarkInbox {
         FDIdle.shared.invalidateCaches()
     }
 
+    /// 豆包（办公模式）· 2026-12-15：改标题 —— 把这条消息的正文换成新的（只改本地这一条，飞书里的原消息不动）
+    @discardableResult
+    static func rename(_ t: FDTodo, to newText: String) -> Bool {
+        let k = FDDone.key(t)
+        var hit = false
+        mutate { _, items in
+            for i in items.indices where FDDone.key(todo(items[i])) == k {
+                items[i].text = newText
+                hit = true
+            }
+        }
+        return hit
+    }
+
     /// 把还没做的全部清掉
     static func dismissAll() {
         mutate { _, items in

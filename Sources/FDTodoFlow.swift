@@ -607,6 +607,27 @@ final class FDTodoFlow {
         return issues[k]?.status == .cancelled
     }
 
+    /// 豆包（办公模式）· 2026-12-15：改标题 —— 这张卡搬到新主键下，
+    /// 状态 / 指派 / 运行记录 / 活动流 / 归档都带着走（没有卡就什么都不做）
+    func rekey(from old: String, to new: String, text: String) {
+        guard old != new else { return }
+        lock.lock()
+        ensureLocked()
+        guard var it = issues[old] else { lock.unlock(); return }
+        issues.removeValue(forKey: old)
+        let before = it.text
+        it.key = new
+        it.text = text
+        it.updatedAt = Date()
+        addEventLocked(&it, kind: "system", who: "我",
+                       text: "改标题：「\(before.prefix(18))」→「\(text.prefix(18))」")
+        issues[new] = it
+        for i in notices.indices where notices[i].key == old { notices[i].key = new }
+        saveLocked()
+        lock.unlock()
+        post()
+    }
+
     func settingsSnapshot() -> FDFlowSettings {
         lock.lock(); defer { lock.unlock() }
         ensureLocked()

@@ -64,6 +64,17 @@ final class FDTodoClock {
         onChange?()
     }
 
+    /// 豆包（办公模式）· 2026-12-15：改标题 —— 倒计时跟着新主键走
+    func rekey(from old: String, to new: String, text: String) {
+        guard old != new, var e = entries[old] else { return }
+        entries.removeValue(forKey: old)
+        e.key = new
+        e.text = text
+        entries[new] = e
+        save()
+        onChange?()
+    }
+
     /// 没在倒计时就起一个（默认 25 分钟），在倒计时就取消
     func toggle(_ t: FDTodo, minutes: Int = 25) {
         let k = FDDone.key(t)

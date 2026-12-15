@@ -208,6 +208,23 @@ enum FDKeyPerson {
         post()
     }
 
+    /// 豆包（办公模式）· 2026-12-15：改标题 —— 关键角色跟着新主键走
+    static func rekey(from old: String, to new: String) {
+        guard old != new else { return }
+        lock.lock()
+        ensureLocked()
+        var hit = false
+        if let p = store?.people[old] {
+            store?.people.removeValue(forKey: old)
+            store?.people[new] = p
+            hit = true
+        }
+        inboxCache = nil
+        if hit { saveLocked() }
+        lock.unlock()
+        if hit { post() }
+    }
+
     /// 后台补一条待办的关键角色：已有的不重复问；refresh = 重新查一遍
     static func request(_ t: FDTodo, refresh: Bool = false) {
         let k = FDDone.key(t)

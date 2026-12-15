@@ -34,6 +34,7 @@ one() {
 
 one todo      -- --todo-test "@D/shots/todo"
 one flow      -- --todo-flow-test "@D/shots/flow"
+one rename    -- --rename-test
 one clipimage -- --clip-image-test "@D/shots"
 one threads   -- --threads-test
 one keyperson -- --keyperson-test
