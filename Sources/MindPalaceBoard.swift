@@ -224,8 +224,9 @@ final class MPBoardCard: NSView {
 
     private func chips() -> [(String, NSColor)] {
         var out: [(String, NSColor)] = []
-        if let b = threadBadge, !b.isEmpty { out.append(("🧵 " + b, MPG.accent)) }
+        // 豆包（办公模式）· 2026-12-15：关键角色排最前 —— 放不下别的角标时它也留在卡上
         if let p = personText, !p.isEmpty { out.append((p, MPG.text2)) }
+        if let b = threadBadge, !b.isEmpty { out.append(("🧵 " + b, MPG.accent)) }
         switch issue.assignee {
         case .none: out.append(("未指派", MPG.text3))
         case .me: out.append(("我", MPG.text2))
@@ -246,6 +247,45 @@ final class MPBoardCard: NSView {
         if let b = issue.blockedReason, !b.isEmpty { out.append(("卡在：" + b, MPG.red)) }
         return out
     }
+
+    /// 底部这一行画哪些角标：从左往右排，排不下就不画。
+    /// 豆包（办公模式）· 2026-12-15：这一行在改「松手并入」那次被删掉了（卡片下面空着一行），现在补回来；
+    /// 关键角色排最前，名字太长就截短，始终留在卡上。
+    private func visibleChips() -> [(String, NSColor, NSFont)] {
+        let all = chips()
+        guard !all.isEmpty else { return [] }
+        let hasPerson = !(personText ?? "").isEmpty
+        var x: CGFloat = 14
+        // 右下角可能被「松手并入」或选择框的勾占着
+        let rightLimit: CGFloat
+        if mergeHot > 0 {
+            rightLimit = bounds.width - 8 - (EHDraw.size("松手并入", MPG.font(10.5, .semibold)).width + 14) - 6
+        } else if multiSelected {
+            rightLimit = bounds.width - 32
+        } else {
+            rightLimit = bounds.width - 8
+        }
+        var out: [(String, NSColor, NSFont)] = []
+        for (i, chip) in all.enumerated() {
+            let f = MPG.font(10.5, (i == 0 && hasPerson) ? .semibold : .medium)
+            var text = chip.0
+            var w = EHDraw.size(text, f).width + 14
+            if x + w > rightLimit {
+                // 第一个是关键角色：放不下就截短名字；别的角标直接不画
+                guard i == 0, rightLimit - x >= 56 else { break }
+                let room = rightLimit - x - 14 - EHDraw.size("…", f).width
+                while text.count > 2, EHDraw.size(text, f).width > room { text = String(text.dropLast()) }
+                text += "…"
+                w = EHDraw.size(text, f).width + 14
+            }
+            out.append((text, chip.1, f))
+            x += w + 5
+        }
+        return out
+    }
+
+    /// 自检用：卡片底部这一行实际画出来的角标
+    func debugChipTexts() -> [String] { visibleChips().map { $0.0 } }
 
     override func draw(_ dirtyRect: NSRect) {
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
@@ -271,6 +311,20 @@ final class MPBoardCard: NSView {
         NSAttributedString(string: displayText, attributes: [
             .font: MPG.font(12.5, .medium), .foregroundColor: MPG.text
         ]).draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine])
+
+        // 底部角标（豆包（办公模式）· 2026-12-15：补回来；关键角色排最前，始终留在卡上）
+        var cx: CGFloat = 14
+        let cy = bounds.height - 9 - 18
+        for (s, c, f) in visibleChips() {
+            let w = EHDraw.size(s, f).width + 14
+            let pill = NSBezierPath(roundedRect: NSRect(x: cx, y: cy, width: w, height: 18),
+                                    xRadius: 9, yRadius: 9)
+            c.withAlphaComponent(0.13).setFill()
+            pill.fill()
+            let sz = EHDraw.size(s, f)
+            EHDraw.line(s, f, c, x: cx + 7, y: cy + (18 - sz.height) / 2 + 0.5)
+            cx += w + 5
+        }
 
         // 聚拢目标（豆包（办公模式）· 2026-12-14）：拖着的卡压在这张卡上，松手就并进来
         // 边框加粗 + 右下角「松手并入」，不再有停住自动合并的进度环
@@ -2430,6 +2484,19 @@ final class MPTodoBoard: NSView {
     func debugPersonText(_ key: String) -> String? {
         columns.flatMap { $0.cardViews }.first { $0.issue.key == key }?.personText
     }
+    /// 自检用：这张卡底部实际画出来的角标
+    func debugChipTexts(_ key: String) -> [String] {
+        columns.flatMap { $0.cardViews }.first { $0.issue.key == key }?.debugChipTexts() ?? []
+    }
+    /// 自检用：把这张卡离屏截一张图
+    func debugCardSnapshot(_ key: String, to path: String) -> Bool {
+        guard let c = columns.flatMap({ $0.cardViews }).first(where: { $0.issue.key == key }),
+              let rep = c.bitmapImageRepForCachingDisplay(in: c.bounds) else { return false }
+        c.cacheDisplay(in: c.bounds, to: rep)
+        guard let d = rep.representation(using: .png, properties: [:]) else { return false }
+        try? d.write(to: URL(fileURLWithPath: path))
+        return FileManager.default.fileExists(atPath: path)
+    }
     func debugCanArchive(_ key: String) -> Bool {
         columns.flatMap { $0.cardViews }.first { $0.issue.key == key }?.canArchive ?? false
     }
@@ -2886,6 +2953,17 @@ extension FDTodoFlowSelfTest {
             FDKeyPerson.setManual("李工", for: todoP)
             board.reload(open: FDIdle.scanClips())
             check(board.debugPersonText(kP) == "👤 李工", "② 卡片上挂着关键角色")
+            // 豆包（办公模式）· 2026-12-15：关键角色要画在卡片上、排在最前；这一行放不下别的角标时它也留着
+            check(board.debugChipTexts(kP).first == "👤 李工", "② 关键角色画在卡片底部这一行、排在最前")
+            check(board.debugCardSnapshot(kP, to: prefix + "-card-person.png"), "② 带关键角色的卡片能离屏截图")
+            let longName = String(repeating: "欧阳", count: 30)
+            FDKeyPerson.setManual(longName, for: todoP)
+            board.reload(open: FDIdle.scanClips())
+            let tight = board.debugChipTexts(kP)
+            check(tight.count == 1 && tight[0].hasPrefix("👤 ") && tight[0].hasSuffix("…"),
+                  "② 这一行放不下时：关键角色截短名字也留在卡上（「\(tight.first ?? "")」）")
+            FDKeyPerson.setManual("李工", for: todoP)
+            board.reload(open: FDIdle.scanClips())
         } else {
             check(false, "② 待办列里有卡")
         }
