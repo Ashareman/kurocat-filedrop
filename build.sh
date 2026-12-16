@@ -106,6 +106,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/FDTarot.swift"    # 豆包（办公模式）· 2026-12-11：塔罗牌卡牌 / 牌背 / 红缎桌布 / 金色立体边框
     "$ROOT/Sources/MindPalace.swift"
     "$ROOT/Sources/MindPalaceFiling.swift"
+    "$ROOT/Sources/MPArchiveRoom.swift"   # 豆包（办公模式）· 2026-12-16：归位页的档案室（滑动档案盒 → 点进去看子目录）
     "$ROOT/Sources/MindPalaceTodos.swift"   # 豆包（办公模式）· 2026-12-11：思维宫殿「待办」页（时钟 + 倒计时）
     "$ROOT/Sources/FDTodoFlow.swift"   # 豆包（办公模式）· 2026-12-14：待办流程（状态 / 指派 / 运行 / 评审门 / 收件箱，移植自 Multica）
     "$ROOT/Sources/FDTodoRename.swift"   # 豆包（办公模式）· 2026-12-15：改待办标题（换主键并把所有按主键落盘的状态一起搬过去）

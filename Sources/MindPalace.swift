@@ -1389,7 +1389,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     private var filingBox: NSView?
     /// 豆包（办公模式）· 2026-12-11：「待办」页（时钟 + 倒计时 + 剪藏待办清单）
     private var todoBox: NSView?
-    private var folderGraph: MPFolderGraph?
+    /// 豆包（办公模式）· 2026-12-16：归位页左边的档案室（滑动档案盒 → 点进去看子目录）
+    private var archiveRoom: MPArchiveRoomView?
     private var filingList: MPFilingList?
     private var filingScroll: NSScrollView?
     private var filingRecords: [FDArchiveRecord] = []
@@ -1486,16 +1487,25 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         fb.autoresizingMask = [.width, .height]
         fb.isHidden = true
 
-        let fg = MPFolderGraph(frame: NSRect(x: 0, y: 0, width: gw, height: bodyH))
-        fg.autoresizingMask = [.width, .height]
-        fg.registerForDraggedTypes([.string])
-        fg.onDrop = { [weak self] name, node in self?.moveTo(name, node.path) }
-        fb.addSubview(fg)
-        folderGraph = fg
+        // 豆包（办公模式）· 2026-12-16：左边换成「档案室」—— 中间一张阅览台，横向滑动呈现各个目录的档案盒，
+        // 点中间的档案盒进去看子目录的信息。原来的目录星系放射图（MPFolderGraph）已随本次改造移除。
+        let rw = w * 0.63
+        let room = MPArchiveRoomView(frame: NSRect(x: 0, y: 0, width: rw, height: bodyH))
+        room.autoresizingMask = [.width, .height]
+        room.registerForDraggedTypes([.string])
+        room.onDrop = { [weak self] name, label in self?.moveTo(name, label) }
+        room.onReveal = { url in NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        room.onCreate = { [weak self] name in
+            guard let dir = FDLayout.dir(for: name) else { return }
+            _ = FDLayout.ensure(dir)
+            self?.reloadFiling()
+        }
+        fb.addSubview(room)
+        archiveRoom = room
 
         // 豆包（办公模式）· 2026-12-11：右上角先放判断链条统计（手动比例 / 谁拍的板 / 优化建议），下面才是流水
         let statsH = MPFilingStatsView.height
-        let statsView = MPFilingStatsView(frame: NSRect(x: gw, y: bodyH - statsH, width: w - gw, height: statsH))
+        let statsView = MPFilingStatsView(frame: NSRect(x: rw, y: bodyH - statsH, width: w - rw, height: statsH))
         statsView.autoresizingMask = [.minXMargin, .minYMargin, .width]
         statsView.onAddAlias = { [weak self] g in
             guard FD.addAlias(g.token, g.client) else { return }
@@ -1504,12 +1514,12 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         fb.addSubview(statsView)
         filingStats = statsView
 
-        let fs = NSScrollView(frame: NSRect(x: gw, y: 0, width: w - gw, height: bodyH - statsH))
+        let fs = NSScrollView(frame: NSRect(x: rw, y: 0, width: w - rw, height: bodyH - statsH))
         fs.autoresizingMask = [.minXMargin, .height, .minYMargin]
         fs.hasVerticalScroller = true
         fs.drawsBackground = false
         fs.backgroundColor = MPG.card
-        let list = MPFilingList(frame: NSRect(x: 0, y: 0, width: w - gw, height: bodyH - statsH))
+        let list = MPFilingList(frame: NSRect(x: 0, y: 0, width: w - rw, height: bodyH - statsH))
         fs.documentView = list
         fb.addSubview(fs)
         filingList = list
@@ -2117,6 +2127,30 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         }
     }
 
+    /// 调试：打开归位页，滑到第 cat 个目录（并可进入、选中第 sub 个子目录）后截图
+    func debugArchive(cat: Int, sub: Int, to path: String) {
+        open()
+        selectTab(1)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+            guard let self else { return }
+            let room = self.archiveRoom
+            if cat >= 0 {
+                if sub >= 0 {
+                    room?.slide(to: cat)
+                    room?.settle()
+                    room?.enter(cat)
+                    room?.settle()
+                    if let r = room?.cardRect(sub) { room?.click(at: NSPoint(x: r.midX, y: r.midY)) }
+                } else {
+                    room?.slide(to: cat)
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.snapshot(to: path)
+            }
+        }
+    }
+
     /// 调试：模拟真实点击页签（走 selectTab 这条真实路径）
     /// 调试：打开宫殿并停在知识库页（配合 --kb-watch 验证「库里有更新就自动重读」）
     func debugWatchKnowledge() {
@@ -2206,13 +2240,14 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
 
     private func reloadFiling() {
         filingRecords = FDArchiveLog.recent(80)
-        folderGraph?.reload()
+        archiveRoom?.reload(records: filingRecords)
         filingList?.records = filingRecords
         // 豆包（办公模式）· 2026-12-11：统计头跟着流水重算，顶栏也报一下手动比例
         let s = FDArchiveLog.stats()
         filingStats?.update(s)
         let ratio = s.files > 0 ? String(format: " · 手动 %.0f%%", s.manualRatio * 100) : ""
-        meta?.stringValue = "最近归位 \(filingRecords.count) 个\(ratio) · 拖到左边节点上即可改判 · 点记录改标签"
+        // 豆包（办公模式）· 2026-12-16：提示跟着档案室改 —— 拖到档案盒 / 子目录卡上改判
+        meta?.stringValue = "最近归位 \(filingRecords.count) 个\(ratio) · 拖到档案盒 / 子目录卡上即可改判 · 点记录改标签"
     }
 
     /// 豆包（办公模式）· 2026-12-11：一条归位记录的判断链条（右键「看判断链条」）
@@ -2229,8 +2264,10 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         guard let rec = filingRecords.first(where: { $0.file == fileName }) else { return }
         let fm = FileManager.default
         let src = URL(fileURLWithPath: rec.fullPath)
-        let destDir = FDLayout.root.appendingPathComponent(nodePath)
-        guard FDLayout.ensure(destDir) != nil else { return }
+        // 豆包（办公模式）· 2026-12-16：流水里的归宿写的是「类别显示名/子目录」，显示名和真实目录名可能不同
+        // （客户资料 → 客户项目），以前直接把显示名拼到桌面上会落错目录，现在先解析成真实目录。
+        guard let destDir = MPArchiveRoomModel.realURL(forLabel: nodePath),
+              FDLayout.ensure(destDir) != nil else { return }
         var dest = destDir.appendingPathComponent(fileName)
         if fm.fileExists(atPath: dest.path) {
             // 让位后缀放在标签段前面，标签段仍在文件名末尾（豆包（办公模式）· 2026-12-10）

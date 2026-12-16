@@ -1125,6 +1125,31 @@ if CommandLine.arguments.contains("--filing-test") {
     exit(FDFilingSelfTest.run() ? 0 : 1)
 }
 
+// 豆包（办公模式）· 2026-12-16：归位页的档案室（滑动档案盒 → 点进去看子目录）
+//   离线自检：KuroCat --archive-room-test <截图目录>
+//     配合 FILEDROP_LAYOUT_ROOT（临时归档根）/ FILEDROP_ARCHIVE_FILE（临时流水），不动真实数据
+//   截图：KuroCat --archive-shot <png> [第几个目录|-] [第几个子目录|-]
+//     打开归位页，滑到某个目录 / 进到某个子目录后截图（只读真实目录）
+if let idx = CommandLine.arguments.firstIndex(of: "--archive-room-test"),
+   idx + 1 < CommandLine.arguments.count {
+    MPArchiveRoomSelfTest.guardSandbox()
+    _ = NSApplication.shared
+    exit(MPArchiveRoomSelfTest.run(shots: CommandLine.arguments[idx + 1]) ? 0 : 1)
+}
+
+if let idx = CommandLine.arguments.firstIndex(of: "--archive-shot"),
+   idx + 1 < CommandLine.arguments.count {
+    let path = CommandLine.arguments[idx + 1]
+    let cat = (idx + 2 < CommandLine.arguments.count) ? (Int(CommandLine.arguments[idx + 2]) ?? -1) : -1
+    let sub = (idx + 3 < CommandLine.arguments.count) ? (Int(CommandLine.arguments[idx + 3]) ?? -1) : -1
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    MindPalace.shared.debugArchive(cat: cat, sub: sub, to: path)
+    RunLoop.current.run(until: Date().addingTimeInterval(4.0))
+    print("snapshot: \(path)")
+    exit(0)
+}
+
 if CommandLine.arguments.contains("--lark-faq") {
     _ = NSApplication.shared
     let r = FDLarkFAQ.generateNow()
