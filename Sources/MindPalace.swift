@@ -1485,16 +1485,18 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         notesBox = nb
 
         // ── 归位模式 ──
-        let fb = NSView(frame: NSRect(x: 0, y: 0, width: w, height: bodyH))
+        // 豆包（办公模式）· 2026-12-16：三栏按比例摆（MPFilingColumns），不靠 autoresizingMask ——
+        // 宫殿会记住上次的大小，窗口比建的时候宽时浏览器会压到右栏上。
+        let fb = MPFilingColumns(frame: NSRect(x: 0, y: 0, width: w, height: bodyH))
         fb.autoresizingMask = [.width, .height]
         fb.isHidden = true
 
         // 豆包（办公模式）· 2026-12-16：左边是「目录浏览器」—— 左边目录栏、中间当前目录的内容（卡片 / 列表、
         // 面包屑、搜索、排序、选中目录的信息），点哪个目录右边的流水就只看它的归位记录。
         // 2026-12-16 早些时候做的「档案室」（滑动档案盒）和更早的目录星系放射图都已移除。
-        let rw = w * 0.63
+        let rw = (w * 0.63).rounded()
         let browser = MPFilingBrowserView(frame: NSRect(x: 0, y: 0, width: rw, height: bodyH))
-        browser.autoresizingMask = [.width, .height]
+        browser.autoresizingMask = []
         browser.registerForDraggedTypes([.string])
         browser.onDrop = { [weak self] name, label in self?.moveTo(name, label) }
         browser.onReveal = { url in NSWorkspace.shared.activateFileViewerSelecting([url]) }
@@ -1506,35 +1508,42 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         }
         browser.onFilter = { [weak self] _, _ in self?.applyFilingFilter() }
         fb.addSubview(browser)
+        fb.browser = browser
         filingBrowser = browser
 
         // 豆包（办公模式）· 2026-12-11：右上角先放判断链条统计（手动比例 / 谁拍的板 / 优化建议），下面才是流水
         let statsH = MPFilingStatsView.height
         let statsView = MPFilingStatsView(frame: NSRect(x: rw, y: bodyH - statsH, width: w - rw, height: statsH))
-        statsView.autoresizingMask = [.minXMargin, .minYMargin, .width]
+        statsView.autoresizingMask = []
         statsView.onAddAlias = { [weak self] g in
             guard FD.addAlias(g.token, g.client) else { return }
             self?.reloadFiling()
         }
         fb.addSubview(statsView)
+        fb.stats = statsView
+        fb.statsHeight = statsH
         filingStats = statsView
 
         // 豆包（办公模式）· 2026-12-16：统计头和流水之间加一条筛选条 —— 现在只看哪个目录 / 哪种来源
         let barH: CGFloat = 30
         let filterBar = MPFilingFilterBar(frame: NSRect(x: rw, y: bodyH - statsH - barH, width: w - rw, height: barH))
-        filterBar.autoresizingMask = [.minXMargin, .minYMargin, .width]
+        filterBar.autoresizingMask = []
         filterBar.onClear = { [weak self] in self?.filingBrowser?.resetFilter() }
         fb.addSubview(filterBar)
+        fb.bar = filterBar
+        fb.barHeight = barH
         filingFilterBar = filterBar
 
         let fs = NSScrollView(frame: NSRect(x: rw, y: 0, width: w - rw, height: bodyH - statsH - barH))
-        fs.autoresizingMask = [.minXMargin, .height, .minYMargin]
+        fs.autoresizingMask = []
         fs.hasVerticalScroller = true
         fs.drawsBackground = false
         fs.backgroundColor = MPG.card
         let list = MPFilingList(frame: NSRect(x: 0, y: 0, width: w - rw, height: bodyH - statsH))
+        list.autoresizingMask = [.width]          // 窗口变宽时行宽跟着变
         fs.documentView = list
         fb.addSubview(fs)
+        fb.scroll = fs
         filingList = list
         filingScroll = fs
         // 豆包（办公模式）· 2026-12-10：点记录开标签条；标签变了就重画

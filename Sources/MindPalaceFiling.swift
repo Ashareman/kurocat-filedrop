@@ -351,6 +351,13 @@ final class MPFilingList: NSView {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
+    /// 豆包（办公模式）· 2026-12-16：窗口拉宽 / 缩窄时行宽要跟着变
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = abs(newSize.width - frame.width) > 0.5
+        super.setFrameSize(newSize)
+        if changed { build() }
+    }
+
     private func build() {
         rows.forEach { $0.removeFromSuperview() }
         subviews.filter { $0 is NSTextField }.forEach { $0.removeFromSuperview() }

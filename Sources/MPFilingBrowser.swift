@@ -338,6 +338,13 @@ final class MPFilingBrowserView: NSView {
         searchWell?.frame = searchRect()
     }
 
+    /// 窗口拉宽 / 缩窄：列数跟着变，滚动位置别停在内容外面
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        scrollY = min(scrollY, maxScroll())
+        needsDisplay = true
+    }
+
     @objc private func searchChanged() { setQuery(searchField?.stringValue ?? "") }
 
     // MARK: 状态
@@ -1282,6 +1289,39 @@ final class MPFilingBrowserView: NSView {
         fileGlyph(NSRect(x: r.minX + 10, y: r.midY - 8, width: 13, height: 16), MPG.text3)
         drawText(f.name, r.minX + 32, r.midY - 8, r.width - 32 - 96, MPG.font(12), MPG.text, h: 16)
         drawText(rel(f.date), r.maxX - 10 - 80, r.midY - 7.5, 80, MPG.font(10.5), MPG.text3, align: .right, h: 15)
+    }
+}
+
+// MARK: - 三栏容器（豆包（办公模式）· 2026-12-16）
+
+/// 归位页的三栏：左边目录浏览器固定占 63%，右边「统计 + 筛选条 + 流水」占剩下的。
+/// 不能靠 autoresizingMask —— 它只保边距：窗口比建的时候宽（宫殿会记住上次的大小），
+/// 浏览器就按「右边距不变」变宽，压到右栏上。这里按比例摆，窗口多大都不互相压。
+final class MPFilingColumns: NSView {
+    var ratio: CGFloat = 0.63
+    var statsHeight: CGFloat = 0
+    var barHeight: CGFloat = 0
+    weak var browser: NSView?
+    weak var stats: NSView?
+    weak var bar: NSView?
+    weak var scroll: NSView?
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) { place() }
+
+    override func layout() {
+        super.layout()
+        place()
+    }
+
+    private func place() {
+        let b = bounds
+        guard b.width > 1, b.height > 1 else { return }
+        let rw = (b.width * ratio).rounded()
+        let right = max(0, b.width - rw)
+        browser?.frame = NSRect(x: 0, y: 0, width: rw, height: b.height)
+        stats?.frame = NSRect(x: rw, y: b.height - statsHeight, width: right, height: statsHeight)
+        bar?.frame = NSRect(x: rw, y: b.height - statsHeight - barHeight, width: right, height: barHeight)
+        scroll?.frame = NSRect(x: rw, y: 0, width: right, height: max(0, b.height - statsHeight - barHeight))
     }
 }
 
