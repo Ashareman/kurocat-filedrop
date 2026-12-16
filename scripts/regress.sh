@@ -54,6 +54,10 @@ one flowdawn  -- --skin dawn --todo-flow-test "@D/shots/flow"
 one switch    -- --skin-switch-test
 # 豆包（办公模式）· 2026-12-15：图片预览自检 —— 缩略图（清单 / 看板 / 猫身卡片）+ 应用内大图预览窗（读临时状态）
 one imagepreview -- --image-preview-test "@D/shots/preview"
+# 豆包（办公模式）· 2026-12-16：五个交互动效自检 —— 液态胶囊 / 聚光 / 边缘流光 / 原位展开 / 玻璃停靠栏（读临时状态）
+one motion    -- --motion-test "@D/shots/motion"
+# 同一套动效在 DawnUI 皮肤下再跑一遍（--skin 只在本进程里生效）
+one motiondawn -- --skin dawn --motion-test "@D/shots/motion"
 
 B1="$(snap)"
 if [ "$B0" = "$B1" ]; then

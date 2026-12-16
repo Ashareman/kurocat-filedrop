@@ -464,6 +464,19 @@ if let idx = CommandLine.arguments.firstIndex(of: "--image-preview-test") {
     app.setActivationPolicy(.accessory)
     exit(FDImagePreviewSelfTest.run(prefix: CommandLine.arguments[idx + 1]) ? 0 : 1)
 }
+// 豆包（办公模式）· 2026-12-16：五个交互动效自检（液态胶囊 / 聚光 / 边缘流光 / 原位展开 / 玻璃停靠栏）
+//   FILEDROP_VAULT=<临时库> FILEDROP_STATE=<临时状态> KUROCAT_LARK_STATE=<临时状态>/lark.json \
+//   KuroCat --motion-test <截图前缀>
+if let idx = CommandLine.arguments.firstIndex(of: "--motion-test") {
+    guard idx + 1 < CommandLine.arguments.count, !CommandLine.arguments[idx + 1].hasPrefix("--") else {
+        FileHandle.standardError.write(Data("拒绝运行 --motion-test：后面要跟截图前缀（临时目录里的路径）。\n".utf8))
+        exit(2)
+    }
+    requireSandbox(["FILEDROP_VAULT", "FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--motion-test")
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    exit(MPMotionSelfTest.run(prefix: CommandLine.arguments[idx + 1]) ? 0 : 1)
+}
 if CommandLine.arguments.contains("--threads-rename") {
     let th = FDTodoThreads.shared
     let before = Dictionary(th.all().map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })

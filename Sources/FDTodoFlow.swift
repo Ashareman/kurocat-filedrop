@@ -702,6 +702,16 @@ final class FDTodoFlow {
         post()
     }
 
+    /// 自检用：直接塞一条未读提醒（真实的提醒由智能体交付 / 失败时产生）
+    func debugPushNotice(key: String, kind: String = "review", text: String = "自检") {
+        lock.lock()
+        ensureLocked()
+        _ = pushNoticeLocked(key: key, kind: kind, text: text)
+        saveLocked()
+        lock.unlock()
+        post()
+    }
+
     private func pushNoticeLocked(key: String, kind: String, text: String) -> FDFlowNotice {
         // 同一件事、同一类提醒只留一条未读的，免得刷屏
         if let i = notices.firstIndex(where: { $0.key == key && $0.kind == kind && !$0.read }) {

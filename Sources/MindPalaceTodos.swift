@@ -104,6 +104,9 @@ final class MPTodoRow: NSView {
     private var badgeRect: NSRect = .zero
     /// 豆包（办公模式）· 2026-12-15：图片待办在行的右侧带一张缩略图（点开看大图）；读不到图就没有
     private let thumb: FDImageThumb?
+    /// 豆包（办公模式）· 2026-12-16：聚光叠层 —— 鼠标在行上移动时一团柔光跟着走，把行的边缘照亮
+    private let spotView = MPSpotlightView(frame: .zero)
+    var debugSpotView: MPSpotlightView { spotView }
     /// 正文实际可用宽度（图片行要让开缩略图）
     private var textW: CGFloat = 0
 
@@ -218,6 +221,12 @@ final class MPTodoRow: NSView {
             t.onTap = { [weak self] in self?.onOpen?() }
             addSubview(t)
         }
+
+        // 豆包（办公模式）· 2026-12-16：聚光叠层盖在最上面，不拦鼠标
+        spotView.frame = bounds
+        spotView.autoresizingMask = [.width, .height]
+        spotView.layer?.cornerRadius = layer?.cornerRadius ?? 12
+        addSubview(spotView)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -226,12 +235,21 @@ final class MPTodoRow: NSView {
         super.updateTrackingAreas()
         for t in trackingAreas { removeTrackingArea(t) }
         addTrackingArea(NSTrackingArea(rect: bounds,
-                                       options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
                                        owner: self, userInfo: nil))
     }
 
-    override func mouseEntered(with event: NSEvent) { onHover?(self, true) }
-    override func mouseExited(with event: NSEvent) { onHover?(self, false) }
+    override func mouseEntered(with event: NSEvent) {
+        spotView.spot.enter(convert(event.locationInWindow, from: nil))
+        onHover?(self, true)
+    }
+    override func mouseMoved(with event: NSEvent) {
+        spotView.spot.move(convert(event.locationInWindow, from: nil))
+    }
+    override func mouseExited(with event: NSEvent) {
+        spotView.spot.exit()
+        onHover?(self, false)
+    }
 
     override func layout() {
         super.layout()

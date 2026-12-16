@@ -301,7 +301,9 @@ final class MPModeTabs: NSView, MPDawnTickable {
     var onChange: ((Int) -> Void)?
     private(set) var selectedSegment = 0
     private var hovered: Int?
-    private let lens = NSView()
+    /// 豆包（办公模式）· 2026-12-16：玻璃皮肤下的选中滑块换成液态玻璃胶囊
+    /// （点到另一项时像一滴水一样被拉长、流过去再轻轻回弹；见 MPMotion.swift）
+    private var capsule: MPLiquidCapsuleView?
     /// 豆包（办公模式）· 2026-12-15：DawnUI 套件的选中胶囊 —— 虫伸缩（前沿先冲、后沿跟上并回弹）
     private var worm: MPDawnWormView?
     private let text = MPTabText()
@@ -338,15 +340,11 @@ final class MPModeTabs: NSView, MPDawnTickable {
             layer?.borderWidth = 1
             layer?.borderColor = MPG.hair.cgColor
 
-            lens.wantsLayer = true
-            lens.layer?.backgroundColor = MPG.pill.cgColor
-            lens.layer?.cornerRadius = (height - pad * 2) / 2
-            lens.layer?.shadowColor = NSColor.black.cgColor
-            lens.layer?.shadowOpacity = 0.14
-            lens.layer?.shadowOffset = NSSize(width: 0, height: -2)
-            lens.layer?.shadowRadius = 6
-            addSubview(lens)
-            lens.frame = r0
+            let cap = MPLiquidCapsuleView(x: r0.minX, width: r0.width, inset: pad)
+            cap.frame = bounds
+            cap.autoresizingMask = [.width, .height]
+            addSubview(cap)
+            capsule = cap
         }
         text.frame = bounds
         text.autoresizingMask = [.width, .height]
@@ -365,14 +363,16 @@ final class MPModeTabs: NSView, MPDawnTickable {
     }
 
     // 自检用（豆包（办公模式）· 2026-12-15）
-    var debugLensRect: NSRect { worm?.wormRect ?? lens.frame }
+    var debugLensRect: NSRect { worm?.wormRect ?? capsule?.capsuleRect ?? .zero }
     var debugLensWidth: CGFloat { debugLensRect.width }
+    var debugCapsule: MPLiquidCapsuleView? { capsule }
     func debugItemRect(_ i: Int) -> NSRect { rectFor(i) }
     var debugSelectedTextDark: Bool {
         text.lensRect.contains(NSPoint(x: rectFor(selectedSegment).midX, y: rectFor(selectedSegment).midY))
     }
 
     func dawnTick(_ dt: TimeInterval) -> Bool {
+        if let cap = capsule { return cap.dawnTick(dt) }
         guard let wv = worm else { return false }
         let moving = wv.step(dt)
         text.lensRect = wv.wormRect
@@ -393,25 +393,10 @@ final class MPModeTabs: NSView, MPDawnTickable {
             MPDawnClock.shared.add(self)
             return
         }
-        guard animated, old != i, window != nil, let layer = lens.layer else {
-            lens.frame = r
+        if let cap = capsule {
+            cap.move(to: r.minX, width: r.width, animated: animated && old != i)
             return
         }
-        // 弹簧：先落到位，再用 CASpringAnimation 从旧位置追上（带一点过冲）
-        let fromX = lens.frame.midX
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        lens.frame = r
-        CATransaction.commit()
-        let spring = CASpringAnimation(keyPath: "position.x")
-        spring.fromValue = fromX
-        spring.toValue = r.midX
-        spring.mass = 1
-        spring.stiffness = 320
-        spring.damping = 24
-        spring.initialVelocity = 0
-        spring.duration = spring.settlingDuration
-        layer.add(spring, forKey: "lens.x")
     }
 
     override func mouseDown(with event: NSEvent) {

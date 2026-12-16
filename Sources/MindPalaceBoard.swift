@@ -173,7 +173,20 @@ final class MPBoardCard: NSView {
     /// 不是某一条消息的原文
     var displayText: String
     /// 豆包（办公模式）· 2026-12-14：拖着另一张卡停在这张卡上时，0…1 的聚拢进度
-    var mergeHot: CGFloat = 0 { didSet { if mergeHot != oldValue { needsDisplay = true } } }
+    var mergeHot: CGFloat = 0 {
+        didSet {
+            guard mergeHot != oldValue else { return }
+            needsDisplay = true
+            // 豆包（办公模式）· 2026-12-16：聚拢目标卡的边框上有一道光在转（边缘流光）
+            beam.setActive(mergeHot > 0)
+        }
+    }
+    /// 豆包（办公模式）· 2026-12-16：聚光 —— 鼠标在卡上移动时一团柔光跟着走，把卡的边缘照亮
+    let spot = MPSpotState()
+    /// 豆包（办公模式）· 2026-12-16：边缘流光（Border Beam）
+    private let beam = MPBeam(color: MPG.accent)
+    var debugSpot: MPSpotState { spot }
+    var debugBeam: MPBeam { beam }
     private(set) var selected = false
     /// 豆包（办公模式）· 2026-12-14：被选择框 / ⌘ 点选选中（等着一起并成线索）
     var multiSelected = false { didSet { if multiSelected != oldValue { needsDisplay = true } } }
@@ -212,9 +225,16 @@ final class MPBoardCard: NSView {
         if let p = issue.image { thumbImg = FDImagePreview.thumb(at: p, maxSide: 320) } else { thumbImg = nil }
         super.init(frame: .zero)
         wantsLayer = true
+        spot.onChange = { [weak self] in self?.needsDisplay = true }
+        if let l = layer { beam.attach(to: l) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        beam.layout(in: bounds, radius: 12)
+    }
 
     func setSelected(_ on: Bool) {
         guard selected != on else { return }
@@ -236,12 +256,18 @@ final class MPBoardCard: NSView {
     override func mouseEntered(with event: NSEvent) {
         hover = true
         needsDisplay = true
+        spot.enter(convert(event.locationInWindow, from: nil))
         onHover?(self, true)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        spot.move(convert(event.locationInWindow, from: nil))
     }
 
     override func mouseExited(with event: NSEvent) {
         hover = false
         needsDisplay = true
+        spot.exit()
         onHover?(self, false)
     }
 
@@ -249,7 +275,7 @@ final class MPBoardCard: NSView {
         super.updateTrackingAreas()
         for t in trackingAreas { removeTrackingArea(t) }
         addTrackingArea(NSTrackingArea(rect: bounds,
-                                       options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
                                        owner: self, userInfo: nil))
     }
 
@@ -353,6 +379,9 @@ final class MPBoardCard: NSView {
             }
             path.stroke()
         }
+
+        // 豆包（办公模式）· 2026-12-16：聚光 —— 面上的一团柔光 + 被照亮的那段边（画在正文下面）
+        MPSpot.draw(in: bounds, radius: 12, at: spot.point, strength: spot.value)
 
         let bar = NSBezierPath(roundedRect: NSRect(x: 6, y: 8, width: 3, height: max(8, bounds.height - 16)),
                                xRadius: 1.5, yRadius: 1.5)
@@ -623,6 +652,13 @@ final class MPIssueDrawer: NSView {
     private let scroll = NSScrollView()
     private let doc = MPFlipped()
     private var key: String?
+    /// 豆包（办公模式）· 2026-12-16：正在从卡片原位展开 / 原路收回（期间不按当前宽度重排内容）
+    var isMorphing = false
+    /// 内容的透明度（展开 / 收回途中跟着进度走）
+    var contentAlpha: CGFloat {
+        get { scroll.alphaValue }
+        set { scroll.alphaValue = newValue }
+    }
     private var expanded: Set<String> = []
     private var editingThread = false
     /// 豆包（办公模式）· 2026-12-15：正在改这条待办自己的标题（线索的标题在下面单独改）
@@ -650,7 +686,10 @@ final class MPIssueDrawer: NSView {
     override func layout() {
         super.layout()
         scroll.frame = bounds
-        doc.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(doc.frame.height, bounds.height))
+        // 原位展开 / 收回途中：内容保持最终宽度，只是被滚动区裁着露出一角
+        let docW = (isMorphing && builtWidth > 60) ? builtWidth : bounds.width
+        doc.frame = NSRect(x: 0, y: 0, width: docW, height: max(doc.frame.height, bounds.height))
+        guard !isMorphing else { return }
         // 宽度变了（比如刚进页、窗口拉大）就按新宽度重排一遍
         if abs(builtWidth - bounds.width) > 0.5, bounds.width > 60 {
             rebuild(FDTodoFlow.shared.issue(key ?? ""))
@@ -1724,6 +1763,17 @@ final class MPTodoBoard: NSView {
     private let clearSelBtn = MPTapButton(title: "取消")
 
     private let drawerW: CGFloat = 372
+    /// 豆包（办公模式）· 2026-12-16：详情区的最终位置（layout 里记下来，原位展开 / 收回用它）
+    private var drawerHome: NSRect = .zero
+    /// 详情是不是正开着：点卡片从原位展开，再点同一张卡原路收回
+    private var detailOpen = false
+    /// 这次按下的是不是「已经开着的那张卡」（没拖动就松手 = 收起详情）
+    private var toggleClose = false
+    /// 详情是什么时候展开的（刚展开就再点一下不算「再点关闭」，免得双击被当成关了）
+    private var openedAt = Date.distantPast
+    private lazy var drawerZoom = MPZoom(view: drawer)
+    /// 豆包（办公模式）· 2026-12-16：收件箱有未读时按钮上的边缘流光
+    private let inboxBeam = MPBeam(color: MPG.accent)
 
     override var isFlipped: Bool { true }
 
@@ -1738,6 +1788,7 @@ final class MPTodoBoard: NSView {
         if let b = collapseBtn as? MPDawnSwitchButton { b.onTap = { [weak self] in self?.toggleCollapse() } }
         colsBtn.onTap = { [weak self] in self?.popColumnsMenu() }
         addSubview(inboxBtn)
+        if let l = inboxBtn.layer { inboxBeam.attach(to: l) }
         addSubview(settingsBtn)
         addSubview(clockBtn)
         addSubview(collapseBtn)
@@ -2050,7 +2101,12 @@ final class MPTodoBoard: NSView {
                                     width: max(60, colsBtn.frame.minX - 12 - 364), height: 18)
 
         let top: CGFloat = 42
-        drawer.frame = NSRect(x: w - drawerW, y: top, width: drawerW, height: max(120, h - top))
+        let home = NSRect(x: w - drawerW, y: top, width: drawerW, height: max(120, h - top))
+        drawerHome = home
+        // 原位展开 / 收回途中不碰详情区的位置（动画自己每帧在摆）
+        if !drawerZoom.running { drawer.frame = home }
+        // 豆包（办公模式）· 2026-12-16：收件箱按钮上的流光跟着按钮的圆角走
+        inboxBeam.layout(in: inboxBtn.bounds, radius: MPDawn.on ? min(inboxBtn.bounds.height / 2, 8) : inboxBtn.bounds.height / 2)
         columnsBox.frame = NSRect(x: 0, y: top, width: max(300, w - drawerW - 12), height: max(120, h - top))
         let gap: CGFloat = 10
         // 豆包（办公模式）· 2026-12-14：只排可见的列，藏起来的列不占位置
@@ -2155,6 +2211,11 @@ final class MPTodoBoard: NSView {
         }
         refreshToolbar()
         refreshClock()
+        // 豆包（办公模式）· 2026-12-16：选中没了（归档 / 勾掉）→ 详情区回到空状态；正在展开的动画直接落位
+        if selectedKey == nil {
+            if drawerZoom.running { drawerZoom.cancel() }
+            detailOpen = false
+        }
         drawer.show(selectedKey.flatMap { byKey[$0] })
         if let p = inboxPanel { p.reload() }
     }
@@ -2163,6 +2224,8 @@ final class MPTodoBoard: NSView {
         let flow = FDTodoFlow.shared
         let unread = flow.unreadNotices().count
         inboxBtn.setTitle(unread > 0 ? "📥 收件箱 · \(unread)" : "📥 收件箱")
+        // 豆包（办公模式）· 2026-12-16：有未读时收件箱按钮上转一道流光
+        inboxBeam.setActive(unread > 0)
         let collapseTitle = FDTodoThreads.collapsed ? "合并：开" : "合并：关"
         (collapseBtn as? MPTapButton)?.setTitle(FDTodoThreads.collapsed ? "🧵 合并：开" : "🧵 合并：关")
         (collapseBtn as? MPDawnSwitchButton)?.setTitle(collapseTitle)
@@ -2196,9 +2259,13 @@ final class MPTodoBoard: NSView {
             return
         }
         if !multiSel.isEmpty { multiSel.removeAll(); applyMulti() }
+        // 豆包（办公模式）· 2026-12-16：点卡片 = 从卡片原位展开详情；再点同一张卡（不拖）= 原路收回
+        toggleClose = detailOpen && card.issue.key == selectedKey
+            && Date().timeIntervalSince(openedAt) > 0.45
         selectedKey = card.issue.key
         applySelection()
         drawer.show(FDTodoFlow.shared.issue(card.issue.key))
+        if !detailOpen { openDetail(from: card) }
         drag = Drag(key: card.issue.key, start: event.locationInWindow, moved: false)
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) {
             [weak self] ev in
@@ -2438,8 +2505,13 @@ final class MPTodoBoard: NSView {
     private func finishDrag(at p: NSPoint) {
         let d = drag
         let target = d.flatMap { $0.moved ? hoverTarget(at: p, dragging: $0.key) : nil }
+        let wasToggle = toggleClose
         endDrag()
-        guard let d, d.moved else { return }
+        guard let d, d.moved else {
+            // 豆包（办公模式）· 2026-12-16：点的是已经开着的那张卡、没拖 → 详情原路收回
+            if wasToggle, let k = d?.key, let c = cardView(for: k) { collapseDetail(to: c) }
+            return
+        }
         if let target {
             // 松手在另一张卡上：并成线索（不换列）
             gather(key: d.key, into: target.issue.key)
@@ -2454,10 +2526,64 @@ final class MPTodoBoard: NSView {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         drag = nil
+        toggleClose = false
         hoverCard?.mergeHot = 0
         hoverCard = nil
         ghost.isHidden = true
         for c in columns { c.isDropTarget = false }
+    }
+
+    // MARK: 原位展开 / 原路收回（豆包（办公模式）· 2026-12-16）
+
+    private func cardView(for key: String) -> MPBoardCard? {
+        for col in columns {
+            if let c = col.cardViews.first(where: { $0.issue.key == key }) { return c }
+        }
+        return nil
+    }
+
+    /// 点卡片：详情区从这张卡的位置和大小展开到最终位置，内容跟着淡入
+    private func openDetail(from card: MPBoardCard) {
+        detailOpen = true
+        openedAt = Date()
+        guard drawerHome.width > 60, !MPDawn.reduceMotion else { return }
+        let r = card.convert(card.bounds, to: self)
+        drawer.isMorphing = true
+        drawerZoom.onProgress = { [weak self] t in
+            self?.drawer.contentAlpha = max(0, min(1, (t - 0.12) / 0.6))
+        }
+        drawerZoom.onDone = { [weak self] in
+            guard let self else { return }
+            self.drawer.isMorphing = false
+            self.drawer.contentAlpha = 1
+            self.drawer.needsLayout = true
+        }
+        drawerZoom.open(from: r, to: drawerHome)
+    }
+
+    /// 再点同一张卡：详情区原路收回成这张卡的大小，收完回到空状态
+    private func closeDetail(to card: MPBoardCard) {
+        detailOpen = false
+        guard drawerHome.width > 60, !MPDawn.reduceMotion else { drawer.show(nil); return }
+        let r = card.convert(card.bounds, to: self)
+        drawer.isMorphing = true
+        drawerZoom.onProgress = { [weak self] t in
+            self?.drawer.contentAlpha = max(0, min(1, (t - 0.12) / 0.6))
+        }
+        drawerZoom.onDone = { [weak self] in
+            guard let self else { return }
+            self.drawer.isMorphing = false
+            self.drawer.contentAlpha = 1
+            self.drawer.frame = self.drawerHome
+            self.drawer.show(nil)
+        }
+        drawerZoom.close(to: r, from: drawerHome)
+    }
+
+    private func collapseDetail(to card: MPBoardCard) {
+        selectedKey = nil
+        applySelection()
+        closeDetail(to: card)
     }
 
     /// 把一张卡放到某一列 = 改状态（合并显示时跟它同一组的成员一起改；已完成的卡可以拖回前面的列）
@@ -2637,6 +2763,40 @@ final class MPTodoBoard: NSView {
     // MARK: 自检用（改标题 / 执行设置 · 豆包（办公模式）· 2026-12-15）
 
     func debugSelectedKey() -> String? { selectedKey }
+    // 豆包（办公模式）· 2026-12-16：原位展开 / 收回、边缘流光
+    func debugDrawerHome() -> NSRect { drawerHome }
+    func debugDrawerFrame() -> NSRect { drawer.frame }
+    func debugDrawerMorphing() -> Bool { drawer.isMorphing }
+    func debugDrawerContentAlpha() -> CGFloat { drawer.contentAlpha }
+    func debugDetailOpen() -> Bool { detailOpen }
+    func debugInboxBeamRunning() -> Bool { inboxBeam.running }
+    func debugCardRect(_ key: String) -> NSRect {
+        cardView(for: key).map { $0.convert($0.bounds, to: self) } ?? .zero
+    }
+    /// 自检用：把某张卡设成聚拢目标（nil = 清掉）
+    func debugSetMergeHot(_ key: String?) -> Bool {
+        for col in columns { for c in col.cardViews { c.mergeHot = 0 } }
+        guard let key, let c = cardView(for: key) else { return false }
+        c.mergeHot = 1
+        return c.debugBeam.running
+    }
+    /// 自检用：点一张卡（只走「原位展开」这段，不装鼠标监视器）
+    func debugOpenFromCard(_ key: String) -> Bool {
+        guard let c = cardView(for: key) else { return false }
+        selectedKey = key
+        applySelection()
+        drawer.show(FDTodoFlow.shared.issue(key))
+        if !detailOpen { openDetail(from: c) }
+        return true
+    }
+    /// 自检用：再点同一张卡（只走「原路收回」这段）
+    func debugCloseToCard(_ key: String) -> Bool {
+        guard let c = cardView(for: key) else { return false }
+        collapseDetail(to: c)
+        return true
+    }
+    /// 自检用：手动推进详情区的展开 / 收回动画（不依赖主循环里的定时器）
+    func debugTickDrawer(_ dt: TimeInterval) -> Bool { drawerZoom.dawnTick(dt) }
     func debugDrawerHasTitleEdit() -> Bool { drawer.debugEditButton() }
     func debugDrawerTitleEditing() -> Bool { drawer.debugTitleEditing() }
     func debugDrawerRenameError() -> String? { drawer.debugRenameError() }

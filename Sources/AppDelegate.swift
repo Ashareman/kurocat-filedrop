@@ -125,6 +125,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self, let w = self.overlayWindow else { return }
             guard w.frame.insetBy(dx: -40, dy: -40).contains(NSEvent.mouseLocation) else { return }
             self.overlayWindow.catView.updateHoverAndClickThrough()
+            // 豆包（办公模式）· 2026-12-16：鼠标在猫身上停一下 → 屏幕底部正中弹出玻璃停靠栏
+            MPQuickDock.shared.noteMouseMoved()
         }
         if let m = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved], handler: hoverHandler) {
             outsideClickMonitors.append(m)
@@ -152,6 +154,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         catView.onDropSkinFiles = { [weak self] urls in
             for url in urls { self?.importDroppedFile(from: url) }
         }
+
+        // 豆包（办公模式）· 2026-12-16：玻璃停靠栏（只放图标；悬停放大、相邻跟随、上方显示名称）
+        let dock = MPQuickDock.shared
+        dock.catFrame = { [weak self] in
+            guard let self, let w = self.overlayWindow, w.isVisible, w.alphaValue > 0.5, !self.hiddenByFullscreen else {
+                return .zero
+            }
+            let v = w.catView
+            return w.convertToScreen(v.convert(v.bounds, to: nil))
+        }
+        dock.items = [
+            MPDockItem(symbol: "building.columns", emoji: "🏛", title: "思维宫殿") { [weak self] in
+                self?.handleHotkey(.palace)
+            },
+            MPDockItem(symbol: "plus.circle", emoji: "➕", title: "存一条待办") { [weak self] in
+                self?.handleHotkey(.quickTodo)
+            },
+            MPDockItem(symbol: "checklist", emoji: "📋", title: "待办卡片") { [weak self] in
+                self?.handleHotkey(.showTodos)
+            },
+            MPDockItem(symbol: "doc.on.clipboard", emoji: "📎", title: "剪藏剪贴板") { [weak self] in
+                self?.handleHotkey(.clipVault)
+            },
+            MPDockItem(symbol: "magnifyingglass", emoji: "🔍", title: "检索知识库") { [weak self] in
+                self?.openSearchPalace()
+            },
+            MPDockItem(symbol: "tray.full", emoji: "📨", title: "飞书") { [weak self] in
+                self?.openLark()
+            },
+            MPDockItem(symbol: "gearshape", emoji: "⚙️", title: "设置") { [weak self] in
+                self?.openSettingsWindow()
+            },
+        ]
 
         // FileDrop：拖普通文件到猫身上 → 张嘴 → 选客户 → 归档
         let fd = FDController.shared
