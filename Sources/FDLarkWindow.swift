@@ -34,6 +34,12 @@ final class FDLarkWindowController: NSWindowController, NSWindowDelegate {
     private var fieldControls: [String: NSTextField] = [:]
     private var absorbItems: [FDLarkAbsorb.Item] = []
 
+    // 豆包（办公模式）· 2026-12-16：无头浏览器通道的扫码图与轮询令牌
+    private var qrImage: NSImage?
+    /// 浏览器通道的最近一次状态（测连接 / 扫码登录时更新），设置页直接显示它
+    private var browserStatus: FDBrowserLark.Status?
+    private var loginToken = 0
+
     private var pickerWindow: NSWindow?
     private var pickerChats: [FDLark.Chat] = []
     private var pickerChecks: [NSButton] = []
@@ -59,6 +65,7 @@ final class FDLarkWindowController: NSWindowController, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         fieldControls.removeAll()
         absorbItems.removeAll()
+        loginToken += 1
     }
 
     // MARK: 骨架
@@ -371,6 +378,33 @@ final class FDLarkWindowController: NSWindowController, NSWindowDelegate {
              popup([("关闭", 0), ("每 5 分钟", 5), ("每 15 分钟", 15), ("每 30 分钟", 30), ("每 60 分钟", 60)],
                    selected: FDLarkTodos.autoMinutes, #selector(todoAutoChanged))])
 
+        // 豆包（办公模式）· 2026-12-16：数据通道 —— 默认无头浏览器，不再弹飞书授权窗
+        header("数据通道")
+        row([smallLabel("通道"),
+             popup([("无头浏览器（不弹授权窗）", 0), ("lark-cli（会弹飞书授权窗）", 1)],
+                   selected: FDLarkTodos.channel == .browser ? 0 : 1, #selector(todoChannelChanged))])
+        if FDLarkTodos.channel == .browser {
+            // 状态用缓存的：现去连浏览器会卡住设置窗口（最多能等十几秒）
+            let st = browserStatus
+            addText("状态：" + (st?.message ?? "点「测试连接」查看"), 12, (st?.loggedIn ?? false) ? FDTheme.text : FDTheme.warn)
+            row([button("扫码登录飞书", #selector(browserLogin)),
+                 button("测试连接", #selector(browserProbe)),
+                 button("关闭浏览器", #selector(browserStop))])
+            addText("猫在后台起一个看不见的 Chrome，用你飞书网页的登录态读写多维表格，不会再弹飞书授权窗。登录过期了点「扫码登录飞书」，用飞书 App 扫码。",
+                    11, FDTheme.text3)
+            if let img = qrImage {
+                let v = NSImageView()
+                v.image = img
+                v.imageScaling = .scaleProportionallyUpOrDown
+                v.translatesAutoresizingMaskIntoConstraints = false
+                v.widthAnchor.constraint(equalToConstant: 212).isActive = true
+                v.heightAnchor.constraint(equalToConstant: 212).isActive = true
+                add(v)
+            }
+        } else {
+            addText("lark-cli 通道：授权过期时会弹飞书登录窗口。", 11, FDTheme.text3)
+        }
+
         header("规则")
         addText("· 推：本地没勾的待办写进多维表格，负责人是你，来源笔记和客户一起带上。")
         addText("· 拉：飞书里勾掉的，本地也勾掉；转办给别人的，猫不再提醒；飞书里直接加的，会出现在猫的待办里。")
@@ -401,6 +435,100 @@ final class FDLarkWindowController: NSWindowController, NSWindowDelegate {
     @objc private func todoAutoChanged(_ s: NSPopUpButton) {
         FDLarkTodos.autoMinutes = s.selectedTag()
         onToast?(s.selectedTag() == 0 ? "自动同步已关" : "自动同步：每 \(s.selectedTag()) 分钟")
+    }
+
+    // MARK: 数据通道（豆包（办公模式）· 2026-12-16）
+
+    @objc private func todoChannelChanged(_ s: NSPopUpButton) {
+        FDLarkTodos.channel = s.selectedTag() == 0 ? .browser : .cli
+        qrImage = nil
+        browserStatus = nil
+        loginToken += 1
+        onToast?(s.selectedTag() == 0 ? "数据通道：无头浏览器" : "数据通道：lark-cli")
+        rebuild()
+    }
+
+    @objc private func browserLogin() {
+        setBusy("正在打开飞书登录页…")
+        loginToken += 1
+        let token = loginToken
+        FDLark.queue.async { [weak self] in
+            let (png, err) = FDBrowserLark.loginQR()
+            DispatchQueue.main.async {
+                guard let self, token == self.loginToken else { return }
+                guard let png, let img = NSImage(data: png) else {
+                    self.qrImage = nil
+                    self.setBusy("")
+                    self.onToast?(err.isEmpty ? "没拿到二维码" : err)
+                    self.rebuild()
+                    return
+                }
+                self.qrImage = img
+                self.setBusy("用飞书 App 扫码（二维码 2 分钟内有效）")
+                self.rebuild()
+                self.pollLogin(token: token, tries: 50)
+            }
+        }
+    }
+
+    /// 每 3 秒看一眼扫没扫上；扫上了就收起二维码
+    private func pollLogin(token: Int, tries: Int) {
+        guard token == loginToken, tries > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, token == self.loginToken else { return }
+            FDLark.queue.async {
+                let st = FDBrowserLark.status(probe: true)
+                DispatchQueue.main.async {
+                    guard token == self.loginToken else { return }
+                    self.browserStatus = st
+                    if st.loggedIn {
+                        self.qrImage = nil
+                        self.setBusy("")
+                        self.onToast?("飞书网页登录成功")
+                        self.rebuild()
+                    } else if tries == 1 {
+                        self.qrImage = nil
+                        self.setBusy("")
+                        self.onToast?("二维码过期了，再点一次「扫码登录飞书」")
+                        self.rebuild()
+                    } else {
+                        self.pollLogin(token: token, tries: tries - 1)
+                    }
+                }
+            }
+        }
+    }
+
+    @objc private func browserProbe() {
+        setBusy("正在连接飞书多维表格…")
+        FDLark.queue.async { [weak self] in
+            let st = FDBrowserLark.status(probe: true)
+            var msg = st.message
+            if st.loggedIn {
+                let (rows, err) = FDBrowserLark.list()
+                msg = err.map { "读多维表格失败：\($0)" } ?? "连上了：多维表格里有 \(rows.count) 条记录"
+            }
+            DispatchQueue.main.async {
+                self?.browserStatus = st
+                self?.setBusy("")
+                self?.onToast?(msg)
+                self?.rebuild()
+            }
+        }
+    }
+
+    @objc private func browserStop() {
+        loginToken += 1
+        FDLark.queue.async { [weak self] in
+            FDBrowserLark.stop()
+            DispatchQueue.main.async {
+                self?.browserStatus = nil
+                self?.qrImage = nil
+                self?.setBusy("")
+                self?.onToast?("无头浏览器已关闭")
+                self?.rebuild()
+            }
+        }
     }
 
     // MARK: 吸收

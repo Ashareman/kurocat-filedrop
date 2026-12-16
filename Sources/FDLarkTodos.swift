@@ -8,6 +8,7 @@
 //  两边靠「本地ID」（来源+文本+笔记路径的哈希）对上号，不靠标题猜。
 //
 //  豆包（办公模式）· 2026-12-10 新增；2026-12-11 改为只保留剪藏待办
+//  豆包（办公模式）· 2026-12-16：数据通道可选「无头浏览器」（默认，不再弹飞书授权窗）或「lark-cli」
 //
 
 import Foundation
@@ -18,6 +19,12 @@ enum FDLarkTodos {
     static let defaultBaseToken = "Vs0CbNQcwa9qrGsXy2hcZZtEn6b"
     static let defaultTableID = "tblceaX9yt2i5R5y"
     static let defaultBaseURL = "https://jq7qlkhaskb.feishu.cn/base/Vs0CbNQcwa9qrGsXy2hcZZtEn6b"
+
+    /// 豆包（办公模式）· 2026-12-16：数据通道
+    enum Channel: String {
+        case browser   // 无头浏览器：自己起 Chrome，用网页登录态读写，不弹授权窗
+        case cli       // lark-cli（--as user）：授权过期会弹飞书登录窗
+    }
 
     struct Summary {
         var ok = false
@@ -70,6 +77,12 @@ enum FDLarkTodos {
     static var autoMinutes: Int {
         get { (todoSection["auto_minutes"] as? Int) ?? 15 }
         set { FDLark.updateState { $0["todo"] = FDLark.section("todo").merging(["auto_minutes": newValue]) { _, b in b } } }
+    }
+
+    /// 豆包（办公模式）· 2026-12-16：数据通道，默认无头浏览器
+    static var channel: Channel {
+        get { Channel(rawValue: (todoSection["channel"] as? String) ?? "") ?? .browser }
+        set { FDLark.updateState { $0["todo"] = FDLark.section("todo").merging(["channel": newValue.rawValue]) { _, b in b } } }
     }
 
     static var lastSync: String { (todoSection["last_sync"] as? String) ?? "" }
@@ -152,24 +165,54 @@ enum FDLarkTodos {
     /// 到点了就同步一次（AppDelegate 每分钟问一次）
     static func autoSyncIfDue() {
         let m = autoMinutes
-        guard m > 0, FDLarkAccount.me().isLoggedIn, configured() else { return }
+        guard m > 0, configured() else { return }
         let last = ISO8601DateFormatter().date(from: lastSync) ?? .distantPast
         guard Date().timeIntervalSince(last) >= Double(m) * 60 else { return }
-        sync { s in
-            if s.ok, s.created + s.updated + s.completed + s.delegated + s.external > 0 {
-                FD.log("待办同步：\(s.text)")
+        FDLark.queue.async {
+            // 豆包（办公模式）· 2026-12-16：浏览器通道看网页登录态，lark-cli 通道看授权
+            if channel == .browser {
+                // 没登录时别每分钟都去撞一次登录页：5 分钟探一次
+                if Date().timeIntervalSince(lastProbe) < 300 { return }
+                lastProbe = Date()
+                guard FDBrowserLark.status(probe: true).loggedIn else { return }
+            } else {
+                guard FDLarkAccount.me().isLoggedIn else { return }
+            }
+            sync { s in
+                if s.ok, s.created + s.updated + s.completed + s.delegated + s.external > 0 {
+                    FD.log("待办同步：\(s.text)")
+                }
             }
         }
     }
+
+    private static var lastProbe = Date.distantPast
 
     /// 同步版（后台队列与命令行用）
     static func syncNow() -> Summary {
         var s = Summary()
         let base = baseToken, table = tableID
         guard configured() else { s.message = "还没配置「KuroCat 待办」多维表格"; return s }
-        guard FDLark.cliInstalled else { s.message = "找不到 lark-cli"; return s }
+        // 豆包（办公模式）· 2026-12-16：默认走无头浏览器通道
+        let useBrowser = channel == .browser
         let me = FDLarkAccount.me()
-        guard me.isLoggedIn else { s.message = "先登录飞书"; return s }
+        if useBrowser {
+            guard FDBrowserLark.available else { s.message = "找不到 Chrome / Edge，没法用无头浏览器通道"; return s }
+            let st = FDBrowserLark.status(probe: true)
+            guard st.loggedIn else {
+                s.message = "\(st.message)。飞书面板 → 待办 → 扫码登录"
+                return s
+            }
+        } else {
+            guard FDLark.cliInstalled else { s.message = "找不到 lark-cli"; return s }
+            guard me.isLoggedIn else { s.message = "先登录飞书"; return s }
+        }
+        // 两边都认的「我」：lark-cli 的 open_id 和浏览器里的数字 userId
+        func isMe(_ id: String) -> Bool {
+            if !me.openID.isEmpty, id == me.openID { return true }
+            if !FDBrowserLark.meID.isEmpty, id == FDBrowserLark.meID { return true }
+            return me.openID.isEmpty && FDBrowserLark.meID.isEmpty   // 都不知道自己是谁：不乱判成转办
+        }
 
         var sec = todoSection
         var map = (sec["map"] as? [String: [String: Any]]) ?? [:]
@@ -273,7 +316,7 @@ enum FDLarkTodos {
                     s.completed += 1
                 }
                 if delegated[dk] != nil { delegated.removeValue(forKey: dk) }
-            } else if let who, who.id != me.openID {
+            } else if let who, !isMe(who.id) {
                 if tracked {
                     if delegated[dk] == nil { s.delegated += 1 }
                     delegated[dk] = ["assignee": who.id, "name": who.name, "at": FDLark.isoNow()]
@@ -369,22 +412,28 @@ enum FDLarkTodos {
             idx = end
         }
         if writeError.isEmpty, !updates.isEmpty {
-            let items = updates.map { ($0.key, $0.value) }.sorted { $0.0 < $1.0 }
-            var j = 0
-            while j < items.count {
-                let end = min(j + 200, items.count)
-                var body: [String: [String: Any]] = [:]
-                for (rid, f) in items[j..<end] { body[rid] = f }
-                let r = FDLark.runJSON(["base", "+record-batch-update", "--base-token", base,
-                                        "--table-id", table],
-                                       json: ["update_records": body], timeout: 120)
-                if !r.ok {
-                    writeError = r.error.isEmpty ? "更新失败" : r.error
-                    break
+            if useBrowser {
+                // 豆包（办公模式）· 2026-12-16：无头浏览器逐条改，写完读回核对
+                if let e = FDBrowserLark.update(updates) { writeError = e }
+                else { s.updated = updates.count }
+            } else {
+                let items = updates.map { ($0.key, $0.value) }.sorted { $0.0 < $1.0 }
+                var j = 0
+                while j < items.count {
+                    let end = min(j + 200, items.count)
+                    var body: [String: [String: Any]] = [:]
+                    for (rid, f) in items[j..<end] { body[rid] = f }
+                    let r = FDLark.runJSON(["base", "+record-batch-update", "--base-token", base,
+                                            "--table-id", table],
+                                           json: ["update_records": body], timeout: 120)
+                    if !r.ok {
+                        writeError = r.error.isEmpty ? "更新失败" : r.error
+                        break
+                    }
+                    j = end
                 }
-                j = end
+                if writeError.isEmpty { s.updated = updates.count }
             }
-            if writeError.isEmpty { s.updated = updates.count }
         }
 
         // 7. 存状态
@@ -434,6 +483,17 @@ enum FDLarkTodos {
         // 备份没落盘就不删，宁可留着也不让记录凭空消失
         var ids = backedUp ? records.compactMap { FDLark.str($0["_id"]) }.filter { !$0.isEmpty } : []
         var deleted: [String] = []
+        if channel == .browser {
+            // 豆包（办公模式）· 2026-12-16：无头浏览器逐条删（面板里点「删除记录」），删完读回核对
+            if !ids.isEmpty {
+                if let e = FDBrowserLark.delete(ids) {
+                    FD.log("删除多维表格记录失败（\(tag)）：\(e)")
+                } else {
+                    deleted = ids
+                }
+            }
+            return deleted
+        }
         while !ids.isEmpty {
             let chunk = Array(ids.prefix(50))
             var args = ["base", "+record-delete", "--base-token", base, "--table-id", table]
@@ -492,6 +552,8 @@ enum FDLarkTodos {
 
     /// 读整张表；失败给一句错误
     static func listRecords(base: String, table: String) -> ([[String: Any]], String?) {
+        // 豆包（办公模式）· 2026-12-16：无头浏览器通道
+        if channel == .browser { return FDBrowserLark.list() }
         var out: [[String: Any]] = []
         var offset = 0
         while true {
@@ -516,6 +578,8 @@ enum FDLarkTodos {
     }
 
     static func batchCreate(base: String, table: String, records: [[String: Any]]) -> ([String], String?) {
+        // 豆包（办公模式）· 2026-12-16：无头浏览器通道
+        if channel == .browser { return FDBrowserLark.create(records) }
         let r = FDLark.runJSON(["base", "+record-batch-create", "--base-token", base, "--table-id", table],
                                json: ["create_records": records], timeout: 120)
         guard r.ok else { return ([], r.error.isEmpty ? "创建失败" : r.error) }

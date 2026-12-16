@@ -988,6 +988,34 @@ if CommandLine.arguments.contains("--lark-todos-sync") {
     exit(s.ok ? 0 : 1)
 }
 
+// 豆包（办公模式）· 2026-12-16：无头浏览器通道联机自检（不启动桌宠）。
+//   KuroCat --browser-selftest        读 → 新建 → 改 → 删，各步都读回核对；会在真实多维表格里建一条测试记录再删掉
+//   KuroCat --browser-status          只看浏览器与登录状态
+if CommandLine.arguments.contains("--browser-selftest") {
+    _ = NSApplication.shared
+    exit(FDBrowserLark.selfTest() ? 0 : 1)
+}
+
+if CommandLine.arguments.contains("--browser-status") {
+    _ = NSApplication.shared
+    let st = FDBrowserLark.status(probe: CommandLine.arguments.contains("--probe"))
+    print("浏览器：\(st.running ? "在跑" : "没启动") · 登录：\(st.loggedIn ? "已登录" : "未登录") · \(st.message)")
+    exit(st.loggedIn ? 0 : 1)
+}
+
+//   KuroCat --browser-qr <png>       没登录时截一张登录二维码存成 PNG（设置里的「扫码登录飞书」走同一条路）
+if let i = CommandLine.arguments.firstIndex(of: "--browser-qr") {
+    _ = NSApplication.shared
+    let path = i + 1 < CommandLine.arguments.count ? CommandLine.arguments[i + 1] : "/tmp/kurocat-login-qr.png"
+    let (png, msg) = FDBrowserLark.loginQR()
+    if let png, (try? png.write(to: URL(fileURLWithPath: path))) != nil {
+        print("二维码已存到 \(path)")
+        exit(0)
+    }
+    print(msg)
+    exit(1)
+}
+
 // 只读：打印本地待办的「本地ID」，用来和多维表格里的「本地ID」对号（排查重复建记录）
 if CommandLine.arguments.contains("--lark-todos-keys") {
     _ = NSApplication.shared

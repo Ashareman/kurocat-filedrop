@@ -131,6 +131,8 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/FDTutor.swift"
     "$ROOT/Sources/FDProfile.swift"   # 豆包（办公模式）· 2026-12-09：用户画像（12-10 起只留数据层，画像由飞书登录识别生成）
     "$ROOT/Sources/FDLark.swift"      # 豆包（办公模式）· 2026-12-10：飞书接入层（lark-cli 封装 / 状态 / 身份）
+    "$ROOT/Sources/FDBrowser.swift"   # 豆包（办公模式）· 2026-12-16：无头浏览器接入层（CDP 客户端 / 找 Chrome / 起浏览器）
+    "$ROOT/Sources/FDBrowserLark.swift" # 豆包（办公模式）· 2026-12-16：飞书网页版多维表格通道（读接口 + 记录面板写入），不弹授权窗
     "$ROOT/Sources/FDLarkRole.swift"  # 豆包（办公模式）· 2026-12-10：岗位识别与推荐
     "$ROOT/Sources/FDLarkTodos.swift" # 豆包（办公模式）· 2026-12-10：待办 ↔ 多维表格双向同步
     "$ROOT/Sources/FDLarkInbox.swift" # 豆包（办公模式）· 2026-12-11：飞书 @我 / 私聊 → 待办（只存本地）
