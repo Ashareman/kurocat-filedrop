@@ -54,6 +54,8 @@ one flowdawn  -- --skin dawn --todo-flow-test "@D/shots/flow"
 # 豆包（办公模式）· 2026-12-15：运行时换肤自检 —— 宫殿开着 + 三个浮窗 + 看板，来回换四轮皮肤再切五个页签
 # （2026-12-15 14:58 线上崩溃就是这条路：菜单换肤 → 通知 → 观察者里数组越界）
 one switch    -- --skin-switch-test
+# 豆包（办公模式）· 2026-12-16：检索并进知识库页自检 —— 顶栏四页 / 检索视图进出 / 搜索框 · 提问框 · 来源列表 / 入口（不真的问模型）
+one searchmerge -- --search-merge-test "@D/shots/search-merge.png"
 # 豆包（办公模式）· 2026-12-15：图片预览自检 —— 缩略图（清单 / 看板 / 猫身卡片）+ 应用内大图预览窗（读临时状态）
 one imagepreview -- --image-preview-test "@D/shots/preview"
 # 豆包（办公模式）· 2026-12-16：五个交互动效自检 —— 液态胶囊 / 聚光 / 边缘流光 / 原位展开 / 玻璃停靠栏（读临时状态）

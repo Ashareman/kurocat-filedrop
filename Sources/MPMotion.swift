@@ -918,7 +918,7 @@ enum MPMotionSelfTest {
         let step = 1.0 / 120.0
 
         // ── A. ① 液态玻璃胶囊选中 ──
-        let tabs = MPModeTabs(labels: ["知识库", "归位", "检索", "导师", "待办"])
+        let tabs = MPModeTabs(labels: ["知识库", "归位", "导师", "待办"])
         tabs.frame = NSRect(x: 0, y: 0, width: tabs.intrinsicContentSize.width, height: 32)
         tabs.layoutSubtreeIfNeeded()
         let itemW = tabs.debugItemRect(0).width

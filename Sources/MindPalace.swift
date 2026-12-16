@@ -1301,6 +1301,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let tab = modeControl?.selectedSegment ?? 1
         let frame = panel?.frame
         let q = search?.stringValue ?? ""
+        let ask = askInput?.string ?? ""
         close()
         if let o = tagsObserver { NotificationCenter.default.removeObserver(o); tagsObserver = nil }
         searchGraph?.setHits([], anchors: [])
@@ -1311,6 +1312,11 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         if let frame { panel?.setFrame(frame, display: true) }
         if !q.isEmpty { search?.stringValue = q }
         selectTab(tab, animated: false)
+        // 豆包（办公模式）· 2026-12-16：原来停在检索页的话，现在回到知识库页的检索视图，提问框里的字也带回来
+        if tab == 0, kbView == "search" {
+            askInput?.string = ask
+            askPlaceholder?.isHidden = !ask.isEmpty
+        }
         panel?.makeKeyAndOrderFront(nil)
     }
     private var search: NSSearchField?
@@ -1381,6 +1387,13 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
 
     private var modeControl: MPModeTabs?
     private var searchWell: MPGlassWell?
+    /// 豆包（办公模式）· 2026-12-16：知识库页里检索视图的外框（页签栏和状态条之间），buildKnowledgePage 里算
+    private var kbMidH: CGFloat = 0
+    private var kbStatusH: CGFloat = 0
+    /// 知识库页开着、且停在检索视图里
+    private var searchViewActive: Bool { (modeControl?.selectedSegment ?? 0) == 0 && kbView == "search" }
+    /// 自检用：只算命中、摆来源，不去问模型拼答案
+    private var suppressAnswer = false
     private var relayoutButton: NSButton?
     private var customerButton: NSButton?
     private var notesBox: NSView?
@@ -1434,7 +1447,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         top.addSubview(title)
 
         // 豆包（办公模式）· 2026-12-11：页签换成 LiquidGlass-Vue 的胶囊槽 + 白色滑块（弹簧滑动）
-        let tabs = MPModeTabs(labels: ["知识库", "归位", "检索", "导师", "待办"])
+        // 豆包（办公模式）· 2026-12-16：检索不再单独开一页，并进知识库页当一个视图；顶栏剩四个页签
+        let tabs = MPModeTabs(labels: ["知识库", "归位", "导师", "待办"])
         tabs.frame = NSRect(x: 186, y: 10, width: tabs.frame.width, height: 32)
         tabs.onChange = { [weak self] i in self?.applyMode(i) }
         top.addSubview(tabs)
@@ -1569,12 +1583,13 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         root.addSubview(todo)
         todoBox = todo
 
-        // ── 检索模式：左图 + 右来源 ──
-        let sb = NSView(frame: NSRect(x: 0, y: 0, width: w, height: bodyH))
+        // ── 检索视图：左图 + 右来源（豆包（办公模式）· 2026-12-16：不再单独开一页，并进知识库页当一个视图，
+        //    夹在知识库页的页签栏和状态条之间）──
+        let sb = NSView(frame: NSRect(x: 0, y: kbStatusH, width: w, height: kbMidH))
         sb.autoresizingMask = [.width, .height]
         sb.isHidden = true
 
-        let sg = MPGraphView(frame: NSRect(x: 0, y: 0, width: gw, height: bodyH))
+        let sg = MPGraphView(frame: NSRect(x: 0, y: 0, width: gw, height: kbMidH))
         sg.autoresizingMask = [.width, .height]
         // 检索页点节点＝看原文（右栏是来源列表，不再塞正文）
         sg.onSelect = { [weak self] n in if let n { self?.openInObsidian(n) } }
@@ -1582,7 +1597,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         searchGraph = sg
 
         // 提问区：多行富文本（能直接粘贴带格式的整段话）
-        let pg = NSView(frame: NSRect(x: 0, y: bodyH - 104, width: gw, height: 104))
+        let pg = NSView(frame: NSRect(x: 0, y: kbMidH - 104, width: gw, height: 104))
         pg.autoresizingMask = [.width, .minYMargin]
         pg.wantsLayer = true
         pg.layer?.backgroundColor = MPG.card.cgColor
@@ -1637,11 +1652,11 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
 
         sb.addSubview(pg, positioned: .above, relativeTo: sg)
 
-        let hs = NSScrollView(frame: NSRect(x: gw, y: 0, width: w - gw, height: bodyH))
+        let hs = NSScrollView(frame: NSRect(x: gw, y: 0, width: w - gw, height: kbMidH))
         hs.autoresizingMask = [.minXMargin, .height]
         hs.hasVerticalScroller = true
         hs.drawsBackground = false
-        let hitView = MPHitList(frame: NSRect(x: 0, y: 0, width: w - gw, height: bodyH))
+        let hitView = MPHitList(frame: NSRect(x: 0, y: 0, width: w - gw, height: kbMidH))
         hitView.onPick = { [weak self] (i: Int) in
             guard let self, let rows = self.hitList?.rows, i < rows.count else { return }
             let idx = rows[i].index
@@ -1655,7 +1670,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         hitList = hitView
 
         // 答案区：右栏顶部，来源标签在它下面
-        let ansBox = NSView(frame: NSRect(x: gw, y: bodyH - 208, width: w - gw, height: 208))
+        let ansBox = NSView(frame: NSRect(x: gw, y: kbMidH - 208, width: w - gw, height: 208))
         ansBox.autoresizingMask = [.minXMargin, .minYMargin]
         ansBox.wantsLayer = true
         MPGlass.card(ansBox, radius: 20, fill: MPG.card)
@@ -1690,7 +1705,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         answerText = atv
         setAnswer("回答会出现在这里", big: true)
 
-        root.addSubview(sb)
+        nb.addSubview(sb)
         searchBox = sb
 
         // ── 导师模式：嵌 DeepTutor 的 Web UI ──
@@ -1863,38 +1878,30 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         FD.log("DEBUG 切页：seg=\(seg)")
         let knowing = seg == 0
         let filing = seg == 1
-        let searching = seg == 2
-        let tutoring = seg == 3
-        let todoing = seg == 4
+        // 豆包（办公模式）· 2026-12-16：检索并进知识库页后顶栏只有四页；检索视图的进出见 enterSearchView / kbSetView
+        let tutoring = seg == 2
+        let todoing = seg == 3
+        let searching = knowing && kbView == "search"
         notesBox?.isHidden = !knowing
         filingBox?.isHidden = !filing
-        searchBox?.isHidden = !searching
         tutorBox?.isHidden = !tutoring
         todoBox?.isHidden = !todoing
         (todoBox as? MPTodoPage)?.stop()
-        search?.isHidden = !searching          // 知识库页的搜索框在图谱栏里
+        search?.isHidden = !searching
         searchWell?.isHidden = !searching
-        relayoutButton?.isHidden = knowing
+        relayoutButton?.isHidden = knowing && !searching
         meta?.stringValue = ""
+        // 豆包（办公模式）· 2026-12-16：从检索视图切到别的页时，焦点别留在已经收起来的提问框里
+        if !knowing, kbView == "search" { panel?.makeFirstResponder(nil) }
         if todoing {
             (todoBox as? MPTodoPage)?.start()
         } else if tutoring {
             enterTutor()
         } else if filing {
             reloadFiling()
-        } else if searching {
-            loadNotesIndexIfNeeded()
-            if let v = askInput, v.string.isEmpty { v.string = search?.stringValue ?? "" }
-            askPlaceholder?.isHidden = !(askInput?.string.isEmpty ?? true)
-            DispatchQueue.main.async { [weak self] in
-                guard let self, let s = self.askInput else { return }
-                self.panel?.makeFirstResponder(s)
-            }
-            if (search?.stringValue ?? "").isEmpty { setAnswer("回答会出现在这里", big: true) }
-            runSearch()
         } else {
             refreshKnowledgePage()
-            searchGraph?.setHits([], anchors: [])
+            if kbView == "search" { enterSearchView() }
         }
         if knowing {
             startKnowledgeWatch()
@@ -1905,9 +1912,22 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         }
     }
 
+    /// 豆包（办公模式）· 2026-12-16：进检索视图 —— 原来「切到检索页」做的事，现在在知识库页里做
+    private func enterSearchView() {
+        loadNotesIndexIfNeeded()
+        if let v = askInput, v.string.isEmpty { v.string = search?.stringValue ?? "" }
+        askPlaceholder?.isHidden = !(askInput?.string.isEmpty ?? true)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let s = self.askInput else { return }
+            self.panel?.makeFirstResponder(s)
+        }
+        if (search?.stringValue ?? "").isEmpty { setAnswer("回答会出现在这里", big: true) }
+        runSearch()
+    }
+
     /// 检索页：算命中 → 填右栏 → 把光线落点交给左图
     @objc private func runSearch() {
-        guard let sg = searchGraph, modeControl?.selectedSegment == 2 else { return }
+        guard let sg = searchGraph, searchViewActive else { return }
         let q = search?.stringValue.trimmingCharacters(in: .whitespaces) ?? ""
         guard q.count >= 1 else {
             hitList?.rows = []
@@ -1948,7 +1968,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         }
         sg.setHits(rows.map { $0.index }, anchors: anchors)
         sg.needsDisplay = true
-        composeAnswer(q, rows)
+        if !suppressAnswer { composeAnswer(q, rows) }
     }
 
     /// 用命中的前几篇当场拼一段答案；模型不可用时诚实说明
@@ -2090,7 +2110,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
                 self.kbGraph?.resetAfterRebuild()
                 self.kbRenderAll()
                 self.relayoutCount()
-                if self.modeControl?.selectedSegment == 0 {
+                // 豆包（办公模式）· 2026-12-16：停在检索视图里时，库重读不该把人踢回知识图谱
+                if self.modeControl?.selectedSegment == 0, self.kbView != "search" {
                     let idx = MPIndex.shared
                     if let keepRel, let i = idx.notes.firstIndex(where: { $0.rel == keepRel }),
                        MPCustomerIndex.shared.hubOf[i] != nil {
@@ -2102,6 +2123,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
                     }
                 }
                 self.searchGraph?.needsDisplay = true
+                if self.searchViewActive { self.runSearch() }
                 FD.log("宫殿：\(reason)，已重读 \(MPIndex.shared.notes.count) 篇")
             }
         }
@@ -2122,7 +2144,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
                 self.relayoutCount()
                 self.searchGraph?.needsDisplay = true
                 // 库读完后，如果正停在检索页，把刚才空跑的查询重跑一次
-                if self.modeControl?.selectedSegment == 2 { self.runSearch() }
+                if self.searchViewActive { self.runSearch() }
                 FD.log("宫殿：笔记索引就绪（后台建）")
             }
         }
@@ -2132,7 +2154,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     /// 调试：改缩放并截图
     func debugZoom(_ z: CGFloat, to path: String) {
         open()
-        selectTab(2)
+        selectTab(0)
+        kbSetView("search")
         searchGraph?.setZoomForDebug(z)
         runSearch()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
@@ -2143,7 +2166,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     /// 调试：打开导师页并截图
     func debugTutor(_ query: String, to path: String) {
         open()
-        selectTab(3)
+        selectTab(2)
         DispatchQueue.main.asyncAfter(deadline: .now() + 7.0) { [weak self] in
             self?.snapshot(to: path)
         }
@@ -2193,7 +2216,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         open()
         // 豆包（办公模式）· 2026-12-16：5 = 待办页的看板模式（看真实宫殿里的看板 / 抽屉长什么样）
         if i == 5 {
-            selectTab(4)
+            selectTab(3)
             (todoBox as? MPTodoPage)?.setMode(1)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 self?.snapshot(to: path)
@@ -2202,7 +2225,9 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         }
         selectTab(i)
         FD.log("DEBUG 点击页签 \(i) → 实际 seg=\(modeControl?.selectedSegment ?? -1) searchBoxHidden=\(searchBox?.isHidden ?? true) notesBoxHidden=\(notesBox?.isHidden ?? true)")
-        if i == 2 {
+        if i == 0 {
+            // 知识库页里的检索视图
+            kbSetView("search")
             search?.stringValue = query
             askInput?.string = query
             askPlaceholder?.isHidden = true
@@ -2213,28 +2238,27 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         }
     }
 
-    /// 调试：打开→切到检索→执行查询→截图
+    /// 调试：打开 → 知识库页的检索视图 → 执行查询 → 截图
     func debugShotSearch(_ q: String, to path: String) {
         open()
-        modeControl?.setSelected(2)
-        notesBox?.isHidden = true
-        filingBox?.isHidden = true
-        searchBox?.isHidden = false
-        search?.isHidden = false
-        searchWell?.isHidden = false
+        selectTab(0)
+        kbSetView("search")
         search?.stringValue = q
+        askInput?.string = q
+        askPlaceholder?.isHidden = true
         loadNotesIndexIfNeeded()
         runSearch()
-        FD.log("DEBUG 检索页：seg=\(modeControl?.selectedSegment ?? -1) searchBoxHidden=\(searchBox?.isHidden ?? true) frame=\(searchBox?.frame.debugDescription ?? "nil") graphNotes=\(MPIndex.shared.notes.count)")
+        FD.log("DEBUG 检索视图：seg=\(modeControl?.selectedSegment ?? -1) kbView=\(kbView) searchBoxHidden=\(searchBox?.isHidden ?? true) graphNotes=\(MPIndex.shared.notes.count)")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
             self?.snapshot(to: path)
         }
     }
 
-    /// 直接打开到检索页，并把焦点放进搜索框
+    /// 直接打开到知识库页的检索视图，并把焦点放进提问框
     func openSearch(_ q: String = "") {
         open()
-        selectTab(2)
+        selectTab(0)
+        kbSetView("search")
         if !q.isEmpty {
             search?.stringValue = q
             askInput?.string = q
@@ -2254,7 +2278,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
 
     /// 自检用：切到待办页
     func selectTodos() {
-        selectTab(4)
+        selectTab(3)
     }
 
     /// 豆包（办公模式）· 2026-12-11：待办被自动清理后，待办页跟着重读
@@ -2267,6 +2291,84 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     /// 自检用：切到知识库页（走真实的切页路径）
     func selectNotes() {
         selectTab(0)
+    }
+
+    /// 豆包（办公模式）· 2026-12-16：检索并进知识库页的自检（只读；笔记来自 FILEDROP_VAULT 指的临时库）
+    /// 只看页签、视图进出、搜索框 / 提问框 / 来源列表 / 顶栏计数；不真的去问模型拼答案
+    func debugSelfTestSearchMerge(shot: String?) -> Bool {
+        var ok = 0, bad = 0
+        func check(_ c: Bool, _ what: String) {
+            if c { ok += 1; print("PASS  \(what)") } else { bad += 1; print("FAIL  \(what)") }
+        }
+        if panel == nil { build() }
+        check(modeControl?.debugItemCount == 4, "顶栏只剩四个页签（知识库 / 归位 / 导师 / 待办）")
+        check(searchBox?.superview === notesBox, "检索视图挂在知识库页里，不是单独一页")
+        check(kbViewTabs.count == 6 && kbViewTabs.last?.title == "检索", "知识库页的视图页签里有「检索」")
+
+        // 进检索视图
+        selectTab(0, animated: false)
+        kbSetView("search")
+        check(!(notesBox?.isHidden ?? true), "知识库页开着")
+        check(!(searchBox?.isHidden ?? true), "检索视图显示出来")
+        check(!(search?.isHidden ?? true) && !(searchWell?.isHidden ?? true), "顶栏搜索框只在检索视图里出现")
+        check(kbSideScroll?.isHidden == true && kbDrawerScroll?.isHidden == true && kbArea?.isHidden == true,
+              "检索视图里左栏 / 抽屉 / 知识图谱让位")
+        check(kbTabBar?.centerOn == 5, "「检索」页签是选中态")
+
+        // 等临时库读完
+        var tries = 0
+        while MPIndex.shared.notes.isEmpty && tries < 200 {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            tries += 1
+        }
+        check(!MPIndex.shared.notes.isEmpty, "临时库读进索引了（\(MPIndex.shared.notes.count) 篇）")
+
+        // 顶栏搜索框 → 提问框 → 来源列表
+        suppressAnswer = true
+        search?.stringValue = "射频"
+        searchChanged()
+        check(askInput?.string == "射频", "顶栏搜索框的内容同步到提问框")
+        check((hitList?.rows.count ?? 0) > 0, "来源列表有命中（\(hitList?.rows.count ?? 0) 条）")
+        check(meta?.stringValue.hasPrefix("依据") == true, "顶栏报依据篇数：\(meta?.stringValue ?? "")")
+
+        // 提问框 → 顶栏搜索框
+        askInput?.string = "低温起振"
+        askSubmit()
+        check(search?.stringValue == "低温起振", "提问框提交后同步回顶栏搜索框")
+        check((hitList?.rows.count ?? 0) > 0, "换一个问题也有命中（\(hitList?.rows.count ?? 0) 条）")
+
+        // 搜不到就是搜不到
+        askInput?.string = "量子纠缠"
+        askSubmit()
+        check((hitList?.rows.count ?? 0) == 0, "搜不到就是搜不到")
+        check(hitList?.emptyTitle == "库里没找到与这个问题相关的内容", "空状态文案没变")
+        suppressAnswer = false
+
+        // 回到知识图谱
+        kbSetView("graph")
+        check(searchBox?.isHidden == true, "离开检索视图后它收起来")
+        check(search?.isHidden == true && searchWell?.isHidden == true, "顶栏搜索框跟着收起")
+        check(kbArea?.isHidden == false && kbSideScroll?.isHidden == false && kbDrawerScroll?.isHidden == false,
+              "知识图谱 / 左栏 / 抽屉回来了")
+
+        // 换到别的页再回来
+        selectTab(1, animated: false)
+        check(notesBox?.isHidden == true, "切到归位页：知识库页整体收起")
+        selectTab(0, animated: false)
+        check(kbView == "graph" && searchBox?.isHidden == true, "切回知识库页：还在原来的视图")
+
+        // 入口：菜单 / 停靠栏 / 剪藏气泡的「检索知识库」
+        suppressAnswer = true
+        openSearch("天线")
+        check(kbView == "search" && (modeControl?.selectedSegment ?? -1) == 0, "「检索知识库」入口落到知识库页的检索视图")
+        check(askInput?.string == "天线", "入口带过来的问题进了提问框")
+        check((hitList?.rows.count ?? 0) > 0, "入口带过来的问题有命中（\(hitList?.rows.count ?? 0) 条）")
+        suppressAnswer = false
+
+        if let shot { snapshot(to: shot) }
+        close()
+        print("检索并入知识库页自检：\(ok) 项通过，\(bad) 项失败")
+        return bad == 0
     }
 
     private func reloadFiling() {
@@ -2359,7 +2461,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
 
     @objc private func searchChanged() {
         let q = search?.stringValue ?? ""
-        if modeControl?.selectedSegment == 2 {
+        if searchViewActive {
             askInput?.string = q
             askPlaceholder?.isHidden = true
             runSearch()
@@ -2493,6 +2595,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let tabH: CGFloat = 38, statusH: CGFloat = 26, sideW: CGFloat = 212, drawerW: CGFloat = 348
         let midH = bodyH - tabH - statusH
         let cw = w - sideW - drawerW
+        kbMidH = midH
+        kbStatusH = statusH
 
         // 页签栏
         let tabBar = MPTabBar(frame: NSRect(x: 0, y: bodyH - tabH, width: w, height: tabH))
@@ -2503,7 +2607,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
             let b = ehButton(t, action: #selector(kbSideTabTapped(_:)), tag: i)
             tabBar.addSubview(b); tabBar.left.append(b); kbSideTabs.append(b)
         }
-        for (i, t) in ["总览", "知识图谱", "待办 0", "时间线", "标签 0"].enumerated() {
+        for (i, t) in ["总览", "知识图谱", "待办 0", "时间线", "标签 0", "检索"].enumerated() {
             let b = ehButton(t, action: #selector(kbViewTabTapped(_:)), tag: i)
             tabBar.addSubview(b); tabBar.center.append(b); kbViewTabs.append(b)
         }
@@ -2663,10 +2767,19 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
 
     private func kbApplyView() {
         let graph = kbView == "graph"
-        kbArea?.isHidden = !graph
-        kbListScroll?.isHidden = graph || kbView == "universe"
-        kbUniverse?.isHidden = kbView != "universe"
+        // 豆包（办公模式）· 2026-12-16：检索视图占满中间（左右两栏让位）；顶栏搜索框只在检索视图里出现
+        let searching = kbView == "search"
+        let knowing = (modeControl?.selectedSegment ?? 0) == 0
+        kbArea?.isHidden = searching || !graph
+        kbListScroll?.isHidden = searching || graph || kbView == "universe"
+        kbUniverse?.isHidden = searching || kbView != "universe"
         kbUniverse?.selectedHub = customerHub
+        kbSideScroll?.isHidden = searching
+        kbDrawerScroll?.isHidden = searching
+        searchBox?.isHidden = !searching
+        search?.isHidden = !(knowing && searching)
+        searchWell?.isHidden = !(knowing && searching)
+        relayoutButton?.isHidden = knowing && !searching
         if graph { kbGraph?.needsDisplay = true }
     }
 
@@ -2889,8 +3002,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
             ehStyle(b, on: (i == 0) == (kbSideMode == "cust"))
         }
         let tagCount = FDTags.allTags().filter { $0.n > 0 }.count
-        let viewTitles = ["总览", "知识图谱", "待办 \(todos)", "时间线", "标签 \(tagCount)"]
-        let cur = ["overview", "graph", "todos", "timeline", "tags"].firstIndex(of: kbView) ?? -1
+        let viewTitles = ["总览", "知识图谱", "待办 \(todos)", "时间线", "标签 \(tagCount)", "检索"]
+        let cur = ["overview", "graph", "todos", "timeline", "tags", "search"].firstIndex(of: kbView) ?? -1
         for (i, b) in kbViewTabs.enumerated() where i < viewTitles.count {
             b.title = viewTitles[i]
             ehStyle(b, on: i == cur)
@@ -3327,6 +3440,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     }
 
     private func kbSetView(_ v: String) {
+        let was = kbView
         kbView = v
         kbStopDemo()
         kbApplyView()
@@ -3334,6 +3448,13 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         kbRenderList()
         kbRenderDrawer()
         kbRenderTabs()
+        // 豆包（办公模式）· 2026-12-16：进 / 出检索视图
+        if v == "search" {
+            enterSearchView()
+        } else if was == "search" {
+            meta?.stringValue = ""
+            panel?.makeFirstResponder(nil)      // 焦点别留在已经收起来的提问框里
+        }
     }
 
     @objc private func kbSideTabTapped(_ sender: NSButton) {
@@ -3347,7 +3468,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     }
 
     @objc private func kbViewTabTapped(_ sender: NSButton) {
-        let views = ["overview", "graph", "todos", "timeline", "tags"]
+        let views = ["overview", "graph", "todos", "timeline", "tags", "search"]
         guard sender.tag < views.count else { return }
         kbSetView(views[sender.tag])
     }

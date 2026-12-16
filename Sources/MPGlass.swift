@@ -324,6 +324,8 @@ final class MPModeTabs: NSView, MPDawnTickable {
     private let labels: [String]
     var onChange: ((Int) -> Void)?
     private(set) var selectedSegment = 0
+    /// 自检用：一共几个页签
+    var debugItemCount: Int { labels.count }
     private var hovered: Int?
     /// 豆包（办公模式）· 2026-12-16：玻璃皮肤下的选中滑块换成液态玻璃胶囊
     /// （点到另一项时像一滴水一样被拉长、流过去再轻轻回弹；见 MPMotion.swift）

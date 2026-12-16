@@ -854,7 +854,7 @@ enum MPGlassLensSelfTest {
         title.textColor = MPG.text
         title.frame = NSRect(x: 86, y: 16, width: 100, height: 20)
         top.addSubview(title)
-        let tabs = MPModeTabs(labels: ["知识库", "归位", "检索", "导师", "待办"])
+        let tabs = MPModeTabs(labels: ["知识库", "归位", "导师", "待办"])
         tabs.frame = NSRect(x: 186, y: 10, width: tabs.frame.width, height: 32)
         tabs.setSelected(1, animated: false)
         top.addSubview(tabs)

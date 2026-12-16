@@ -1029,8 +1029,8 @@ enum MPDawnSelfTest {
         FDConclusionPanel.shared.debugBuild()
         let board = MPTodoBoard(frame: NSRect(x: 0, y: 0, width: 1320, height: 680))
         board.reload(open: FDIdle.scanClips())
-        // 五个页签都过一遍
-        for tab in 0...4 {
+        // 四个页签都过一遍
+        for tab in 0...3 {
             MindPalace.shared.selectTab(tab, animated: false)
             pump(0.25)
         }
@@ -1040,11 +1040,11 @@ enum MPDawnSelfTest {
             pump(0.7)
             check(MindPalace.shared.isOpen, "换成「\(MPSkin.active.name)」之后宫殿还开着")
             check(MPDawn.on == (id == MPSTemplate.dawn.id), "套件跟着模板走：\(MPSkin.active.name)")
-            for tab in 0...4 {
+            for tab in 0...3 {
                 MindPalace.shared.selectTab(tab, animated: false)
                 pump(0.15)
             }
-            check(MindPalace.shared.isOpen, "换肤后五个页签都能切")
+            check(MindPalace.shared.isOpen, "换肤后四个页签都能切")
         }
         MindPalace.shared.close()
         pump(0.2)

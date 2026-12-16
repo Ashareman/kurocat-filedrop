@@ -462,6 +462,25 @@ if CommandLine.arguments.contains("--skin-switch-test") {
     requireSandbox(["FILEDROP_VAULT", "FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--skin-switch-test")
     exit(MPDawnSelfTest.runSkinSwitch() ? 0 : 1)
 }
+// 豆包（办公模式）· 2026-12-16：检索并进知识库页的自检（临时知识库 + 临时状态目录，不动真实数据；不真的问模型）
+//   FILEDROP_VAULT=<临时库> FILEDROP_STATE=<临时状态> KUROCAT_LARK_STATE=<临时状态>/lark.json \
+//   KuroCat --search-merge-test [截图路径]
+if CommandLine.arguments.contains("--search-merge-test") {
+    requireSandbox(["FILEDROP_VAULT", "FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--search-merge-test")
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let ai = CommandLine.arguments.firstIndex(of: "--search-merge-test")!
+    let shot = (ai + 1 < CommandLine.arguments.count && !CommandLine.arguments[ai + 1].hasPrefix("--"))
+        ? CommandLine.arguments[ai + 1] : nil
+    // 临时库里放三篇笔记
+    let vault = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FILEDROP_VAULT"] ?? "")
+    let dir = vault.appendingPathComponent("笔记")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try? "# 射频天线调试\n\n射频 天线 调试记录：驻波比 1.2。\n".write(to: dir.appendingPathComponent("射频-天线调试.md"), atomically: true, encoding: .utf8)
+    try? "# SX126 低温起振\n\n低温起振失败的排查步骤。\n".write(to: dir.appendingPathComponent("SX126-低温起振.md"), atomically: true, encoding: .utf8)
+    try? "# CE 认证资料\n\nCE 认证要准备的文件清单。\n".write(to: dir.appendingPathComponent("CE认证资料.md"), atomically: true, encoding: .utf8)
+    exit(MindPalace.shared.debugSelfTestSearchMerge(shot: shot) ? 0 : 1)
+}
 // 豆包（办公模式）· 2026-12-15：图片预览自检（读临时状态里的待办流程 / 线索 / 完成记录；只往截图前缀所在的临时目录写图）
 //   FILEDROP_STATE=<临时状态> KuroCat --image-preview-test <截图前缀>
 if let idx = CommandLine.arguments.firstIndex(of: "--image-preview-test") {
