@@ -41,8 +41,8 @@ one keyperson -- --keyperson-test
 one larkinbox -- --lark-inbox-test
 one larkclues -- --lark-clues-test
 one filing    "FILEDROP_ARCHIVE_FILE=@D/state/archive.jsonl" "FILEDROP_ALIAS_FILE=@D/state/alias.json" -- --filing-test
-# 豆包（办公模式）· 2026-12-16：档案室自检 —— 目录信息 / 归位统计 / 真实目录解析 / 滑动 · 进入 · 返回 · 拖放目标 / 离屏渲染
-one archiveroom "FILEDROP_LAYOUT_ROOT=@D/vault" "FILEDROP_ARCHIVE_FILE=@D/state/archive.jsonl" -- --archive-room-test "@D/shots"
+# 豆包（办公模式）· 2026-12-16：归位页目录浏览器自检 —— 目录信息 / 归位统计 / 真实目录解析 / 点选 · 进入 · 返回 · 筛选 · 排序 · 搜索 · 拖放目标 / 离屏渲染
+one filingbrowser "FILEDROP_LAYOUT_ROOT=@D/vault" "FILEDROP_ARCHIVE_FILE=@D/state/archive.jsonl" -- --filing-browser-test "@D/shots"
 one skills    "FILEDROP_SKILLS=@D/state/skills.json" -- --skills-test
 one watch     -- --watch-test
 # 豆包（办公模式）· 2026-12-14：思维宫殿窗口自检（不碰状态）

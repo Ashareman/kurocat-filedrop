@@ -342,6 +342,8 @@ final class MPFilingList: NSView {
     /// 豆包（办公模式）· 2026-12-11：右键「看判断链条」
     var onChain: ((FDArchiveRecord) -> Void)?
 
+    /// 豆包（办公模式）· 2026-12-16：现在是不是带着筛选（目录 / 来源）在看
+    var filtered = false { didSet { if oldValue != filtered { build() } } }
     private var rows: [MPFilingRow] = []
     /// 豆包（办公模式）· 2026-12-11：多一行判断链条，行高 62 → 86
     private let rowH: CGFloat = 86
@@ -354,8 +356,10 @@ final class MPFilingList: NSView {
         subviews.filter { $0 is NSTextField }.forEach { $0.removeFromSuperview() }
         rows = []
         if records.isEmpty {
-            // 豆包（办公模式）· 2026-12-16：左边的目录星系换成了档案室，提示跟着改
-            let t = NSTextField(labelWithString: "还没有归位记录。\n拖文件到猫身上，这里就会出现流水；\n判错了，拖到左边的档案盒 / 子目录卡上即可改判。")
+            // 豆包（办公模式）· 2026-12-16：左边换成了目录浏览器，提示跟着改；带筛选时说的是筛选
+            let t = NSTextField(labelWithString: filtered
+                ? "这个筛选下没有归位记录。\n点上面的「显示全部」看所有记录。"
+                : "还没有归位记录。\n拖文件到猫身上，这里就会出现流水；\n判错了，拖到左边的目录或卡片上即可改判。")
             t.font = NSFont.systemFont(ofSize: 12)
             t.textColor = MPG.text3
             t.frame = NSRect(x: 18, y: 22, width: max(bounds.width - 36, 200), height: 76)
@@ -404,6 +408,77 @@ final class MPFilingList: NSView {
 private final class DragSource: NSObject, NSDraggingSource {
     func draggingSession(_ session: NSDraggingSession,
                          sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+}
+
+// MARK: - 流水筛选条（豆包（办公模式）· 2026-12-16）
+
+/// 归位流水顶上的筛选条：现在只看哪个目录、哪种来源；带筛选时给一个「显示全部」
+final class MPFilingFilterBar: NSView {
+    var onClear: (() -> Void)?
+    private var text = "全部目录"
+    private var filtered = false
+    private var hoverClear = false
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    private func clearRect() -> NSRect {
+        NSRect(x: bounds.maxX - 10 - 68, y: (bounds.height - 22) / 2, width: 68, height: 22)
+    }
+
+    func update(label: String?, source: String?, count: Int, total: Int) {
+        filtered = label != nil || source != nil
+        var parts = [label.map { "只看「\($0.replacingOccurrences(of: "/", with: " › "))」" } ?? "全部目录"]
+        if let s = source { parts.append("来源「\(s)」") }
+        parts.append("\(count) 条" + (filtered && count != total ? "（共 \(total) 条）" : ""))
+        text = parts.joined(separator: " · ")
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        drawText(text, 14, bounds.midY - 8, bounds.width - 14 - 84, MPG.font(11.5, filtered ? .medium : .regular),
+                 filtered ? MPG.text : MPG.text2)
+        guard filtered else { return }
+        let r = clearRect()
+        let p = NSBezierPath(roundedRect: r, xRadius: MPDawn.on ? 7 : 11, yRadius: MPDawn.on ? 7 : 11)
+        (hoverClear ? MPG.buttonFillHi : MPG.buttonFill).setFill()
+        p.fill()
+        MPG.buttonStroke.setStroke()
+        p.lineWidth = 1
+        p.stroke()
+        drawText("显示全部", r.minX, r.midY - 7.5, r.width, MPG.font(11, .medium), MPG.text, align: .center)
+    }
+
+    private func drawText(_ s: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ font: NSFont, _ color: NSColor,
+                          align: NSTextAlignment = .left) {
+        let ps = NSMutableParagraphStyle()
+        ps.alignment = align
+        ps.lineBreakMode = .byTruncatingTail
+        NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: ps])
+            .draw(in: NSRect(x: x, y: y, width: max(w, 1), height: 16))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let h = filtered && clearRect().contains(convert(event.locationInWindow, from: nil))
+        if h != hoverClear { hoverClear = h; needsDisplay = true }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hoverClear { hoverClear = false; needsDisplay = true }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard filtered, clearRect().contains(convert(event.locationInWindow, from: nil)) else { return }
+        onClear?()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for t in trackingAreas { removeTrackingArea(t) }
+        addTrackingArea(NSTrackingArea(rect: bounds,
+                                       options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
 }
 
 final class MPFilingRow: NSView {
