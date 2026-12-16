@@ -31,6 +31,8 @@ final class MPTapButton: NSButton, MPDawnOwnHover {
         self.action = #selector(fire)
         applyTitle()
         applyFill()
+        // 豆包（办公模式）· 2026-12-16：液态皮肤视觉升级 —— 按钮也是一小块玻璃（边缘透镜 + 高光 + 指针光）
+        MPGlass.lens(self, .pill)
     }
 
     /// 改标题（同时更新深色字）
@@ -190,6 +192,9 @@ final class MPTodoRow: NSView {
         layer?.shadowOpacity = MPDawn.on ? 0 : 0.07
         layer?.shadowOffset = NSSize(width: 0, height: -3)
         layer?.shadowRadius = 8
+        // 豆包（办公模式）· 2026-12-16：液态皮肤视觉升级 —— 行本身是一块玻璃（边缘透镜 + 高光）。
+        // 聚光由本行自己的 spotView 负责，所以这层不跟指针。
+        MPGlass.lens(self, .row, radius: 12, pointer: false)
 
         box.target = self
         box.action = #selector(tapDone)

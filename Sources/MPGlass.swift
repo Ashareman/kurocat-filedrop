@@ -126,6 +126,22 @@ enum MPGlass {
         } else {
             l.shadowOpacity = 0
         }
+        // 豆包（办公模式）· 2026-12-16：液态皮肤视觉升级 —— 玻璃面盖一层边缘透镜 + 高光（见 MPGlassLens.swift）。
+        // 不透明的面（浮窗 / 设置这类要求不透明的）不盖；DawnUI 套件在 lens() 里自己跳过。
+        if fill.alphaComponent < 0.95 { lens(v, .card, radius: radius) }
+    }
+
+    /// 给玻璃面盖一层透镜 + 高光（不拦鼠标）。已经盖过 / DawnUI 套件下一律不盖。
+    @discardableResult
+    static func lens(_ v: NSView, _ kind: MPGlassLens.Kind, radius: CGFloat? = nil,
+                     pointer: Bool = true) -> MPGlassLensView? {
+        guard !MPDawn.on else { return nil }
+        guard !v.subviews.contains(where: { $0 is MPGlassLensView }) else { return nil }
+        let l = MPGlassLensView(kind: kind, radius: radius, pointer: pointer)
+        l.frame = v.bounds
+        l.autoresizingMask = [.width, .height]
+        v.addSubview(l, positioned: .below, relativeTo: v.subviews.first)
+        return l
     }
 
     /// 胶囊按钮（GlassButton：rounded-full + bg-white/60 + border-black/10 + 深色字）
@@ -145,6 +161,8 @@ enum MPGlass {
         b.layer?.shadowRadius = 6
         let f = MPG.font(12.5, .medium)
         b.attributedTitle = NSAttributedString(string: b.title, attributes: [.font: f, .foregroundColor: MPG.text])
+        // 豆包（办公模式）· 2026-12-16：液态皮肤下按钮也是一小块玻璃（边缘折弯 + 指针光 + 按下凝胶回弹）
+        lens(b, .pill, radius: h / 2)
     }
 
     /// 主按钮：靛蓝胶囊 + 白字（提问 / 启动这类主动作）
@@ -180,7 +198,6 @@ final class MPGlassBackdrop: NSView {
         layer?.cornerRadius = Self.radius
         layer?.masksToBounds = true
 
-        let tp = MPSkin.active
         if MPDawn.on {
             // 豆包（办公模式）· 2026-12-15：DawnUI 的底板是一块近黑的实心砖 —— 不做折射也不做模糊
             let plate = NSView(frame: bounds)
@@ -189,29 +206,12 @@ final class MPGlassBackdrop: NSView {
             plate.autoresizingMask = [.width, .height]
             super.addSubview(plate)
         } else {
-            let glass: NSView
-            if #available(macOS 26.0, *) {
-                let g = NSGlassEffectView(frame: bounds)
-                g.style = .regular
-                g.cornerRadius = Self.radius
-                g.tintColor = tp.glassTint
-                glass = g
-            } else {
-                let v = NSVisualEffectView(frame: bounds)
-                v.material = tp.backdropMaterial
-                v.blendingMode = .behindWindow
-                v.state = .active
-                glass = v
-            }
-            glass.autoresizingMask = [.width, .height]
-            super.addSubview(glass)
-
-            // 乳白：玻璃本身偏透，叠一层白才有 LiquidGlass-Vue 那种「白底 62%」的观感
-            let milk = NSView(frame: bounds)
-            milk.wantsLayer = true
-            milk.layer?.backgroundColor = tp.backdropTint.cgColor
-            milk.autoresizingMask = [.width, .height]
-            super.addSubview(milk)
+            // 豆包（办公模式）· 2026-12-16：液态皮肤视觉升级 —— 底板从「系统玻璃 + 乳白」换成一整层彩色极光。
+            // 参考项目里那张卡就放在 linear-gradient(120deg, #95c9ff 30%, #f2ace2 50%, #ffe29d 70%) 上，
+            // 玻璃把背后的颜色折弯才有看头；极光同时也是透镜取样的数据源（见 MPGlassLens.swift）。
+            let aurora = MPAuroraView(frame: bounds)
+            aurora.autoresizingMask = [.width, .height]
+            super.addSubview(aurora)
         }
 
         content.frame = bounds
@@ -229,6 +229,17 @@ final class MPGlassBackdrop: NSView {
         let rim = MPGlassRimView(frame: bounds)
         rim.autoresizingMask = [.width, .height]
         super.addSubview(rim)
+    }
+}
+
+/// 窗口里那层彩色极光底：把 1320×820 的设计稿按窗口大小铺开（只在第一次画）
+final class MPAuroraView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.interpolationQuality = .high
+        ctx.draw(MPAurora.shared(dark: MPSkin.active.isDark).cg, in: bounds)
     }
 }
 
@@ -257,11 +268,24 @@ final class MPGlassRimView: NSView {
         NSGradient(colors: MPG.iri.map { $0.withAlphaComponent(0.9) })?.draw(in: bounds, angle: 35)
         NSGraphicsContext.restoreGraphicsState()
 
-        // 内侧白线 + 极淡的外圈投影，把玻璃「抬」起来
+        // 内侧白线，把玻璃「抬」起来
         let white = NSBezierPath(roundedRect: bounds.insetBy(dx: 2.25, dy: 2.25), xRadius: R - 2.25, yRadius: R - 2.25)
         MPG.rimInner.setStroke()
         white.lineWidth = 1
         white.stroke()
+
+        // 豆包（办公模式）· 2026-12-16：液态皮肤视觉升级 —— 窗口自己也按「左上来光」走：
+        // 左上沿一道高光、右下沿一根极细的暗线，和卡片 / 按钮的玻璃边是同一套画法
+        let dark = MPSkin.active.isDark
+        let w1 = NSColor(white: 1, alpha: 1)
+        let tl = NSPoint(x: bounds.minX, y: bounds.maxY), br = NSPoint(x: bounds.maxX, y: bounds.minY)
+        MPGlassLens.strokeRing(bounds, R, 1.3,
+                               colors: dark ? [w1.withAlphaComponent(0.55), w1.withAlphaComponent(0.12), w1.withAlphaComponent(0.0)]
+                                            : [w1.withAlphaComponent(0.95), w1.withAlphaComponent(0.30), w1.withAlphaComponent(0.0)],
+                               from: tl, to: br)
+        MPGlassLens.strokeRing(bounds, R, 1.0,
+                               colors: [NSColor(white: 0, alpha: 0), NSColor(white: 0, alpha: dark ? 0.35 : 0.14)],
+                               from: tl, to: br)
     }
 }
 
@@ -345,6 +369,8 @@ final class MPModeTabs: NSView, MPDawnTickable {
             cap.autoresizingMask = [.width, .height]
             addSubview(cap)
             capsule = cap
+            // 豆包（办公模式）· 2026-12-16：液态皮肤视觉升级 —— 槽本身也是一块玻璃（边缘透镜 + 高光）
+            MPGlass.lens(self, .well, radius: height / 2)
         }
         text.frame = bounds
         text.autoresizingMask = [.width, .height]
@@ -452,6 +478,8 @@ final class MPGlassWell: NSView {
         layer?.cornerRadius = radius ?? (MPDawn.on ? 8 : frame.height / 2)
         layer?.borderWidth = 1
         layer?.borderColor = MPDawn.on ? MPDawn.ln2.cgColor : MPG.buttonStroke.cgColor
+        // 豆包（办公模式）· 2026-12-16：液态皮肤视觉升级 —— 输入槽也盖上玻璃边
+        MPGlass.lens(self, .well, radius: radius)
     }
 
     required init?(coder: NSCoder) { fatalError("MPGlassWell 不支持 xib") }

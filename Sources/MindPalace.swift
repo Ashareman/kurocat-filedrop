@@ -2126,6 +2126,15 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
 
     func debugTab(_ i: Int, query: String, to path: String) {
         open()
+        // 豆包（办公模式）· 2026-12-16：5 = 待办页的看板模式（看真实宫殿里的看板 / 抽屉长什么样）
+        if i == 5 {
+            selectTab(4)
+            (todoBox as? MPTodoPage)?.setMode(1)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                self?.snapshot(to: path)
+            }
+            return
+        }
         selectTab(i)
         FD.log("DEBUG 点击页签 \(i) → 实际 seg=\(modeControl?.selectedSegment ?? -1) searchBoxHidden=\(searchBox?.isHidden ?? true) notesBoxHidden=\(notesBox?.isHidden ?? true)")
         if i == 2 {

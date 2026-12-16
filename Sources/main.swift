@@ -445,6 +445,16 @@ if let idx = CommandLine.arguments.firstIndex(of: "--dawn-test") {
     }
     exit(MPDawnSelfTest.run(prefix: CommandLine.arguments[idx + 1]) ? 0 : 1)
 }
+// 豆包（办公模式）· 2026-12-16：液态玻璃材质自检（只在本进程里搭离屏场景，不显示窗口、不碰任何状态）
+//   KuroCat --glass-test <截图前缀>
+if let idx = CommandLine.arguments.firstIndex(of: "--glass-test") {
+    guard idx + 1 < CommandLine.arguments.count, !CommandLine.arguments[idx + 1].hasPrefix("--") else {
+        FileHandle.standardError.write(Data("拒绝运行 --glass-test：后面要跟截图前缀（临时目录里的路径）。\n".utf8))
+        exit(2)
+    }
+    _ = NSApplication.shared
+    exit(MPGlassLensSelfTest.run(prefix: CommandLine.arguments[idx + 1]) ? 0 : 1)
+}
 // 豆包（办公模式）· 2026-12-15：运行时换肤自检（临时知识库 + 临时状态目录，不动真实数据）
 //   FILEDROP_VAULT=<临时库> FILEDROP_STATE=<临时状态> KUROCAT_LARK_STATE=<临时状态>/lark.json \
 //   KuroCat --skin-switch-test
@@ -2007,4 +2017,6 @@ let delegate = AppDelegate()
 app.delegate = delegate
 // 豆包（办公模式）· 2026-12-15：DawnUI 套件下所有扁平按钮都有按下回弹与悬停变色
 MPDawnPress.shared.install()
+// 豆包（办公模式）· 2026-12-16：液态玻璃皮肤下所有扁平按钮都有按下凝胶回弹与悬停提亮
+MPGlassPress.shared.install()
 app.run()

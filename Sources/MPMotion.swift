@@ -106,13 +106,35 @@ final class MPLiquidCapsuleView: NSView, MPDawnTickable {
 
         NSGraphicsContext.saveGraphicsState()
         path.addClip()
-        // 虹彩边：整条铺一层虹彩，再往里 1pt 盖上胶囊本色
-        NSGradient(colors: MPG.iri.map { $0.withAlphaComponent(0.85) })?.draw(in: r, angle: 35)
+        // 豆包（办公模式）· 2026-12-16：液态皮肤视觉升级 —— 胶囊体是一滴放大的水：
+        // 整颗都把背后的极光往中心折弯、颜色放大 1.5 倍，再盖一层 tint（中间白、边上透出颜色）。
+        // 运动中每帧重取样（56×24pt @2x，约 0.1ms）；不在宫殿里（找不到极光底板）时退回原来的白胶囊。
+        let dark = MPSkin.active.isDark
+        var spec = MPLens.Spec()
+        spec.band = r.height / 2
+        spec.strength = 16
+        spec.tint = dark ? 0.16 : 0.55
+        spec.alpha = 0.96
+        if let img = MPGlassLens.image(for: self, rect: r, radius: rad, spec: spec) {
+            NSImage(cgImage: img, size: r.size).draw(in: r, from: .zero, operation: .sourceOver, fraction: 1,
+                                                      respectFlipped: true,
+                                                      hints: [.interpolation: NSImageInterpolation.high])
+        } else {
+            MPG.pill.setFill()
+            path.fill()
+        }
+        // 虹彩边：只留最外 1pt 的一圈（裁成「水滴 − 内缩 1pt 的水滴」的环再铺）
+        NSGraphicsContext.saveGraphicsState()
         let inner = MPLiquidCapsuleView.path(r.insetBy(dx: 1, dy: 1), neck: max(0, neck - 0.7), waist: w)
-        MPG.pill.setFill()
-        inner.fill()
+        let ring = NSBezierPath()
+        ring.append(path)
+        ring.append(inner)
+        ring.windingRule = .evenOdd
+        ring.addClip()
+        NSGradient(colors: MPG.iri.map { $0.withAlphaComponent(0.85) })?.draw(in: r, angle: 35)
+        NSGraphicsContext.restoreGraphicsState()
         // 上半部一层高光：水滴的鼓面
-        NSGradient(colors: [NSColor(white: 1, alpha: 0.5), NSColor(white: 1, alpha: 0)])?
+        NSGradient(colors: [NSColor(white: 1, alpha: dark ? 0.28 : 0.5), NSColor(white: 1, alpha: 0)])?
             .draw(in: NSRect(x: r.minX, y: r.midY, width: r.width, height: r.height / 2), angle: -90)
         NSGraphicsContext.restoreGraphicsState()
     }

@@ -185,6 +185,8 @@ final class MPBoardCard: NSView {
     let spot = MPSpotState()
     /// 豆包（办公模式）· 2026-12-16：边缘流光（Border Beam）
     private let beam = MPBeam(color: MPG.accent)
+    /// 豆包（办公模式）· 2026-12-16：液态玻璃边缘的透镜缓存
+    private let lens = MPGlassLensCache()
     var debugSpot: MPSpotState { spot }
     var debugBeam: MPBeam { beam }
     private(set) var selected = false
@@ -227,6 +229,8 @@ final class MPBoardCard: NSView {
         wantsLayer = true
         spot.onChange = { [weak self] in self?.needsDisplay = true }
         if let l = layer { beam.attach(to: l) }
+        // 豆包（办公模式）· 2026-12-16：液态皮肤视觉升级 —— 卡片的边缘是一圈清玻璃斜面（位置变了才重新取样）
+        lens.host = self
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -378,6 +382,10 @@ final class MPBoardCard: NSView {
                 path.lineWidth = 1
             }
             path.stroke()
+            // 豆包（办公模式）· 2026-12-16：液态皮肤视觉升级 —— 边缘一圈清玻璃斜面 + 左上高光 + 右下暗线
+            MPGlassLens.draw(in: bounds, radius: 12, of: self, kind: .card,
+                             image: lens.image(for: self, rect: bounds, radius: 12, kind: .card),
+                             dark: MPSkin.active.isDark)
         }
 
         // 豆包（办公模式）· 2026-12-16：聚光 —— 面上的一团柔光 + 被照亮的那段边（画在正文下面）
@@ -503,6 +511,8 @@ final class MPBoardColumn: NSView {
     private let scroll = NSScrollView()
     private let doc = MPFlipped()
     private var cards: [MPBoardCard] = []
+    /// 豆包（办公模式）· 2026-12-16：液态玻璃边缘的透镜缓存
+    private let lens = MPGlassLensCache()
 
     /// 豆包（办公模式）· 2026-12-14：在列的空白处按下（看板用它开始框选）
     var onBlankPress: ((NSEvent) -> Void)?
@@ -538,6 +548,7 @@ final class MPBoardColumn: NSView {
         scroll.documentView = doc
         doc.onMouseDown = { [weak self] ev in self?.onBlankPress?(ev) }
         addSubview(scroll)
+        lens.host = self
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -628,6 +639,13 @@ final class MPBoardColumn: NSView {
         (isDropTarget ? MPG.accent.withAlphaComponent(0.65) : MPG.hair).setStroke()
         r.lineWidth = isDropTarget ? 1.5 : 1
         r.stroke()
+        // 豆包（办公模式）· 2026-12-16：液态皮肤视觉升级 —— 列的边缘是一圈更宽的清玻璃斜面，
+        // 斜带从底板穿过去时会被折弯
+        if !MPDawn.on {
+            MPGlassLens.draw(in: bounds, radius: rr, of: self, kind: .column,
+                             image: lens.image(for: self, rect: bounds, radius: rr, kind: .column),
+                             dark: MPSkin.active.isDark)
+        }
     }
 }
 

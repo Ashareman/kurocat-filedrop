@@ -86,7 +86,9 @@ extension MPSTemplate {
         id: "glass-light", name: "液态玻璃 · 浅色", isDark: false,
         text: hex(0x11, 0x18, 0x27), text2: hex(0x4b, 0x55, 0x63),
         text3: hex(0x8b, 0x94, 0xa3), dim: hex(0xb6, 0xbd, 0xc8),
-        card: NSColor(white: 1, alpha: 0.62), cardHi: NSColor(white: 1, alpha: 0.86),
+        // 豆包（办公模式）· 2026-12-16：底板从乳白换成彩色极光后，卡片 / 按钮的白度各提一档，
+        // 免得在彩色底上发灰（参考项目里浅色页的玻璃是 85% 白）
+        card: NSColor(white: 1, alpha: 0.72), cardHi: NSColor(white: 1, alpha: 0.88),
         pill: NSColor(white: 1, alpha: 0.94), well: NSColor(white: 0, alpha: 0.05),
         hair: NSColor(white: 1, alpha: 0.85), line: NSColor(white: 0, alpha: 0.08),
         line2: NSColor(white: 0, alpha: 0.15),
@@ -95,8 +97,8 @@ extension MPSTemplate {
         red: hex(0xdc, 0x4c, 0x3e), violet: hex(0x7c, 0x5c, 0xf0),
         iri: [hex(0x7f, 0xe3, 0xff), hex(0xa9, 0xa0, 0xff), hex(0xff, 0xc5, 0x8a)],
         rSmall: 9, rCard: 16, rBig: 24,
-        buttonFill: NSColor(white: 1, alpha: 0.60), buttonFillHi: NSColor(white: 1, alpha: 0.90),
-        buttonStroke: NSColor(white: 0, alpha: 0.10), inputFill: NSColor(white: 1, alpha: 0.60),
+        buttonFill: NSColor(white: 1, alpha: 0.68), buttonFillHi: NSColor(white: 1, alpha: 0.92),
+        buttonStroke: NSColor(white: 0, alpha: 0.10), inputFill: NSColor(white: 1, alpha: 0.68),
         bar: NSColor(white: 1, alpha: 0.40), field: NSColor(white: 1, alpha: 0.80),
         rimInner: NSColor(white: 1, alpha: 0.75), rowHover: NSColor(white: 0, alpha: 0.05),
         shadow: 0.10,

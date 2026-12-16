@@ -58,6 +58,8 @@ one imagepreview -- --image-preview-test "@D/shots/preview"
 one motion    -- --motion-test "@D/shots/motion"
 # 同一套动效在 DawnUI 皮肤下再跑一遍（--skin 只在本进程里生效）
 one motiondawn -- --skin dawn --motion-test "@D/shots/motion"
+# 豆包（办公模式）· 2026-12-16：液态玻璃材质自检 —— 极光底 / 边缘透镜 / 高光 / 按下凝胶回弹（只搭离屏场景，不碰状态）
+one glass     -- --glass-test "@D/shots/glass"
 
 B1="$(snap)"
 if [ "$B0" = "$B1" ]; then
