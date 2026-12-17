@@ -194,6 +194,73 @@ final class MPBoardCard: NSView {
     var multiSelected = false { didSet { if multiSelected != oldValue { needsDisplay = true } } }
     /// 豆包（办公模式）· 2026-12-14：这张卡上的关键角色（「👤 名字」）
     var personText: String?
+    /// 豆包（办公模式）· 2026-12-17：卡上的标签（客户 / 项目 / 型号 / feature），在正文下面单独排，最多两行
+    var tagItems: [FDTodoTagChip] = [] { didSet { needsDisplay = true } }
+    /// 豆包（办公模式）· 2026-12-17：正在按哪个标签筛（命中的那个标签画得更实）
+    var activeTag: FDTodoTagChip? { didSet { needsDisplay = true } }
+    /// 豆包（办公模式）· 2026-12-17：点了卡上的某个标签（看板拿去筛选 / 取消筛选）
+    var onTagTap: ((FDTodoTagChip) -> Void)?
+    private var tagRects: [(rect: NSRect, chip: FDTodoTagChip)] = []
+    static let tagRowH: CGFloat = 19
+    static let tagFont: NSFont = MPG.font(10.5, .medium)
+
+    /// 标签的颜色：客户蓝 / 项目绿 / 型号紫 / feature 琥珀
+    static func tagColor(_ k: FDTodoTagKind) -> NSColor {
+        switch k {
+        case .customer: return MPG.accent
+        case .project: return MPG.green
+        case .model: return MPG.violet
+        case .feature: return MPG.amber
+        }
+    }
+
+    /// 标签排成几行：每行两格（卡片窄，一行放不下四个），最多三行；字太长就在格子里截断，多的写成「+N」。
+    /// 以前是「从左往右排、放不下换行、最多两行、多了写…」—— 结果客户和项目把位置占完，
+    /// 型号和 feature 永远看不到，等于白认。每项是（要画的字, 对应的标签（「+N」没有）, 这片的宽度）
+    static func tagRows(_ tags: [FDTodoTagChip], width: CGFloat)
+        -> [[(String, FDTodoTagChip?, CGFloat)]] {
+        guard !tags.isEmpty else { return [] }
+        let gap: CGFloat = 5
+        let cell = max(40, (width - 10 - 14 - gap) / 2)
+        func w(_ t: String) -> CGFloat { EHDraw.size(t, tagFont).width + 14 }
+        func fit(_ s: String) -> String {
+            guard w(s) > cell else { return s }
+            var t = s
+            while t.count > 2, w(t + "…") > cell { t.removeLast() }
+            return t + "…"
+        }
+        let maxCells = 6
+        var rows: [[(String, FDTodoTagChip?, CGFloat)]] = []
+        var i = 0
+        while i < tags.count, rows.count < 3 {
+            var row: [(String, FDTodoTagChip?, CGFloat)] = []
+            for _ in 0..<2 {
+                guard i < tags.count else { break }
+                if i == maxCells - 1, tags.count > maxCells {
+                    let more = "+\(tags.count - (maxCells - 1))"
+                    row.append((more, nil, w(more)))
+                    i = tags.count
+                    break
+                }
+                let text = fit(tags[i].label)
+                row.append((text, tags[i], w(text)))
+                i += 1
+            }
+            if !row.isEmpty { rows.append(row) }
+        }
+        return rows
+    }
+
+    /// 标签这一块占多高
+    static func tagsHeight(_ tags: [FDTodoTagChip], width: CGFloat) -> CGFloat {
+        let n = tagRows(tags, width: width).count
+        return n == 0 ? 0 : CGFloat(n) * tagRowH + 5
+    }
+
+    /// 自检用：卡上实际画出来的标签
+    func debugTagTexts() -> [String] {
+        MPBoardCard.tagRows(tagItems, width: bounds.width).flatMap { $0.map { $0.0 } }
+    }
     /// 豆包（办公模式）· 2026-12-14：鼠标移上来 / 移开（弹这条线索的说明用）
     var onHover: ((MPBoardCard, Bool) -> Void)?
     /// 豆包（办公模式）· 2026-12-14：已收尾的卡上有个「归档」小按钮 —— 点了就归档，页面上再也看不到
@@ -215,10 +282,13 @@ final class MPBoardCard: NSView {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
-    static func height(for it: FDFlowIssue, width: CGFloat, text: String? = nil) -> CGFloat {
+    static func height(for it: FDFlowIssue, width: CGFloat, text: String? = nil,
+                       tags: [FDTodoTagChip] = []) -> CGFloat {
         let th = mpTextHeight(text ?? it.text, MPG.font(12.5, .medium), width - 26, maxLines: 4)
         // 豆包（办公模式）· 2026-12-15：图片待办多出缩略图那一块
-        return 10 + th + 6 + (FDImagePreview.available(it.image) ? thumbH + 8 : 0) + 20 + 9
+        // 豆包（办公模式）· 2026-12-17：有标签再让出标签那一块
+        return 10 + th + tagsHeight(tags, width: width) + 6
+            + (FDImagePreview.available(it.image) ? thumbH + 8 : 0) + 20 + 9
     }
 
     init(issue: FDFlowIssue) {
@@ -249,6 +319,8 @@ final class MPBoardCard: NSView {
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         if canArchive, archiveRect.contains(p) { onArchive?(); return }
+        // 豆包（办公模式）· 2026-12-17：点在标签上 = 按这个标签筛（不拖卡、不开详情）
+        if let hit = tagRects.first(where: { $0.rect.contains(p) }) { onTagTap?(hit.chip); return }
         // 豆包（办公模式）· 2026-12-15：点在缩略图上 = 开大图预览，不算拖卡
         if thumbRect.contains(p) {
             if let f = onPreview { f() } else { _ = FDImagePreview.open(path: issue.image ?? "") }
@@ -402,11 +474,45 @@ final class MPBoardCard: NSView {
             .font: MPG.font(12.5, .medium), .foregroundColor: MPG.text
         ]).draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine])
 
+        // 豆包（办公模式）· 2026-12-17：标签（客户 / 项目 / 型号 / feature）—— 正文下面，点一下按它筛
+        let rows = MPBoardCard.tagRows(tagItems, width: bounds.width)
+        var rects: [(NSRect, FDTodoTagChip)] = []
+        var ty = 9 + th + 5
+        for row in rows {
+            var tx: CGFloat = 14
+            for (text, chip, w) in row {
+                let r = NSRect(x: tx, y: ty, width: w, height: MPBoardCard.tagRowH - 1)
+                let on = chip.flatMap { c in activeTag.map { $0.sameAs(c) } } ?? false
+                let color = chip.map { MPBoardCard.tagColor($0.kind) } ?? MPG.text3
+                let rad: CGFloat = MPDawn.on ? 6 : 8.5
+                let pill = NSBezierPath(roundedRect: r, xRadius: rad, yRadius: rad)
+                if MPDawn.on {
+                    (on ? color.withAlphaComponent(0.38) : MPDawn.s3).setFill()
+                } else {
+                    color.withAlphaComponent(on ? 0.26 : 0.12).setFill()
+                }
+                pill.fill()
+                if on {
+                    color.setStroke()
+                    pill.lineWidth = 1
+                    pill.stroke()
+                }
+                let sz = EHDraw.size(text, MPBoardCard.tagFont)
+                EHDraw.line(text, MPBoardCard.tagFont, color, x: tx + 7,
+                            y: r.minY + (r.height - sz.height) / 2 + 0.5)
+                if let chip { rects.append((r, chip)) }
+                tx += w + 5
+            }
+            ty += MPBoardCard.tagRowH
+        }
+        tagRects = rects
+        let tagsH = rows.isEmpty ? 0 : CGFloat(rows.count) * MPBoardCard.tagRowH + 5
+
         // 豆包（办公模式）· 2026-12-15：图片待办的缩略图（点在上面开大图预览，不算拖卡）
         if let ti = thumbImg {
             let availW = bounds.width - 28
             let fr = FDImagePreview.fit(size: ti.size, in: NSSize(width: availW, height: MPBoardCard.thumbH))
-            let r = NSRect(x: 14 + fr.minX, y: 9 + th + 6, width: fr.width, height: fr.height)
+            let r = NSRect(x: 14 + fr.minX, y: 9 + th + tagsH + 6, width: fr.width, height: fr.height)
             thumbRect = r
             NSGraphicsContext.saveGraphicsState()
             NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).addClip()
@@ -555,6 +661,7 @@ final class MPBoardColumn: NSView {
 
     func setCards(_ items: [FDFlowIssue], selected: String?, badges: [String: String] = [:],
                   titles: [String: String] = [:], persons: [String: String] = [:],
+                  tags: [String: [FDTodoTagChip]] = [:], activeTag: FDTodoTagChip? = nil,
                   multi: Set<String> = [], archivable: Bool = false) {
         cards.forEach { $0.removeFromSuperview() }
         cards = items.map { MPBoardCard(issue: $0) }
@@ -562,6 +669,9 @@ final class MPBoardColumn: NSView {
             c.threadBadge = badges[c.issue.key]
             if let t = titles[c.issue.key], !t.isEmpty { c.displayText = t }
             c.personText = persons[c.issue.key]
+            // 豆包（办公模式）· 2026-12-17：卡上的标签（客户 / 项目 / 型号 / feature）
+            c.tagItems = tags[c.issue.key] ?? []
+            c.activeTag = activeTag
             c.multiSelected = multi.contains(c.issue.key)
             c.canArchive = archivable
             doc.addSubview(c)
@@ -615,7 +725,7 @@ final class MPBoardColumn: NSView {
         let w = max(120, bounds.width - 16)
         var y: CGFloat = 8
         for c in cards {
-            let h = MPBoardCard.height(for: c.issue, width: w, text: c.displayText)
+            let h = MPBoardCard.height(for: c.issue, width: w, text: c.displayText, tags: c.tagItems)
             c.frame = NSRect(x: 8, y: y, width: w, height: h)
             y += h + 8
         }
@@ -827,6 +937,7 @@ final class MPIssueDrawer: NSView {
 
         // 豆包（办公模式）· 2026-12-14：关键角色 —— 除了我之外，这件事最该找谁
         buildKeyPerson(it, cw: cw)
+        buildTags(it, cw: cw)
 
         // 豆包（办公模式）· 2026-12-14：线索（同一件事的几条待办 + 补充说明）
         buildThread(it, key: key, cw: cw)
@@ -1060,6 +1171,60 @@ final class MPIssueDrawer: NSView {
             self?.onChanged?()
         }
         doc.addSubview(ask)
+        y += 30 + 12
+    }
+
+    // MARK: 标签（豆包（办公模式）· 2026-12-17）
+
+    private func buildTags(_ it: FDFlowIssue, cw: CGFloat) {
+        let t = it.todo
+        let s = FDTodoTags.tags(for: t)
+        sectionTitle("标签（哪个客户 · 哪个项目 · 什么型号 · 讨论哪块 feature）")
+        var line = "还没认"
+        if let s {
+            line = s.slots.isEmpty ? "认过了：没有可贴的标签"
+                : s.slots.map { "\($0.0.label) \($0.1)" }.joined(separator: " · ")
+            line += "（\(FDTodoTags.byLabel(s.by))）"
+        }
+        let l = mpWrapLabel(line, MPG.font(12.5, .medium), MPG.text, cw)
+        put(l, l.frame.height, gap: 6)
+
+        var fields: [FDTodoTagKind: NSTextField] = [:]
+        let fw = (cw - 8) / 2
+        for (i, k) in FDTodoTagKind.allCases.enumerated() {
+            let well = MPGlassWell(frame: NSRect(x: 0, y: 0, width: fw, height: 30))
+            let f = NSTextField(string: s?.value(k) ?? "")
+            f.font = MPG.font(12)
+            f.placeholderString = k.label
+            well.embed(f)
+            well.frame = NSRect(x: pad + CGFloat(i % 2) * (fw + 8), y: y + CGFloat(i / 2) * 36,
+                                width: fw, height: 30)
+            doc.addSubview(well)
+            fields[k] = f
+        }
+        y += 2 * 36 + 2
+        let save = MPTapButton(title: "保存")
+        save.frame = NSRect(x: pad, y: y, width: 66, height: 30)
+        save.onTap = { [weak self] in
+            var v: [FDTodoTagKind: String] = [:]
+            for (k, f) in fields { v[k] = f.stringValue }
+            FDTodoTags.setManual(v, for: t)
+            self?.onChanged?()
+        }
+        doc.addSubview(save)
+        let ask = MPTapButton(title: "AI 识别")
+        ask.frame = NSRect(x: pad + 72, y: y, width: 76, height: 30)
+        ask.onTap = { [weak self] in
+            FDTodoTags.request(t, refresh: true)
+            self?.onChanged?()
+        }
+        doc.addSubview(ask)
+        let hint = NSTextField(labelWithString: "手填的会钉住；「AI 识别」重新认一遍")
+        hint.font = MPG.font(11)
+        hint.textColor = MPG.text3
+        hint.lineBreakMode = .byTruncatingTail
+        hint.frame = NSRect(x: pad + 156, y: y + 7, width: max(60, cw - 156), height: 16)
+        doc.addSubview(hint)
         y += 30 + 12
     }
 
@@ -1708,11 +1873,17 @@ final class MPTodoBoard: NSView {
     private let tipIntent = MPDawnIntent()
     /// 豆包（办公模式）· 2026-12-14：中间几列可以隐藏（「待办」列始终显示）
     private let colsBtn = MPTapButton(title: "列")
+    /// 豆包（办公模式）· 2026-12-17：按标签筛（客户 / 项目 / 型号 / feature）；正在筛时按钮上写着筛的是哪个
+    private let tagBtn = MPTapButton(title: "🏷 标签")
+    private var tagFilter: FDTodoTagChip?
+    private var tagObserver: NSObjectProtocol?
     /// 豆包（办公模式）· 2026-12-14：鼠标移到聚合的待办上时弹出来的线索说明
     private var tipView: MPThreadTip?
     /// 豆包（办公模式）· 2026-12-14：自己正在改状态时，别让流程变更通知拿旧清单去对账
     private var mutating = 0
     private var personObserver: NSObjectProtocol?
+    /// 豆包（办公模式）· 2026-12-17：待办标签（客户 / 项目 / 型号 / feature）认出来了就刷新
+    private var tagsObserver: NSObjectProtocol?
     /// 豆包（办公模式）· 2026-12-14：看板上也能起 25 分钟倒计时（时钟跟着进看板）
     private let clockBtn = MPTapButton(title: "⏱ 25′")
     private let clockLabel = NSTextField(labelWithString: "")
@@ -1805,12 +1976,14 @@ final class MPTodoBoard: NSView {
         if let b = collapseBtn as? MPTapButton { b.onTap = { [weak self] in self?.toggleCollapse() } }
         if let b = collapseBtn as? MPDawnSwitchButton { b.onTap = { [weak self] in self?.toggleCollapse() } }
         colsBtn.onTap = { [weak self] in self?.popColumnsMenu() }
+        tagBtn.onTap = { [weak self] in self?.tagButtonTap() }
         addSubview(inboxBtn)
         if let l = inboxBtn.layer { inboxBeam.attach(to: l) }
         addSubview(settingsBtn)
         addSubview(clockBtn)
         addSubview(collapseBtn)
         addSubview(colsBtn)
+        addSubview(tagBtn)
         clockLabel.font = MPG.font(12)
         clockLabel.lineBreakMode = .byTruncatingTail
         addSubview(clockLabel)
@@ -1918,6 +2091,7 @@ final class MPTodoBoard: NSView {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         if let threadObserver { NotificationCenter.default.removeObserver(threadObserver) }
         if let personObserver { NotificationCenter.default.removeObserver(personObserver) }
+        if let tagsObserver { NotificationCenter.default.removeObserver(tagsObserver) }
         if let monitor { NSEvent.removeMonitor(monitor) }
         clockTimer?.invalidate()
     }
@@ -1943,6 +2117,12 @@ final class MPTodoBoard: NSView {
             guard let self, self.window != nil, !self.isHidden else { return }
             self.reload(open: self.open)
         }
+        // 豆包（办公模式）· 2026-12-17：后台认出来的标签（规则 / AI）到了就重画
+        tagsObserver = NotificationCenter.default.addObserver(forName: FDTodoTags.changed, object: nil, queue: .main) {
+            [weak self] _ in
+            guard let self, self.window != nil, !self.isHidden else { return }
+            self.reload(open: self.open)
+        }
         clockTimer?.invalidate()
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.refreshClock() }
         RunLoop.main.add(t, forMode: .common)
@@ -1957,6 +2137,8 @@ final class MPTodoBoard: NSView {
         threadObserver = nil
         if let personObserver { NotificationCenter.default.removeObserver(personObserver) }
         personObserver = nil
+        if let tagsObserver { NotificationCenter.default.removeObserver(tagsObserver) }
+        tagsObserver = nil
         hideTip()
         clockTimer?.invalidate()
         clockTimer = nil
@@ -2115,8 +2297,11 @@ final class MPTodoBoard: NSView {
         let collapseW: CGFloat = MPDawn.on ? 98 : 104
         collapseBtn.frame = NSRect(x: w - 96 - 12 - hintW - 8 - collapseW, y: 0, width: collapseW, height: 30)
         colsBtn.frame = NSRect(x: collapseBtn.frame.minX - 8 - 84, y: 0, width: 84, height: 30)
+        // 豆包（办公模式）· 2026-12-17：标签筛选按钮排在「列」左边；正在筛时按钮变宽，写着筛的是哪个
+        let tagW = max(84, EHDraw.size(tagBtn.title, MPG.font(12.5, .medium)).width + 30)
+        tagBtn.frame = NSRect(x: colsBtn.frame.minX - 8 - tagW, y: 0, width: tagW, height: 30)
         runtimeLabel.frame = NSRect(x: 364, y: 6,
-                                    width: max(60, colsBtn.frame.minX - 12 - 364), height: 18)
+                                    width: max(60, tagBtn.frame.minX - 12 - 364), height: 18)
 
         let top: CGFloat = 42
         let home = NSRect(x: w - drawerW, y: top, width: drawerW, height: max(120, h - top))
@@ -2207,19 +2392,43 @@ final class MPTodoBoard: NSView {
                 items = Array(items.filter { !hiddenDone.contains($0.key) }
                     .sorted { $0.updatedAt > $1.updatedAt }.prefix(40))
             }
+            // 豆包（办公模式）· 2026-12-17：卡上的标签 —— 代表卡显示整组（线索）里出现过的；还没认过的在后台补
+            var tags: [String: [FDTodoTagChip]] = [:]
+            for it in items {
+                var sets: [FDTodoTagSet] = []
+                for k in groupKeys(of: it.key) {
+                    guard let iss = flow.issue(k) else { continue }
+                    if FDTodoTags.tags(for: iss.todo) == nil { FDTodoTags.request(iss.todo) }
+                    if let s = FDTodoTags.tags(for: iss.todo) { sets.append(s) }
+                }
+                tags[it.key] = FDTodoTags.chips(for: sets)
+            }
+            // 正在按某个标签筛：只留带这个标签的卡
+            if let f = tagFilter {
+                items = items.filter { tags[$0.key]?.contains { $0.sameAs(f) } ?? false }
+            }
             var persons: [String: String] = [:]
             for it in items {
                 if let l = FDKeyPerson.label(FDKeyPerson.person(for: it.todo)) { persons[it.key] = l }
             }
             col.setCards(items, selected: selectedKey, badges: badges, titles: titles,
-                         persons: persons, multi: multiSel, archivable: i == columns.count - 1)
+                         persons: persons, tags: tags, activeTag: tagFilter,
+                         multi: multiSel, archivable: i == columns.count - 1)
             col.onBlankPress = { [weak self] ev in self?.blankPress(ev) }
             for c in col.cardViews {
                 c.onPress = { [weak self] card, ev in self?.beginPress(card, ev) }
                 c.onHover = { [weak self] card, on in self?.showTip(for: card, on) }
                 let ck = c.issue.key
                 c.onArchive = { [weak self] in self?.archive(keys: self?.groupKeys(of: ck) ?? [ck]) }
+                c.onTagTap = { [weak self] chip in self?.toggleTagFilter(chip) }
             }
+        }
+        // 豆包（办公模式）· 2026-12-17：按标签筛的时候，选中的那张卡如果被筛掉了，详情也一起收掉
+        // （不然右边还开着一条看板上已经看不见的待办）
+        if tagFilter != nil, detailOpen,
+           !columns.contains(where: { $0.cardViews.contains { $0.issue.key == selectedKey } }) {
+            detailOpen = false
+            drawer.show(nil)
         }
         hideTip()
         // 选中的卡如果已经不在看板上了（被并进别的线索 / 勾掉了）就清掉
@@ -2248,6 +2457,10 @@ final class MPTodoBoard: NSView {
         (collapseBtn as? MPTapButton)?.setTitle(FDTodoThreads.collapsed ? "🧵 合并：开" : "🧵 合并：关")
         (collapseBtn as? MPDawnSwitchButton)?.setTitle(collapseTitle)
         (collapseBtn as? MPDawnSwitchButton)?.setOn(FDTodoThreads.collapsed)
+        // 豆包（办公模式）· 2026-12-17：正在按哪个标签筛
+        if let f = tagFilter { tagBtn.setTitle("🏷 \(f.kind.label)：\(f.text) ✕") }
+        else { tagBtn.setTitle("🏷 标签") }
+        needsLayout = true
         let rts = flow.runtimes()
         let on = rts.filter { $0.online }
         if on.isEmpty {
@@ -2651,6 +2864,77 @@ final class MPTodoBoard: NSView {
         _ = keep
     }
 
+    // MARK: 标签筛选（豆包（办公模式）· 2026-12-17）
+
+    /// 点「标签」按钮：正在筛就取消；没筛就弹出看板上现有的标签
+    private func tagButtonTap() {
+        if tagFilter != nil {
+            tagFilter = nil
+            reload(open: open)
+            return
+        }
+        popTagsMenu()
+    }
+
+    private func setTagFilter(_ chip: FDTodoTagChip) {
+        tagFilter = chip
+        reload(open: open)
+        flashHint("只看「\(chip.kind.label)：\(chip.text)」· 再点一次这个标签或「标签」按钮取消")
+    }
+
+    /// 点卡上的标签：同一个标签再点一次 = 取消
+    private func toggleTagFilter(_ chip: FDTodoTagChip) {
+        if let f = tagFilter, f.sameAs(chip) {
+            tagFilter = nil
+            reload(open: open)
+            flashHint("已取消标签筛选")
+        } else {
+            setTagFilter(chip)
+        }
+    }
+
+    private func popTagsMenu() {
+        var counts: [String: (FDTodoTagChip, Int)] = [:]
+        var order: [String] = []
+        for col in columns where !col.isHidden {
+            for c in col.cardViews {
+                for ch in c.tagItems {
+                    let k = ch.kind.rawValue + "|" + ch.text.lowercased()
+                    if var cur = counts[k] { cur.1 += 1; counts[k] = cur }
+                    else { counts[k] = (ch, 1); order.append(k) }
+                }
+            }
+        }
+        let menu = NSMenu()
+        var keep: [MPBoardMenuAction] = []
+        let at = NSPoint(x: tagBtn.frame.minX, y: tagBtn.frame.maxY + 4)
+        guard !order.isEmpty else {
+            menu.addItem(NSMenuItem(title: "看板上还没有标签（后台正在认，也可以在详情里手填）",
+                                    action: nil, keyEquivalent: ""))
+            menu.popUp(positioning: nil, at: at, in: self)
+            return
+        }
+        for kind in FDTodoTagKind.allCases {
+            let keys = order.filter { counts[$0]?.0.kind == kind }
+                .sorted { (counts[$0]?.0.text ?? "") < (counts[$1]?.0.text ?? "") }
+            guard !keys.isEmpty else { continue }
+            let head = NSMenuItem(title: kind.label, action: nil, keyEquivalent: "")
+            head.isEnabled = false
+            menu.addItem(head)
+            for key in keys {
+                guard let (chip, n) = counts[key] else { continue }
+                let it = NSMenuItem(title: "\(chip.text)　\(n)",
+                                    action: #selector(MPBoardMenuAction.fire), keyEquivalent: "")
+                let a = MPBoardMenuAction { [weak self] in self?.setTagFilter(chip) }
+                it.target = a
+                keep.append(a)
+                menu.addItem(it)
+            }
+        }
+        menu.popUp(positioning: nil, at: at, in: self)
+        _ = keep
+    }
+
     // MARK: 悬停说明（豆包（办公模式）· 2026-12-14）
 
     private func hideTip() {
@@ -2857,6 +3141,16 @@ final class MPTodoBoard: NSView {
     }
 
     func debugGather(key a: String, into b: String) { gather(key: a, into: b) }
+
+    // 豆包（办公模式）· 2026-12-17：标签自检用 —— 某张卡上实际画出来的标签、按某个标签筛 / 取消
+    func debugTagTexts(key: String) -> [String] {
+        columns.flatMap { $0.cardViews }.first { $0.issue.key == key }?.debugTagTexts() ?? []
+    }
+    func debugSetTagFilter(_ chip: FDTodoTagChip?) {
+        tagFilter = chip
+        reload(open: open)
+    }
+    func debugTagButtonTitle() -> String { tagBtn.title }
 
     func debugHint() -> String { hintLabel.stringValue }
 
@@ -3137,6 +3431,46 @@ extension FDTodoFlowSelfTest {
         } else {
             check(false, "清单里有两条可以归成线索的待办")
         }
+        // 标签：豆包（办公模式）· 2026-12-17 —— 卡上显示客户 / 项目 / 型号 / feature，点标签按它筛
+        if let w = open.first(where: { $0.text.hasPrefix("写周报") }),
+           let m = open.first(where: { $0.text.hasPrefix("回复客户邮件") }) {
+            let kw = FDDone.key(w), km = FDDone.key(m)
+            FDTodoTags.setManual([.customer: "大华", .project: "SC236 项目", .model: "SC236",
+                                   .feature: "PCB 改版"], for: w)
+            FDTodoTags.setManual([.customer: "大华", .project: "天线案", .model: "FM350",
+                                   .feature: "IMEI 规则"], for: m)
+            board.reload(open: open)
+            board.layoutSubtreeIfNeeded()      // 卡片要先排好版，卡宽才是真的
+            let drawn = board.debugTagTexts(key: kw)
+            check(drawn.count == 4 && drawn.map { String($0.prefix(1)) } == ["客", "项", "型", "功"]
+                  && drawn[0] == "客 大华",
+                  "卡上四个标签都在：客户 / 项目 / 型号 / feature（格子窄就截断，详情里看全）："
+                  + drawn.joined(separator: " | "))
+            let drawn2 = board.debugTagTexts(key: km)
+            check(drawn2.count == 4 && drawn2[0] == "客 大华" && drawn2[2].hasPrefix("型 FM350"),
+                  "第二条待办有自己的一套标签：" + drawn2.joined(separator: " | "))
+            snap(holder, prefix + "-board-tags.png")
+            check(FileManager.default.fileExists(atPath: prefix + "-board-tags.png"), "带标签的看板能离屏截图")
+            let before = board.debugCounts().reduce(0, +)
+            board.debugSetTagFilter(FDTodoTagChip(kind: .model, text: "FM350"))
+            check(board.debugCounts().reduce(0, +) == 1 && board.debugHasCard(km) && !board.debugHasCard(kw),
+                  "按型号 FM350 筛：只剩带这个型号的那张卡")
+            check(board.debugTagButtonTitle().contains("FM350"), "工具栏按钮写着正在筛的标签："
+                  + board.debugTagButtonTitle())
+            snap(holder, prefix + "-board-tags-filter.png")
+            board.debugSetTagFilter(nil)
+            check(board.debugCounts().reduce(0, +) == before && board.debugTagButtonTitle() == "🏷 标签",
+                  "取消筛选：卡都回来了，按钮恢复成「标签」")
+            try? FileManager.default.removeItem(at: FDTodoTags.file)
+            FDTodoTags.resetForTest()
+            board.reload(open: open)
+            board.layoutSubtreeIfNeeded()
+            check(board.debugTagTexts(key: kw).isEmpty && board.debugTagTexts(key: km).isEmpty,
+                  "清掉标签后卡上不再画")
+        } else {
+            check(false, "清单里有可以打标签的两条待办")
+        }
+
         // 松手聚合 + 选择框（豆包（办公模式）· 2026-12-14）
         let gA = open.first { $0.text.hasPrefix("FAIL") }.map { FDDone.key($0) }
         let gB = open.first { $0.text.hasPrefix("HANG") }.map { FDDone.key($0) }

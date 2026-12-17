@@ -41,6 +41,8 @@ enum FDAISkillID {
     static let larkRole = "lark.role"
     /// 豆包（办公模式）· 2026-12-14：待办的「关键角色」
     static let todoKeyPerson = "todo.keyperson"
+    /// 豆包（办公模式）· 2026-12-17：待办的标签（客户 / 项目 / 型号 / 讨论的 feature）
+    static let todoTags = "todo.tags"
 }
 
 extension Notification.Name {
@@ -750,6 +752,21 @@ extension FDAISkills {
             mustKeep: [["无"], ["明确出现", "不许"], ["我", "本人", "自己"]]
         ),
         FDAISkillSpec(
+            id: FDAISkillID.todoTags,
+            title: "待办标签",
+            place: "待办列表 / 看板 · 每张卡上",
+            purpose: "给每条待办认出它说的是哪个客户、哪个项目、哪个型号、讨论的是哪块 feature，卡上一眼能分类、能筛选",
+            input: "待办正文、来源、已知客户 / 项目 / 型号清单",
+            output: "一个 JSON 对象：customer / project / model / feature 四个字符串字段",
+            builtin: """
+            - 只输出一个 JSON 对象，customer / project / model / feature 四个字段都是字符串；认不出的填空字符串
+            - 客户 / 项目 / 型号优先从「已知清单」里选；清单里没有、待办里也没出现过的，不许编
+            - feature 用 2–8 个字写清讨论的是哪一块（如 PCB 改版、天线调试、功耗优化），不要写「待办」「问题」「沟通」这类泛词
+            - 拿不准就留空，不要猜
+            """,
+            mustKeep: [["JSON", "json"], ["已知清单", "清单"], ["不许编", "不要编", "没出现"], ["泛词"]]
+        ),
+        FDAISkillSpec(
             id: FDAISkillID.kbAnswer,
             title: "知识库问答",
             place: "思维宫殿 · 知识库页的提问框",
@@ -838,7 +855,11 @@ enum FDAISkillsSelfTest {
         let naming = FDAISkills.spec(FDAISkillID.threadNaming)!
 
         // 登记
-        check(FDAISkills.specs.count == 8, "登记了 8 个用到模型的功能")
+        // 豆包（办公模式）· 2026-12-17：不再写死个数 —— 以后再加用到模型的功能，这里加一个 id 就行
+        let expected: Set<String> = [FDAISkillID.filingClassify, FDAISkillID.filingTag, FDAISkillID.threadNaming,
+                                     FDAISkillID.kbAnswer, FDAISkillID.larkAbsorb, FDAISkillID.larkFAQ,
+                                     FDAISkillID.larkRole, FDAISkillID.todoKeyPerson, FDAISkillID.todoTags]
+        check(Set(FDAISkills.specs.map { $0.id }) == expected, "登记了 \(expected.count) 个用到模型的功能")
         check(Set(FDAISkills.specs.map { $0.id }).count == FDAISkills.specs.count, "技能 id 不重复")
         for s in FDAISkills.specs {
             check(!s.builtin.isEmpty && !s.mustKeep.isEmpty && !s.title.isEmpty, "「\(s.title)」登记齐全")
@@ -850,7 +871,7 @@ enum FDAISkillsSelfTest {
         FDAISkills.modelReady = { false }
         FDAISkills.ask = { p, _ in asked.append(p); return nil }
         let made = FDAISkills.bootstrap(wait: true)
-        check(made.count == 8, "缺的 8 条一次补齐")
+        check(made.count == expected.count, "缺的 \(expected.count) 条一次补齐")
         check(asked.isEmpty, "没开模型就不问模型")
         check(FDAISkills.skill(FDAISkillID.threadNaming)?.origin == "builtin", "没模型时按内置规则建档")
         check(FDAISkills.bootstrap(wait: true).isEmpty, "已经有的不会重复生成")

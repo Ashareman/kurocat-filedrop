@@ -84,6 +84,8 @@ final class MPTodoRow: NSView {
     let title: String
     /// 豆包（办公模式）· 2026-12-14：关键角色（「👤 名字」）
     let person: String?
+    /// 豆包（办公模式）· 2026-12-17：标签（客户 / 项目 / 型号 / feature），排在关键角色后面
+    let tags: [FDTodoTagChip]
     var onDone: (() -> Void)?
     var onOpen: (() -> Void)?
     var onClock: (() -> Void)?
@@ -165,20 +167,22 @@ final class MPTodoRow: NSView {
     }
 
     static func height2(for todo: FDTodo, title: String? = nil, person: String? = nil,
-                         width: CGFloat) -> CGFloat {
+                         tags: [FDTodoTagChip] = [], width: CGFloat) -> CGFloat {
         // 豆包（办公模式）· 2026-12-15：图片待办 —— 正文让开缩略图，行高至少够放缩略图
         let hasImg = FDImagePreview.available(todo.image)
         let base = height(for: (title?.isEmpty == false) ? title! : todo.text, width: width, hasImage: hasImg)
             + (subtitle(for: todo) == nil ? 0 : 27)
-            + ((chips(for: todo) ?? threadBadge(for: todo) ?? person) == nil ? 0 : 20)
+            + ((chips(for: todo) ?? threadBadge(for: todo) ?? person ?? (tags.isEmpty ? nil : ""))
+               == nil ? 0 : 20)
         return max(base, hasImg ? thumbH + 16 : 0)
     }
 
-    init(todo: FDTodo, title: String? = nil, person: String? = nil) {
+    init(todo: FDTodo, title: String? = nil, person: String? = nil, tags: [FDTodoTagChip] = []) {
         self.todo = todo
         self.key = FDDone.key(todo)
         self.title = (title?.isEmpty == false) ? title! : todo.text
         self.person = person
+        self.tags = tags
         self.thumb = FDImageThumb.make(path: todo.image, maxSide: 192)
         // 豆包（办公模式）· 2026-12-15：DawnUI 套件下是它的勾选框（空框 → 实心 + 对勾回弹）
         box = MPDawn.on ? MPDawnCheckBox() : NSButton(checkboxWithTitle: "", target: nil, action: nil)
@@ -327,6 +331,22 @@ final class MPTodoRow: NSView {
             EHDraw.line(p, f, MPG.text2, x: pr.minX + 7, y: pr.minY + (pr.height - sz.height) / 2 + 0.5)
             cx = pr.maxX + 6
         }
+        // 豆包（办公模式）· 2026-12-17：标签（客户 / 项目 / 型号 / feature），放不下就不画。
+        // 右边要给倒计时按钮（和正在走的剩余时间）留位置：剩余时间没显示时只需留按钮那一条
+        let rightReserve: CGFloat = remain.isHidden ? 88 : 158
+        for chip in tags {
+            let f = MPG.font(10.5, .semibold)
+            let pw = EHDraw.size(chip.label, f).width + 14
+            guard cx + pw <= bounds.width - rightReserve else { break }
+            let pr = NSRect(x: cx, y: y - 1, width: pw, height: 17)
+            let c = MPBoardCard.tagColor(chip.kind)
+            if MPDawn.on { MPDawn.s3.setFill() } else { c.withAlphaComponent(0.13).setFill() }
+            NSBezierPath(roundedRect: pr,
+                         xRadius: MPDawn.on ? 6 : 8.5, yRadius: MPDawn.on ? 6 : 8.5).fill()
+            let sz = EHDraw.size(chip.label, f)
+            EHDraw.line(chip.label, f, c, x: pr.minX + 7, y: pr.minY + (pr.height - sz.height) / 2 + 0.5)
+            cx = pr.maxX + 6
+        }
         if let chips = MPTodoRow.chips(for: todo) {
             NSAttributedString(string: chips, attributes: [
                 .font: MPG.font(10.5, .medium), .foregroundColor: MPG.accent
@@ -423,6 +443,8 @@ final class MPTodoPage: NSView {
     /// 豆包（办公模式）· 2026-12-15：意图提示 —— 指针慢下来才出线索说明
     private let tipIntent = MPDawnIntent()
     private var personObserver: NSObjectProtocol?
+    /// 豆包（办公模式）· 2026-12-17：待办标签（客户 / 项目 / 型号 / feature）认出来了就刷新
+    private var tagsObserver: NSObjectProtocol?
     private let green = MPG.green
     private var laidOutWidth: CGFloat = 0
 
@@ -464,6 +486,14 @@ final class MPTodoPage: NSView {
                 self.reload()
             }
         }
+        if tagsObserver == nil {
+            tagsObserver = NotificationCenter.default.addObserver(forName: FDTodoTags.changed,
+                                                                   object: nil, queue: .main) {
+                [weak self] _ in
+                guard let self, self.window != nil, !self.isHidden else { return }
+                self.reload()
+            }
+        }
         if mode == 1 { board.start() }
     }
 
@@ -474,6 +504,8 @@ final class MPTodoPage: NSView {
         threadObserver = nil
         if let personObserver { NotificationCenter.default.removeObserver(personObserver) }
         personObserver = nil
+        if let tagsObserver { NotificationCenter.default.removeObserver(tagsObserver) }
+        tagsObserver = nil
         hideTip()
         board.stop()
     }
@@ -718,8 +750,11 @@ final class MPTodoPage: NSView {
         hideTip()
         for t in todos {
             let k = FDDone.key(t)
+            // 豆包（办公模式）· 2026-12-17：还没认过标签的，在后台补认（规则先认，认不出的交给 AI）
+            if FDTodoTags.tags(for: t) == nil { FDTodoTags.request(t) }
             let r = MPTodoRow(todo: t, title: rowTitles[k],
-                              person: FDKeyPerson.label(FDKeyPerson.person(for: t)))
+                              person: FDKeyPerson.label(FDKeyPerson.person(for: t)),
+                              tags: FDTodoTags.chips(for: t))
             r.onDone = { [weak self] in
                 // 豆包（办公模式）· 2026-12-14：跟看板一个口径 —— 这一行代表整条线索时，勾掉就是整条线索一起完成；
                 // 不然勾掉一条，同一线索的下一条又冒出来
@@ -775,7 +810,8 @@ final class MPTodoPage: NSView {
         for t in todos {
             guard let r = rows[FDDone.key(t)] else { continue }
             let h = MPTodoRow.height2(for: t, title: rowTitles[FDDone.key(t)],
-                                       person: rows[FDDone.key(t)]?.person, width: width)
+                                       person: rows[FDDone.key(t)]?.person,
+                                       tags: rows[FDDone.key(t)]?.tags ?? [], width: width)
             r.frame = NSRect(x: 0, y: y, width: width, height: h)
             y += h + 4
         }
@@ -883,6 +919,9 @@ final class MPTodoPage: NSView {
     }
 
     // MARK: 自检用（豆包（办公模式）· 2026-12-14）
+
+    /// 豆包（办公模式）· 2026-12-17：自检用 —— 某一行上挂的标签
+    func debugRowTags(key: String) -> [String] { rows[key]?.tags.map { $0.label } ?? [] }
 
     func debugRowKeys() -> [String] { todos.map { FDDone.key($0) } }
     func debugRowTitle(_ key: String) -> String? { rows[key]?.title }

@@ -80,6 +80,7 @@ enum FDTodoRename {
         let synced = FDTodoThreads.shared.syncTitleOnRename(key: newKey, newTitle: text,
                                                             openKeys: openKeys, doneKeys: doneKeys)
         FDKeyPerson.rekey(from: oldKey, to: newKey)
+        FDTodoTags.rekey(from: oldKey, to: newKey)
         FDDone.rekey(from: oldKey, to: newKey)
         FDTodoClock.shared.rekey(from: oldKey, to: newKey, text: text)
         FDTodoCleaner.shared.rekey(from: oldKey, to: newKey, text: text)
@@ -173,12 +174,13 @@ enum FDTodoRenameSelfTest {
         defer { FDThreadNaming.useModel = modelWas }
 
         for f in ["todo-flow.json", "todo-threads.json", "done.jsonl", "key-person.json",
-                  "todo-timers.json", "todo-cleanup.json", "todo-conclusions.jsonl"] {
+                  "todo-tags.json", "todo-timers.json", "todo-cleanup.json", "todo-conclusions.jsonl"] {
             try? fm.removeItem(at: FD.stateFile(f))
         }
         flow.resetForTest()
         th.resetForTest()
         FDKeyPerson.resetForTest()
+        FDTodoTags.resetForTest()
         FDLarkInbox.wipe()
 
         // 假智能体：可执行文件不存在，排上的运行只会一直排队（自检不真跑任何东西）

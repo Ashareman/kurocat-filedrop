@@ -114,6 +114,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/FDTodoThreads.swift"   # 豆包（办公模式）· 2026-12-14：线索（同一件事的几条待办归一起 + 补充说明）
     "$ROOT/Sources/FDThreadNaming.swift"   # 豆包（办公模式）· 2026-12-14：线索起名（本地兜底 + 模型，每次聚合都重新起）
     "$ROOT/Sources/FDKeyPerson.swift"   # 豆包（办公模式）· 2026-12-14：待办关键角色（飞书取和我说话的人 + 通讯录补全 + 模型抽取 + 手动纠正）
+    "$ROOT/Sources/FDTodoTags.swift"   # 豆包（办公模式）· 2026-12-17：待办标签（客户 / 项目 / 型号 / 讨论的 feature；规则撞知识库索引 + AI 技能 todo.tags）
     "$ROOT/Sources/MindPalaceThreads.swift"   # 豆包（办公模式）· 2026-12-14：线索总览页 + 并入待办的菜单
     "$ROOT/Sources/FDOrganize.swift"
     "$ROOT/Sources/FDWatchFolder.swift"   # 豆包（办公模式）· 2026-12-14：监视目录自动归档（存进去就认，不用拖）

@@ -1017,8 +1017,21 @@ enum FDTodoSelfTest {
         if let t = th.create(title: "长待办归类", members: pair.map { FDThreadMember(todo: $0) }) {
             let k1 = FDDone.key(pair[0]), k2 = FDDone.key(pair[1])
             FDKeyPerson.setManual("李工", for: pair[0])
+            // 豆包（办公模式）· 2026-12-17：列表行上也显示标签（客户 / 项目 / 型号 / feature）
+            FDTodoTags.setManual([.customer: "大华", .project: "SC236 项目", .model: "SC236",
+                                   .feature: "PCB 改版"], for: pair[0])
             let page2 = MPTodoPage(frame: NSRect(x: 0, y: 0, width: 1100, height: 620))
             page2.start()
+            check(page2.debugRowTags(key: k1) == ["客 大华", "项 SC236 项目", "型 SC236", "功 PCB 改版"],
+                  "列表：行上挂着客户 / 项目 / 型号 / feature 四个标签")
+            page2.layoutSubtreeIfNeeded()
+            if let rep = page2.bitmapImageRepForCachingDisplay(in: page2.bounds) {
+                page2.cacheDisplay(in: page2.bounds, to: rep)
+                if let d = rep.representation(using: .png, properties: [:]) {
+                    try? d.write(to: URL(fileURLWithPath: prefix + "-page-tags.png"))
+                }
+            }
+            check(FileManager.default.fileExists(atPath: prefix + "-page-tags.png"), "带标签的列表页能离屏截图")
             check(page2.debugRowKeys().contains(k1) && !page2.debugRowKeys().contains(k2),
                   "列表：合并显示时只列代表行")
             check(page2.debugRowTitle(k1) == t.title, "列表：代表行显示线索名（跟看板一致）")
@@ -1042,6 +1055,8 @@ enum FDTodoSelfTest {
         th.resetForTest()
         try? FileManager.default.removeItem(at: FDKeyPerson.file)
         FDKeyPerson.reload()
+        try? FileManager.default.removeItem(at: FDTodoTags.file)
+        FDTodoTags.reload()
 
         // 猫身待办卡片：空闲弹出的是聚合后的（豆包（办公模式）· 2026-12-15）
         th.resetForTest()

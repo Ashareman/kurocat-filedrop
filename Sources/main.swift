@@ -270,6 +270,12 @@ func requireClipSandbox(_ flag: String) {
     }
 }
 
+// 豆包（办公模式）· 2026-12-17：自检里不真的问模型 —— 看板 / 列表一打开就会在后台补认待办标签，
+// 不关掉的话每项自检都可能去连一次模型（慢、还不确定）。--tags-test 自己会注入假模型，不受这条影响。
+if CommandLine.arguments.contains(where: { $0.hasSuffix("-test") && $0 != "--tags-test" && $0 != "--tag-test" }) {
+    FDTodoTags.modelReady = { false }
+}
+
 // 豆包（办公模式）· 2026-12-14：剪贴板图片自检（临时知识库 + 临时状态 + 临时剪藏历史；不碰系统剪贴板、不动真实数据）
 //   D=$(mktemp -d "$HOME/.kc_test.XXXXXX"); mkdir -p "$D/state" "$D/vault" "$D/shots"
 //   FILEDROP_VAULT="$D/vault" FILEDROP_STATE="$D/state" FILEDROP_CLIP_HISTORY="$D/state/clip-history.jsonl" \
@@ -423,6 +429,13 @@ if CommandLine.arguments.contains("--keyperson-test") {
     requireSandbox(["FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--keyperson-test",
                    "这项自检会改写飞书收件箱状态和 key-person.json", checkVault: false)
     exit(FDKeyPersonSelfTest.run() ? 0 : 1)
+}
+// 豆包（办公模式）· 2026-12-17：待办标签（客户 / 项目 / 型号 / feature）离线自检
+//   FILEDROP_STATE=<临时状态> KuroCat --tags-test
+if CommandLine.arguments.contains("--tags-test") {
+    requireTempState(["FILEDROP_STATE"], "--tags-test",
+                     "这项自检会改写状态目录里的 todo-tags.json 和 ai-skills.json")
+    exit(FDTodoTagsSelfTest.run() ? 0 : 1)
 }
 if CommandLine.arguments.contains("--threads-test") {
     requireTempState(["FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--threads-test",

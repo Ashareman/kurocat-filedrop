@@ -12,7 +12,7 @@ BIN="${1:-/tmp/kc_dev_bin}"
 [ -x "$BIN" ] || { echo "找不到可执行文件：$BIN（先跑 ./build.sh，或用快速开发版）"; exit 2; }
 S="$HOME/.filedrop"
 # 豆包（办公模式）· 2026-12-14：每个文件一行「文件名 校验值」—— 既用来比对，也能在不一致时直接指出是哪个文件变了
-FILES="todo-flow.json lark.json todo-threads.json done.jsonl alias.json ai-skills.json archive.jsonl clip-history.jsonl todo-conclusions.jsonl todo-timers.json"
+FILES="todo-flow.json lark.json todo-threads.json done.jsonl alias.json ai-skills.json archive.jsonl clip-history.jsonl todo-conclusions.jsonl todo-timers.json todo-tags.json"
 snap() { for f in $FILES; do printf '%s %s\n' "$f" "$(cksum "$S/$f" 2>/dev/null | cut -d' ' -f1)"; done; }
 B0="$(snap)"
 fail=0
@@ -38,6 +38,8 @@ one rename    -- --rename-test
 one clipimage -- --clip-image-test "@D/shots"
 one threads   -- --threads-test
 one keyperson -- --keyperson-test
+# 豆包（办公模式）· 2026-12-17：待办标签自检 —— 整词匹配 / 规则识别 / JSON 解析 / AI grounding / 规则兜底 / AI 补 feature / 手动钉住 / refresh / 改标题迁移 / 线索合并 / 模型失败退避
+one tags      -- --tags-test
 one larkinbox -- --lark-inbox-test
 one larkclues -- --lark-clues-test
 one filing    "FILEDROP_ARCHIVE_FILE=@D/state/archive.jsonl" "FILEDROP_ALIAS_FILE=@D/state/alias.json" -- --filing-test
