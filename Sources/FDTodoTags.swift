@@ -15,6 +15,7 @@
 //
 
 import Foundation
+import AppKit
 
 // MARK: - 数据
 
@@ -30,15 +31,8 @@ enum FDTodoTagKind: String, Codable, CaseIterable {
         }
     }
 
-    /// 卡片上的单字前缀（省宽度，一眼分得清是哪一类）
-    var prefix: String {
-        switch self {
-        case .customer: return "客"
-        case .project: return "项"
-        case .model: return "型"
-        case .feature: return "功"
-        }
-    }
+    /// 豆包（办公模式）· 2026-12-17：卡片 / 列表上的小片不再带单字前缀（「客」「项」「型」「功」），
+    /// 只显示值；是哪一类靠颜色分（见 MPBoardCard.tagColor），筛选按钮和菜单里仍然写种类名
 }
 
 /// 界面上的一个标签小片（颜色由界面按种类定）
@@ -46,7 +40,7 @@ struct FDTodoTagChip: Equatable {
     let kind: FDTodoTagKind
     let text: String
 
-    var label: String { kind.prefix + " " + text }
+    var label: String { text }
 
     func sameAs(_ o: FDTodoTagChip) -> Bool {
         kind == o.kind && text.caseInsensitiveCompare(o.text) == .orderedSame
@@ -77,15 +71,27 @@ struct FDTodoTagSet: Codable, Equatable {
         self.at = at
     }
 
+    /// 豆包（办公模式）· 2026-12-17：任何一个槽位的值都不许超长（换行、tab 压成空格）——
+    /// 卡上要按宽度截断，超长的值会让量字宽的循环变成平方级，页面直接卡死
+    static let maxValue = 40
+    static func clean(_ v: String) -> String {
+        let one = v.replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\t", with: " ")
+        let s = one.split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        return s.count > maxValue ? String(s.prefix(maxValue)) : s
+    }
+
     private enum CodingKeys: String, CodingKey { case customer, project, model, feature, by, manual, at }
 
     /// 老文件缺字段也读得开
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
-        customer = try c.decodeIfPresent(String.self, forKey: .customer) ?? ""
-        project = try c.decodeIfPresent(String.self, forKey: .project) ?? ""
-        model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
-        feature = try c.decodeIfPresent(String.self, forKey: .feature) ?? ""
+        customer = FDTodoTagSet.clean(try c.decodeIfPresent(String.self, forKey: .customer) ?? "")
+        project = FDTodoTagSet.clean(try c.decodeIfPresent(String.self, forKey: .project) ?? "")
+        model = FDTodoTagSet.clean(try c.decodeIfPresent(String.self, forKey: .model) ?? "")
+        feature = FDTodoTagSet.clean(try c.decodeIfPresent(String.self, forKey: .feature) ?? "")
         by = try c.decodeIfPresent(String.self, forKey: .by) ?? ""
         manual = try c.decodeIfPresent([String].self, forKey: .manual) ?? []
         at = try c.decodeIfPresent(String.self, forKey: .at) ?? ""
@@ -101,12 +107,18 @@ struct FDTodoTagSet: Codable, Equatable {
     }
 
     mutating func set(_ k: FDTodoTagKind, _ v: String) {
+        let v = FDTodoTagSet.clean(v)
         switch k {
         case .customer: customer = v
         case .project: project = v
         case .model: model = v
         case .feature: feature = v
         }
+    }
+
+    /// 四个槽位一起过一遍清洗（直接赋值的地方用）
+    mutating func sanitize() {
+        for k in FDTodoTagKind.allCases { set(k, value(k)) }
     }
 
     var isEmpty: Bool { FDTodoTagKind.allCases.allSatisfy { value($0).isEmpty } }
@@ -166,9 +178,20 @@ enum FDTodoTags {
     }
     private static var jobs: [Job] = []
     private static var running = 0
+    /// 豆包（办公模式）· 2026-12-17：已经排队 / 正在跑的待办主键 —— 页面每刷新一次就会把没认过的全问一遍，
+    /// 以前每次都重新排队并重取一遍候选清单，259 条待办一起刷就是几万次；现在同一条只排一次
+    private static var queued: Set<String> = []
     private static var downUntil = Date.distantPast
     private static let maxRunning = 2
     private static let queue = DispatchQueue(label: "kurocat.todotags", qos: .utility)
+    /// 通知界面「有标签变了」的最短间隔：后台是两条两条地认的，每认完一条就重排重画整页，
+    /// 主线程连轴转，页面看起来像卡死 —— 合并成最多 1.5 秒一次（最后一次一定会发）
+    private static let notifyGap: TimeInterval = 1.5
+    private static var lastNotify = Date.distantPast
+    private static var notifyPending = false
+    /// 候选清单缓存：同一轮识别用同一份（知识库索引不常变）
+    private static var candCache: (at: Date, value: FDTodoTagCandidates)?
+    private static let candTTL: TimeInterval = 120
 
     private static func now() -> String { ISO8601DateFormatter().string(from: Date()) }
 
@@ -195,19 +218,45 @@ enum FDTodoTags {
         if let d = try? enc.encode(store) { try? d.write(to: file, options: .atomic) }
     }
 
-    private static func post() {
+    private static func post(urgent: Bool = false) {
+        lock.lock()
+        // 已经有一个待发的通知了：它会把这次的变化一起带上（手动编辑除外 —— 那个要立刻到）
+        if notifyPending, !urgent { lock.unlock(); return }
+        let now = Date()
+        let wait = urgent ? 0 : notifyGap - now.timeIntervalSince(lastNotify)
+        if wait <= 0 {
+            lastNotify = now
+            lock.unlock()
+            fire()
+        } else {
+            notifyPending = true
+            lock.unlock()
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+                lock.lock()
+                notifyPending = false
+                lastNotify = Date()
+                lock.unlock()
+                fire()
+            }
+        }
+    }
+
+    private static func fire() {
         DispatchQueue.main.async { NotificationCenter.default.post(name: changed, object: nil) }
     }
 
     /// 丢掉内存里的缓存重新读文件（自检换文件时用）
     static func reload() {
-        lock.lock(); store = nil; loadedPath = ""; jobs = []; lock.unlock()
+        lock.lock(); store = nil; loadedPath = ""; jobs = []; queued = []; lock.unlock()
     }
 
     /// 自检收尾：连退避也清掉
     static func resetForTest() {
-        lock.lock(); store = nil; loadedPath = ""; jobs = []
+        lock.lock(); store = nil; loadedPath = ""; jobs = []; queued = []
         downUntil = Date.distantPast
+        lastNotify = Date.distantPast
+        notifyPending = false
+        candCache = nil
         lock.unlock()
     }
 
@@ -279,7 +328,7 @@ enum FDTodoTags {
                                           ai: ai.isEmpty ? "无" : ai, user: user.isEmpty ? "无" : user)
             }
         }
-        post()
+        post(urgent: true)
     }
 
     /// 改标题 —— 标签跟着新主键走
@@ -295,12 +344,18 @@ enum FDTodoTags {
         }
         if hit { saveLocked() }
         lock.unlock()
-        if hit { post() }
+        if hit { post(urgent: true) }
     }
 
     /// 后台补一条待办的标签：认过的不重复问；refresh = 重新认一遍（你点「AI 识别」时）
     static func request(_ t: FDTodo, refresh: Bool = false) {
         let k = FDDone.key(t)
+        if !refresh {
+            lock.lock()
+            let busy = queued.contains(k)
+            lock.unlock()
+            if busy { return }
+        }
         if let cur = cached(k), !refresh {
             // 之前只靠规则认过：模型现在配好了就再补一次（补完 by 变成 ai，不再反复）
             if cur.by == "rule", modelReady(), Date() >= downUntil {
@@ -315,6 +370,7 @@ enum FDTodoTags {
         lock.lock()
         jobs.removeAll { $0.key == j.key }
         jobs.append(j)
+        queued.insert(j.key)
         pumpLocked()
         lock.unlock()
     }
@@ -327,6 +383,7 @@ enum FDTodoTags {
                 run(j)
                 lock.lock()
                 running -= 1
+                queued.remove(j.key)
                 pumpLocked()
                 lock.unlock()
             }
@@ -356,7 +413,7 @@ enum FDTodoTags {
                 where merged.value(kind).isEmpty {
                     if let v = grounded(ai.value(kind), kind, text, j.cands) { merged.set(kind, v) }
                 }
-                if let f = cleanFeature(ai.feature) { merged.feature = f }
+                if let f = cleanFeature(ai.feature) { merged.set(.feature, f) }
                 merged.by = "ai"
             } else {
                 // 模型答不上来：先留规则的，5 分钟内不再问它
@@ -391,6 +448,7 @@ enum FDTodoTags {
             }
         }
         merged.at = now()
+        merged.sanitize()
         store?.tags[j.key] = merged
         saveLocked()
         lock.unlock()
@@ -403,7 +461,20 @@ enum FDTodoTags {
     // MARK: - 规则
 
     /// 知识库里的候选：客户（名 + 别名）、客户项目、型号；只在主线程上调（读的是宫殿的索引）
+    /// 豆包（办公模式）· 2026-12-17：结果缓存两分钟 —— 以前每问一条待办就把整个索引扫一遍
     static func vaultCandidates() -> FDTodoTagCandidates {
+        if let c = candCache, Date().timeIntervalSince(c.at) < candTTL { return c.value }
+        let out = buildVaultCandidates()
+        candCache = (Date(), out)
+        return out
+    }
+
+    /// 索引变了 / 自检要重新取：丢掉缓存
+    static func dropCandidatesCache() {
+        lock.lock(); candCache = nil; lock.unlock()
+    }
+
+    private static func buildVaultCandidates() -> FDTodoTagCandidates {
         var out = FDTodoTagCandidates()
         let idx = MPCustomerIndex.shared
         idx.buildIfNeeded()
@@ -753,8 +824,14 @@ enum FDTodoTagsSelfTest {
         check(t1?.customer == "大华" && t1?.project == "SC236 项目" && t1?.model == "SC236"
               && t1?.feature == "PCB" && t1?.by == "rule", "只靠规则：客户 / 项目 / 型号 / 关键词 feature 都在")
         check(FileManager.default.fileExists(atPath: FDTodoTags.file.path), "结果写进 todo-tags.json")
-        check(FDTodoTags.chips(for: c1).map { $0.label } == ["客 大华", "项 SC236 项目", "型 SC236", "功 PCB"],
-              "卡上的标签：客 / 项 / 型 / 功")
+        check(FDTodoTags.chips(for: c1).map { $0.label } == ["大华", "SC236 项目", "SC236", "PCB"],
+              "卡上的标签：只有值，没有「客 / 项 / 型 / 功」前缀")
+        check(FDTodoTagChip(kind: .customer, text: "大华").label == "大华", "小片：前缀去掉了")
+        // 超长的值一律截断（量字宽的循环是平方级的，超长会直接把页面卡死）
+        var longSet = FDTodoTagSet()
+        longSet.set(.feature, String(repeating: "长", count: 5000) + "\n第二行")
+        check(longSet.feature.count == FDTodoTagSet.maxValue && !longSet.feature.contains("\n"),
+              "超长的值：截到 \(FDTodoTagSet.maxValue) 个字，换行压成空格")
 
         // 模型配好了：之前只靠规则认过的，feature 补一次
         FDTodoTags.modelReady = { true }
@@ -823,7 +900,144 @@ enum FDTodoTagsSelfTest {
         check(FDTodoTags.tags(for: c3)?.by == "rule" && FDTodoTags.tags(for: c3)?.model == "FM350"
               && FDTodoTags.tags(for: c3)?.feature == "天线", "模型答不上来：先留规则认的（型号 / 关键词 feature）")
 
+        // 页面每刷新一次就会把没认过的全问一遍：同一条只许排一次（也不许重取候选清单）
+        // （上一步「模型答不上来」把模型打进 5 分钟退避了，这里先清掉退避；标签本身留在文件里）
         FDTodoTags.resetForTest()
+        var candCalls = 0
+        var askCalls = 0
+        FDTodoTags.candidatesProvider = { candCalls += 1; return cands }
+        FDTodoTags.ask = { _, _ in
+            askCalls += 1
+            Thread.sleep(forTimeInterval: 0.15)
+            return "{\"customer\":\"\",\"project\":\"\",\"model\":\"\",\"feature\":\"测试\"}"
+        }
+        // （这条要跟前面几条的正文不一样 —— 主键一样的话已经有标签了，根本不会去排队）
+        let c5 = clip("SC236 的板子要重测第三遍")
+        for _ in 0..<5 { FDTodoTags.request(c5) }
+        check(FDTodoTags.waitIdle(8), "重复请求：后台跑完")
+        check(candCalls == 1 && askCalls == 1, "重复请求 5 次：只排队 1 次、只问模型 1 次（候选清单也只取 1 次）")
+        check(FDTodoTags.tags(for: c5)?.feature == "测试", "重复请求：结果一样")
+        // 认完之后页面再刷新多少次都不会重新排队
+        for _ in 0..<5 { FDTodoTags.request(c5) }
+        _ = FDTodoTags.waitIdle(2)
+        check(candCalls == 1 && askCalls == 1, "认过之后再刷新页面：不再排队、不再问模型")
+        FDTodoTags.candidatesProvider = { cands }
+
+        FDTodoTags.resetForTest()
+        return ok
+    }
+}
+
+// MARK: 命令行实测（--todo-tags-perf-test）· 豆包（办公模式）· 2026-12-17
+//
+// 用真实规模的待办清单量一遍「打开待办页 + 后台标签陆续认出来」时主线程最长停顿多久 ——
+// 2026-12-17 那次「打开待办页直接卡死」就是这条路径：约 150 条标签陆续认完，每认完一条
+// 列表页和看板都整页重建重画一次，主线程连轴转了 3 分钟。
+//
+// 状态必须是临时目录（会写 todo-tags.json / todo-flow.json）；知识库只读，可以直接用真实库：
+//   D=$(mktemp -d "$HOME/.kc_test.XXXXXX"); mkdir -p "$D/state"; cp ~/.filedrop/*.json ~/.filedrop/*.jsonl "$D/state/" 2>/dev/null
+//   FILEDROP_STATE="$D/state" KUROCAT_LARK_STATE="$D/state/lark.json" FILEDROP_CLIP_HISTORY="$D/state/clip-history.jsonl" \
+//   KuroCat --todo-tags-perf-test
+//
+// 量法：后台线程每 20ms 往主队列丢一个空任务，等它回来 —— 主线程忙（重排 / 重画）多久，
+// 这个空任务就等多久。
+enum FDTodoTagsPerfTest {
+    static func run() -> Bool {
+        var ok = true
+        func check(_ c: Bool, _ what: String) {
+            print((c ? "PASS  " : "FAIL  ") + what)
+            if !c { ok = false }
+        }
+
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+
+        let todos = FDIdle.openTodos()   // 剪藏 + 飞书收进来的（待办页上显示的就是这一份）
+        check(todos.count >= 20, "读到待办清单：\(todos.count) 条（真实规模才量得准）")
+        let untagged = todos.filter { FDTodoTags.tags(for: $0) == nil }.count
+        print("      其中还没认过标签的：\(untagged) 条")
+
+        // 页面要真的挂在窗口上，观察者才会动（离屏自检里没有窗口，它们直接返回）
+        let size = NSSize(width: 1400, height: 860)
+        let win = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                           styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: true)
+        let page = MPTodoPage(frame: NSRect(origin: .zero, size: size))
+        win.contentView = page
+        win.makeKeyAndOrderFront(nil)
+
+        // 主线程卡了多久
+        let lk = NSLock()
+        var maxStall: TimeInterval = 0
+        var slow = 0
+        var finished = false
+        let dog = Thread {
+            while true {
+                lk.lock(); let stop = finished; lk.unlock()
+                if stop { break }
+                let t0 = Date()
+                DispatchQueue.main.sync {}
+                let d = Date().timeIntervalSince(t0)
+                lk.lock()
+                if d > maxStall { maxStall = d }
+                if d > 0.25 { slow += 1 }
+                lk.unlock()
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+        }
+        dog.start()
+
+        var notes = 0
+        let noteObs = NotificationCenter.default.addObserver(forName: FDTodoTags.changed, object: nil,
+                                                             queue: .main) { _ in notes += 1 }
+        func reset() { lk.lock(); maxStall = 0; slow = 0; lk.unlock(); notes = 0 }
+        func stall() -> TimeInterval { lk.lock(); defer { lk.unlock() }; return maxStall }
+        func slowCount() -> Int { lk.lock(); defer { lk.unlock() }; return slow }
+        func pump(_ seconds: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+
+        // ① 列表页：打开 + 规则把没认过的全认一遍（一口气认完，通知最密）
+        reset()
+        page.start()
+        pump(5)
+        let s1 = stall()
+        print("      ① 列表页 5 秒：标签通知 \(notes) 次，主线程最长停顿 \(Int(s1 * 1000)) ms，超过 250ms 的 \(slowCount()) 次")
+        check(s1 < 1.2, "① 打开列表页 + 规则批量认标签：主线程最长停顿 < 1.2 秒（实测 \(Int(s1 * 1000)) ms）")
+
+        // ② 看板：切过去（真实操作里也是这次最重）
+        reset()
+        page.setMode(1)
+        pump(4)
+        let s2 = stall()
+        print("      ② 看板 4 秒：标签通知 \(notes) 次，主线程最长停顿 \(Int(s2 * 1000)) ms，超过 250ms 的 \(slowCount()) 次")
+        check(s2 < 0.6, "② 切到看板：主线程最长停顿 < 0.6 秒（实测 \(Int(s2 * 1000)) ms）")
+
+        // ③ 模型开始一条条补 feature（卡死那次的真实场景：150 条陆续回来）
+        reset()
+        FDTodoTags.modelReady = { true }
+        FDTodoTags.ask = { _, _ in
+            Thread.sleep(forTimeInterval: 0.12)
+            return "{\"customer\":\"\",\"project\":\"\",\"model\":\"\",\"feature\":\"测试\"}"
+        }
+        for t in todos where FDTodoTags.tags(for: t)?.by == "rule" { FDTodoTags.request(t) }
+        let queued = todos.filter { FDTodoTags.tags(for: $0)?.by == "rule" }.count
+        pump(16)
+        let s3 = stall()
+        print("      ③ 模型补 \(queued) 条 · 16 秒：标签通知 \(notes) 次，主线程最长停顿 \(Int(s3 * 1000)) ms，超过 250ms 的 \(slowCount()) 次")
+        // 合并后平均间隔不小于 1.2 秒（不合并的话这里会是 147 次）
+        check(Double(notes) <= 16 / 1.2, "③ 模型陆续回标签：通知合并成每秒不到一次（实测 \(notes) 次 / 16 秒）")
+        check(s3 < 0.4, "③ 模型陆续回标签：主线程最长停顿 < 0.4 秒（实测 \(Int(s3 * 1000)) ms）")
+
+        lk.lock(); finished = true; lk.unlock()
+        NotificationCenter.default.removeObserver(noteObs)
+        FDTodoTags.ask = FDTodoTags.defaultAsk
+        FDTodoTags.modelReady = FDTodoTags.defaultModelReady
+        page.stop()
+        win.orderOut(nil)
+        // 候选清单（客户 / 项目 / 型号索引）建一次要多久 —— 打开待办页时只建一次，缓存两分钟
+        FDTodoTags.dropCandidatesCache()
+        let tc = Date()
+        _ = FDTodoTags.vaultCandidates()
+        print("      建候选清单一次：\(Int(Date().timeIntervalSince(tc) * 1000)) ms（打开待办页时只建这一次，缓存两分钟）")
+        _ = app
         return ok
     }
 }

@@ -225,7 +225,8 @@ final class MPBoardCard: NSView {
         func w(_ t: String) -> CGFloat { EHDraw.size(t, tagFont).width + 14 }
         func fit(_ s: String) -> String {
             guard w(s) > cell else { return s }
-            var t = s
+            // 先砍到 48 个字再量：量字宽的循环是平方级的，超长的值会把整页卡死
+            var t = String(s.prefix(48))
             while t.count > 2, w(t + "…") > cell { t.removeLast() }
             return t + "…"
         }
@@ -401,7 +402,7 @@ final class MPBoardCard: NSView {
         var out: [(String, NSColor, NSFont)] = []
         for (i, chip) in all.enumerated() {
             let f = MPG.font(10.5, (i == 0 && hasPerson) ? .semibold : .medium)
-            var text = chip.0
+            var text = String(chip.0.prefix(48))
             var w = EHDraw.size(text, f).width + 14
             if x + w > rightLimit {
                 // 第一个是关键角色：放不下就截短名字；别的角标直接不画
@@ -721,7 +722,8 @@ final class MPBoardColumn: NSView {
         if let h = onBlankPress { h(event) } else { super.mouseDown(with: event) }
     }
 
-    private func layoutCards() {
+    /// 豆包（办公模式）· 2026-12-17：标签变了也只改卡上的标签再重排 —— 卡的高度要跟着标签行数变
+    func layoutCards() {
         let w = max(120, bounds.width - 16)
         var y: CGFloat = 8
         for c in cards {
@@ -2117,11 +2119,12 @@ final class MPTodoBoard: NSView {
             guard let self, self.window != nil, !self.isHidden else { return }
             self.reload(open: self.open)
         }
-        // 豆包（办公模式）· 2026-12-17：后台认出来的标签（规则 / AI）到了就重画
+        // 豆包（办公模式）· 2026-12-17：后台认出来的标签（规则 / AI）到了就重画 —— 只改卡上的标签，
+        // 不重建整块看板（以前每认完一条就 reload 一次：所有卡销毁重建再重画，主线程连轴转，页面像卡死）
         tagsObserver = NotificationCenter.default.addObserver(forName: FDTodoTags.changed, object: nil, queue: .main) {
             [weak self] _ in
             guard let self, self.window != nil, !self.isHidden else { return }
-            self.reload(open: self.open)
+            self.refreshTags()
         }
         clockTimer?.invalidate()
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.refreshClock() }
@@ -2343,6 +2346,26 @@ final class MPTodoBoard: NSView {
     }
 
     // MARK: 数据
+
+    /// 豆包（办公模式）· 2026-12-17：标签变了 —— 只改卡上的标签再重排高度，不重建整块看板
+    /// （原因见 MPTodoPage.refreshTags）。正在按标签筛的时候命中范围可能变，那才整页对一次
+    func refreshTags() {
+        if tagFilter != nil { reload(open: open); return }
+        let flow = FDTodoFlow.shared
+        for col in columns {
+            for c in col.cardViews {
+                var sets: [FDTodoTagSet] = []
+                for k in groupKeys(of: c.issue.key) {
+                    guard let iss = flow.issue(k) else { continue }
+                    if FDTodoTags.tags(for: iss.todo) == nil { FDTodoTags.request(iss.todo) }
+                    if let s = FDTodoTags.tags(for: iss.todo) { sets.append(s) }
+                }
+                c.tagItems = FDTodoTags.chips(for: sets)
+            }
+            col.layoutCards()
+        }
+        refreshToolbar()
+    }
 
     func reload(open todos: [FDTodo]) {
         open = todos
@@ -3150,6 +3173,14 @@ final class MPTodoBoard: NSView {
         tagFilter = chip
         reload(open: open)
     }
+    /// 豆包（办公模式）· 2026-12-17：自检用 —— 这张卡还是不是原来那个对象（标签变化时不该重建整块看板）
+    func debugCardIdentity(key: String) -> ObjectIdentifier? {
+        columns.flatMap { $0.cardViews }.first { $0.issue.key == key }.map { ObjectIdentifier($0) }
+    }
+    /// 豆包（办公模式）· 2026-12-17：自检用 —— 这张卡上的标签原值（不按格子宽度截断）
+    func debugTagValues(key: String) -> [String] {
+        columns.flatMap { $0.cardViews }.first { $0.issue.key == key }?.tagItems.map { $0.text } ?? []
+    }
     func debugTagButtonTitle() -> String { tagBtn.title }
 
     func debugHint() -> String { hintLabel.stringValue }
@@ -3442,15 +3473,28 @@ extension FDTodoFlowSelfTest {
             board.reload(open: open)
             board.layoutSubtreeIfNeeded()      // 卡片要先排好版，卡宽才是真的
             let drawn = board.debugTagTexts(key: kw)
-            check(drawn.count == 4 && drawn.map { String($0.prefix(1)) } == ["客", "项", "型", "功"]
-                  && drawn[0] == "客 大华",
-                  "卡上四个标签都在：客户 / 项目 / 型号 / feature（格子窄就截断，详情里看全）："
+            check(drawn.count == 4 && drawn[0] == "大华" && drawn[1].hasPrefix("SC236")
+                  && drawn[2].hasPrefix("SC236") && drawn[3].hasPrefix("PCB"),
+                  "卡上四个标签都在：客户 / 项目 / 型号 / feature（只显示值，格子窄就截断）："
                   + drawn.joined(separator: " | "))
             let drawn2 = board.debugTagTexts(key: km)
-            check(drawn2.count == 4 && drawn2[0] == "客 大华" && drawn2[2].hasPrefix("型 FM350"),
+            check(drawn2.count == 4 && drawn2[0] == "大华" && drawn2[2].hasPrefix("FM350"),
                   "第二条待办有自己的一套标签：" + drawn2.joined(separator: " | "))
             snap(holder, prefix + "-board-tags.png")
             check(FileManager.default.fileExists(atPath: prefix + "-board-tags.png"), "带标签的看板能离屏截图")
+            // 豆包（办公模式）· 2026-12-17：后台认出来的标签到了 —— 卡还是原来那些卡，只改标签
+            // （离屏自检没有窗口，观察者会直接返回，所以这里直接调刷新）
+            let cardBefore = board.debugCardIdentity(key: kw)
+            FDTodoTags.setManual([.customer: "大华", .project: "SC236 项目", .model: "SC236",
+                                   .feature: "PCB 改版 v2"], for: w)
+            board.refreshTags()
+            board.layoutSubtreeIfNeeded()
+            check(board.debugCardIdentity(key: kw) == cardBefore
+                  && board.debugTagValues(key: kw).last == "PCB 改版 v2",
+                  "标签变化：只改卡上的标签，卡不重建（不会整页重排重画）")
+            FDTodoTags.setManual([.customer: "大华", .project: "SC236 项目", .model: "SC236",
+                                   .feature: "PCB 改版"], for: w)
+            board.reload(open: open)
             let before = board.debugCounts().reduce(0, +)
             board.debugSetTagFilter(FDTodoTagChip(kind: .model, text: "FM350"))
             check(board.debugCounts().reduce(0, +) == 1 && board.debugHasCard(km) && !board.debugHasCard(kw),

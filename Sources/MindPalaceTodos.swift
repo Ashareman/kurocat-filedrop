@@ -83,9 +83,10 @@ final class MPTodoRow: NSView {
     /// 否则是待办原文
     let title: String
     /// 豆包（办公模式）· 2026-12-14：关键角色（「👤 名字」）
-    let person: String?
+    /// 豆包（办公模式）· 2026-12-17：后台认出来后直接改这一行，不重建整页
+    var person: String? { didSet { needsDisplay = true } }
     /// 豆包（办公模式）· 2026-12-17：标签（客户 / 项目 / 型号 / feature），排在关键角色后面
-    let tags: [FDTodoTagChip]
+    var tags: [FDTodoTagChip] { didSet { needsDisplay = true } }
     var onDone: (() -> Void)?
     var onOpen: (() -> Void)?
     var onClock: (() -> Void)?
@@ -483,7 +484,7 @@ final class MPTodoPage: NSView {
                                                                      object: nil, queue: .main) {
                 [weak self] _ in
                 guard let self, self.window != nil, !self.isHidden else { return }
-                self.reload()
+                self.refreshTags()
             }
         }
         if tagsObserver == nil {
@@ -491,7 +492,7 @@ final class MPTodoPage: NSView {
                                                                    object: nil, queue: .main) {
                 [weak self] _ in
                 guard let self, self.window != nil, !self.isHidden else { return }
-                self.reload()
+                self.refreshTags()
             }
         }
         if mode == 1 { board.start() }
@@ -744,6 +745,21 @@ final class MPTodoPage: NSView {
         tick()
     }
 
+    /// 豆包（办公模式）· 2026-12-17：后台认出来的标签 / 关键角色到了 —— 只改行上的字，不重建整页。
+    /// 以前每认完一条就整页 reload：259 行全部销毁重建再重画一次，后台是两条两条地认的，
+    /// 主线程连轴转好几分钟，页面看起来像卡死（这就是「打开待办页面直接卡死」的原因）
+    func refreshTags() {
+        for t in todos {
+            let k = FDDone.key(t)
+            if FDTodoTags.tags(for: t) == nil { FDTodoTags.request(t) }
+            guard let r = rows[k] else { continue }
+            r.tags = FDTodoTags.chips(for: t)
+            r.person = FDKeyPerson.label(FDKeyPerson.person(for: t))
+        }
+        let w = scroll.frame.width > 0 ? scroll.frame.width : max(300, bounds.width - 484)
+        layoutRows(width: w)
+    }
+
     private func rebuildRows() {
         rows.values.forEach { $0.removeFromSuperview() }
         rows = [:]
@@ -922,6 +938,8 @@ final class MPTodoPage: NSView {
 
     /// 豆包（办公模式）· 2026-12-17：自检用 —— 某一行上挂的标签
     func debugRowTags(key: String) -> [String] { rows[key]?.tags.map { $0.label } ?? [] }
+    /// 豆包（办公模式）· 2026-12-17：自检用 —— 这一行还是不是原来那个对象（标签变化时不该重建整页）
+    func debugRowIdentity(key: String) -> ObjectIdentifier? { rows[key].map { ObjectIdentifier($0) } }
 
     func debugRowKeys() -> [String] { todos.map { FDDone.key($0) } }
     func debugRowTitle(_ key: String) -> String? { rows[key]?.title }

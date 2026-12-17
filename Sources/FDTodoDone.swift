@@ -1022,8 +1022,19 @@ enum FDTodoSelfTest {
                                    .feature: "PCB 改版"], for: pair[0])
             let page2 = MPTodoPage(frame: NSRect(x: 0, y: 0, width: 1100, height: 620))
             page2.start()
-            check(page2.debugRowTags(key: k1) == ["客 大华", "项 SC236 项目", "型 SC236", "功 PCB 改版"],
-                  "列表：行上挂着客户 / 项目 / 型号 / feature 四个标签")
+            check(page2.debugRowTags(key: k1) == ["大华", "SC236 项目", "SC236", "PCB 改版"],
+                  "列表：行上挂着客户 / 项目 / 型号 / feature 四个标签（只显示值）")
+            // 豆包（办公模式）· 2026-12-17：后台认出来的标签到了 —— 行还是原来那些行，只改标签
+            // （离屏自检没有窗口，观察者会直接返回，所以这里直接调刷新）
+            let rowBefore = page2.debugRowIdentity(key: k1)
+            FDTodoTags.setManual([.customer: "大华", .project: "SC236 项目", .model: "SC236",
+                                   .feature: "PCB 改版 v2"], for: pair[0])
+            page2.refreshTags()
+            check(page2.debugRowIdentity(key: k1) == rowBefore
+                  && page2.debugRowTags(key: k1).last == "PCB 改版 v2",
+                  "列表：标签变化时行不重建，只改标签")
+            FDTodoTags.setManual([.customer: "大华", .project: "SC236 项目", .model: "SC236",
+                                   .feature: "PCB 改版"], for: pair[0])
             page2.layoutSubtreeIfNeeded()
             if let rep = page2.bitmapImageRepForCachingDisplay(in: page2.bounds) {
                 page2.cacheDisplay(in: page2.bounds, to: rep)

@@ -437,6 +437,16 @@ if CommandLine.arguments.contains("--tags-test") {
                      "这项自检会改写状态目录里的 todo-tags.json 和 ai-skills.json")
     exit(FDTodoTagsSelfTest.run() ? 0 : 1)
 }
+// 豆包（办公模式）· 2026-12-17：真实规模的「打开待办页 + 标签陆续认出来」实测（量主线程最长停顿）
+//   知识库可以就是真实库（只读）；状态必须是临时目录（会写 todo-tags.json / todo-flow.json）
+//   D=$(mktemp -d "$HOME/.kc_test.XXXXXX"); mkdir -p "$D/state"; cp ~/.filedrop/*.json ~/.filedrop/*.jsonl "$D/state/" 2>/dev/null
+//   FILEDROP_STATE="$D/state" KUROCAT_LARK_STATE="$D/state/lark.json" FILEDROP_CLIP_HISTORY="$D/state/clip-history.jsonl" \
+//   KuroCat --todo-tags-perf-test
+if CommandLine.arguments.contains("--todo-tags-perf-test") {
+    requireTempState(["FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--todo-tags-perf-test",
+                     "这项实测会改写状态目录里的 todo-tags.json / todo-flow.json / todo-threads.json")
+    exit(FDTodoTagsPerfTest.run() ? 0 : 1)
+}
 if CommandLine.arguments.contains("--threads-test") {
     requireTempState(["FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--threads-test",
                      "这项自检会先删掉状态目录里的 todo-threads.json / done.jsonl / todo-flow.json，再写测试数据")
