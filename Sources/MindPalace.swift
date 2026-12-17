@@ -2821,7 +2821,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         st.font = EHT.mono(10.5)
         st.textColor = EHT.text3
         st.lineBreakMode = .byTruncatingTail
-        st.frame = NSRect(x: 14, y: 5, width: w - (MPDash.on ? 250 : 130), height: 16)
+        st.frame = NSRect(x: 14, y: 5, width: w - 250, height: 16)
         st.autoresizingMask = [.width]
         status.addSubview(st)
         kbStatus = st
@@ -2830,14 +2830,13 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         ub.autoresizingMask = [.minXMargin]
         status.addSubview(ub)
         kbUniverseButton = ub
-        // 豆包（办公模式）· 2026-12-17：看板风的退路 —— 「风格」在看板风与跟随皮肤之间切，想看回原样点它
-        if MPDash.on {
-            let sb = ehButton("风格：看板", action: #selector(kbDashStyleTapped))
-            sb.frame = NSRect(x: w - 196, y: 3, width: 92, height: 20)
-            sb.autoresizingMask = [.minXMargin]
-            status.addSubview(sb)
-            kbStyleButton = sb
-        }
+        // 豆包（办公模式）· 2026-12-17：风格开关 —— 看板风 ⇄ 跟随皮肤，两个方向都要能切。
+        // 按钮一直都在，标题写当前是哪种：之前只在看板风里建这个按钮，用户切到「跟随皮肤」后按钮就没了、回不去看板风。
+        let sb = ehButton(MPDash.on ? "风格：看板" : "风格：皮肤", action: #selector(kbDashStyleTapped))
+        sb.frame = NSRect(x: w - 196, y: 3, width: 92, height: 20)
+        sb.autoresizingMask = [.minXMargin]
+        status.addSubview(sb)
+        kbStyleButton = sb
         nb.addSubview(status)
 
         kbToast = MPToast(host: nb)
@@ -3957,7 +3956,14 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         check(!MPDash.on && kbDashColumns == nil && kbSideScroll?.superview === notesBox && kbDrawerScroll?.superview === notesBox,
               "关掉看板风：回到原来的左栏 + 抽屉布局")
         check(kbTopShade?.isHidden == true && MPK.bar != NSColor.clear, "顶栏压暗撤掉，页签栏 / 抽屉恢复铺底")
+        // 2026-12-17 用户反馈：切到「跟随皮肤」后按钮没了、回不去看板风 —— 开关必须一直在
+        check(kbStyleButton?.superview != nil && kbStyleButton?.isHidden == false && kbStyleButton?.title == "风格：皮肤",
+              "切到跟随皮肤后，底栏风格开关还在（标题变成「风格：皮肤」）")
         if let shot { snapshot(to: (shot as NSString).deletingPathExtension + "-skin.png") }
+        kbDashStyleTapped()
+        panel?.contentView?.layoutSubtreeIfNeeded()
+        check(MPDash.on && kbDashColumns != nil && kbDashTrend != nil && kbStyleButton?.title == "风格：看板",
+              "再点一次就能回到看板风（标题变回「风格：看板」）")
 
         print("知识库看板风自检：\(ok) 通过 / \(bad) 失败")
         return bad == 0
