@@ -141,6 +141,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/FDLarkAbsorb.swift" # 豆包（办公模式）· 2026-12-10：飞书消息吸收 + FAQ 反哺
     "$ROOT/Sources/FDLarkWindow.swift" # 豆包（办公模式）· 2026-12-10：飞书面板
     "$ROOT/Sources/MPCustomer.swift"  # 豆包（办公模式）· 2026-12-09：客户项目归纳 + 左侧信息面板
+    "$ROOT/Sources/MPDashboard.swift"  # 豆包（办公模式）· 2026-12-17：知识库页看板风（调色板 / 三栏 / 进度百分比 / 近 7 天趋势 / 日期面板）
     "$ROOT/Sources/MPHorizon.swift"   # 豆包（办公模式）· 2026-12-09：知识库页 Event Horizon 主题 / 自绘列表 / 宇宙视图
     "$ROOT/Sources/MPHorizonGraph.swift"  # 豆包（办公模式）· 2026-12-09：知识库页图谱画布
     "$ROOT/Sources/MPCustomerEdit.swift"  # 豆包（办公模式）· 2026-12-09：客户信息补录卡片 + 写回知识库

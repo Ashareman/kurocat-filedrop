@@ -469,19 +469,24 @@ final class MPModeTabs: NSView, MPDawnTickable {
 
 final class MPGlassWell: NSView {
     private let fixedRadius: CGFloat?
+    private let ink: NSColor
     private var observers: [NSObjectProtocol] = []
 
-    init(frame: NSRect, radius: CGFloat? = nil, fill: NSColor = MPG.inputFill) {
+    /// 豆包（办公模式）· 2026-12-17：知识库页看板风要自己的底色 / 描边 / 字色 / 圆角，
+    /// 加了四个带默认值的参数，别的调用点（顶栏搜索框）不用改。
+    init(frame: NSRect, radius: CGFloat? = nil, fill: NSColor = MPG.inputFill,
+         stroke: NSColor? = nil, ink: NSColor = MPG.text, lens: Bool = true) {
         fixedRadius = radius
+        self.ink = ink
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = fill.cgColor
         // 豆包（办公模式）· 2026-12-15：DawnUI 的输入框 .fld —— 底 s1 + 内描边 ln2、小圆角
         layer?.cornerRadius = radius ?? (MPDawn.on ? 8 : frame.height / 2)
         layer?.borderWidth = 1
-        layer?.borderColor = MPDawn.on ? MPDawn.ln2.cgColor : MPG.buttonStroke.cgColor
+        layer?.borderColor = (stroke ?? (MPDawn.on ? MPDawn.ln2 : MPG.buttonStroke)).cgColor
         // 豆包（办公模式）· 2026-12-16：液态皮肤视觉升级 —— 输入槽也盖上玻璃边
-        MPGlass.lens(self, .well, radius: radius)
+        if lens { MPGlass.lens(self, .well, radius: radius) }
     }
 
     required init?(coder: NSCoder) { fatalError("MPGlassWell 不支持 xib") }
@@ -501,7 +506,7 @@ final class MPGlassWell: NSView {
     func embed(_ field: NSTextField, inset: NSSize = NSSize(width: 10, height: 3)) {
         field.isBezeled = false
         field.drawsBackground = false
-        field.textColor = MPG.text
+        field.textColor = ink
         field.frame = NSRect(x: inset.width, y: inset.height,
                              width: bounds.width - inset.width * 2, height: bounds.height - inset.height * 2)
         field.autoresizingMask = [.width, .height]

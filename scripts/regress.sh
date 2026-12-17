@@ -56,6 +56,8 @@ one flowdawn  -- --skin dawn --todo-flow-test "@D/shots/flow"
 one switch    -- --skin-switch-test
 # 豆包（办公模式）· 2026-12-16：检索并进知识库页自检 —— 顶栏四页 / 检索视图进出 / 搜索框 · 提问框 · 来源列表 / 入口（不真的问模型）
 one searchmerge -- --search-merge-test "@D/shots/search-merge.png"
+# 豆包（办公模式）· 2026-12-17：知识库页看板风自检 —— 调色板 / 近 7 天分桶 / 三栏留白 / 点柱子原地出读数 + 抽屉换日 / 点月亮 / 切回跟随皮肤
+one kbdash    -- --kb-dash-test "@D/shots/kb-dash.png"
 # 豆包（办公模式）· 2026-12-15：图片预览自检 —— 缩略图（清单 / 看板 / 猫身卡片）+ 应用内大图预览窗（读临时状态）
 one imagepreview -- --image-preview-test "@D/shots/preview"
 # 豆包（办公模式）· 2026-12-16：五个交互动效自检 —— 液态胶囊 / 聚光 / 边缘流光 / 原位展开 / 玻璃停靠栏（读临时状态）

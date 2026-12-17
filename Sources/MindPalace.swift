@@ -640,7 +640,7 @@ final class MPGraphView: NSView {
         guard !notes.isEmpty else { return }
 
         // 网格底
-        MPG.text3.withAlphaComponent(0.16).setStroke()
+        MPK.text3.withAlphaComponent(0.16).setStroke()
         let step: CGFloat = 60 * zoom
         if step > 8 {
             let grid = NSBezierPath()
@@ -683,7 +683,7 @@ final class MPGraphView: NSView {
                     i < MPIndex.shared.notes.count ? MPIndex.shared.notes[i].folder : nil
                 })
                 if hitFolders.contains(c.folder) {
-                    MPG.accent.withAlphaComponent(0.9).setStroke()
+                    MPK.accent.withAlphaComponent(0.9).setStroke()
                     let hi = NSBezierPath(ovalIn: NSRect(x: p.x - r - 3, y: p.y - r - 3,
                                                          width: r * 2 + 6, height: r * 2 + 6))
                     hi.lineWidth = 1.6
@@ -691,16 +691,16 @@ final class MPGraphView: NSView {
                 }
 
                 let cnt = NSAttributedString(string: "\(c.count)", attributes: [
-                    .font: MPG.font(13, .medium),
-                    .foregroundColor: MPG.text
+                    .font: MPK.font(13, .medium),
+                    .foregroundColor: MPK.text
                 ])
                 let cb = cnt.size()
                 cnt.draw(at: NSPoint(x: p.x - cb.width / 2, y: p.y - cb.height / 2 + 1))
 
                 let name = c.folder.replacingOccurrences(of: "_", with: " ")
                 let nm = NSAttributedString(string: name, attributes: [
-                    .font: MPG.font(11.5, .medium),
-                    .foregroundColor: MPG.text2
+                    .font: MPK.font(11.5, .medium),
+                    .foregroundColor: MPK.text2
                 ])
                 let nb = nm.size()
                 nm.draw(at: NSPoint(x: p.x - nb.width / 2, y: p.y + r + 6))
@@ -708,8 +708,8 @@ final class MPGraphView: NSView {
 
             // 标题：告诉用户现在是目录视图
             let tip = NSAttributedString(string: "目录视图 · \(cl.count) 个目录 / \(MPIndex.shared.notes.count) 篇 —— 滚轮放大看具体笔记", attributes: [
-                .font: MPG.font(11),
-                .foregroundColor: MPG.text3
+                .font: MPK.font(11),
+                .foregroundColor: MPK.text3
             ])
             tip.draw(at: NSPoint(x: 20, y: bounds.maxY - 28))
             return
@@ -727,7 +727,7 @@ final class MPGraphView: NSView {
                 edges.move(to: a); edges.line(to: b)
             }
         }
-        MPG.text3.withAlphaComponent(0.30).setStroke()
+        MPK.text3.withAlphaComponent(0.30).setStroke()
         edges.lineWidth = 0.7
         edges.stroke()
 
@@ -807,7 +807,7 @@ final class MPGraphView: NSView {
             }
 
             if i == selected {
-                MPG.text.setStroke()
+                MPK.text.setStroke()
                 let ring = NSBezierPath(ovalIn: NSRect(x: p.x - r - 3.5, y: p.y - r - 3.5,
                                                        width: r * 2 + 7, height: r * 2 + 7))
                 ring.lineWidth = 1.5; ring.stroke()
@@ -834,7 +834,7 @@ final class MPGraphView: NSView {
             let hit = !hits.isEmpty ? hits.contains(i) : (query.isEmpty ? true : n.title.lowercased().contains(query))
             var text = n.title
             var font = NSFont.systemFont(ofSize: max(9, min(12.5, 11 * zoom)))
-            var fg = MPG.text.withAlphaComponent(hit ? (i == selected ? 1.0 : 0.85) : 0.30)
+            var fg = MPK.text.withAlphaComponent(hit ? (i == selected ? 1.0 : 0.85) : 0.30)
             if isHub(i) {
                 text = n.title.replacingOccurrences(of: "客户-", with: "") + " · " + hubLine(i)
                 font = NSFont.systemFont(ofSize: max(10, min(13.5, 12 * zoom)), weight: .semibold)
@@ -857,7 +857,7 @@ final class MPGraphView: NSView {
             }
             // 底板：让字从连线里脱出来
             let plate = box.insetBy(dx: -3, dy: -2)
-            (hit ? MPG.pill : MPG.card).setFill()
+            (hit ? MPK.pill : MPK.card).setFill()
             NSBezierPath(roundedRect: plate, xRadius: 7, yRadius: 7).fill()
             placed.append(box)
             str.draw(at: CGPoint(x: box.minX + 2, y: box.minY + 1))
@@ -877,15 +877,15 @@ final class MPGraphView: NSView {
             ring.lineWidth = 1.6
             ring.stroke()
             let s = NSAttributedString(string: name, attributes: [
-                .font: MPG.font(10.5),
-                .foregroundColor: MPG.text3
+                .font: MPK.font(10.5),
+                .foregroundColor: MPK.text3
             ])
             s.draw(at: NSPoint(x: x + 13, y: y))
             x += 13 + s.size().width + 14
         }
         let tip = NSAttributedString(string: "带圈 = 客户枢纽 · 虚线 = 同一客户项目", attributes: [
-            .font: MPG.font(10.5),
-            .foregroundColor: MPG.text3
+            .font: MPK.font(10.5),
+            .foregroundColor: MPK.text3
         ])
         tip.draw(at: NSPoint(x: x, y: y))
     }
@@ -1055,14 +1055,14 @@ enum MDRender {
                 let t = String(rest.dropFirst()[..<end])
                 out.append(NSAttributedString(string: t, attributes: [
                     .font: NSFont.monospacedSystemFont(ofSize: size - 0.5, weight: .regular),
-                    .foregroundColor: MPG.cyan,
+                    .foregroundColor: MPK.cyan,
                     .backgroundColor: NSColor(white: 0, alpha: 0.06)]))
                 i = s.index(after: end)
             } else if rest.hasPrefix("[["), let end = rest.range(of: "]]") {
                 var t = String(rest.dropFirst(2)[..<end.lowerBound])
                 if let bar = t.firstIndex(of: "|") { t = String(t[t.index(after: bar)...]) }
                 out.append(NSAttributedString(string: t, attributes: [
-                    .font: base, .foregroundColor: MPG.accent,
+                    .font: base, .foregroundColor: MPK.accent,
                     .underlineStyle: NSUnderlineStyle.single.rawValue]))
                 i = end.upperBound
             } else {
@@ -1076,9 +1076,9 @@ enum MDRender {
 
     static func render(_ text: String, width: CGFloat) -> NSAttributedString {
         let out = NSMutableAttributedString()
-        let body = MPG.text
-        let dim = MPG.text2
-        let faint = MPG.text3
+        let body = MPK.text
+        let dim = MPK.text2
+        let faint = MPK.text3
 
         var lines = text.components(separatedBy: "\n")
 
@@ -1117,7 +1117,7 @@ enum MDRender {
                 for c in code {
                     out.append(NSAttributedString(string: c + "\n", attributes: [
                         .font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular),
-                        .foregroundColor: MPG.cyan,
+                        .foregroundColor: MPK.cyan,
                         .backgroundColor: NSColor(white: 0, alpha: 0.05)]))
                 }
                 out.append(NSAttributedString(string: "\n", attributes: [.font: NSFont.systemFont(ofSize: 6)]))
@@ -1168,7 +1168,7 @@ enum MDRender {
                 let level = line.prefix(while: { $0 == "#" }).count
                 let t = String(line[m.upperBound...])
                 let size: CGFloat = [21, 17.5, 15, 13.8, 13, 12.5][min(level, 6) - 1]
-                out.append(inline(t, size: size, color: MPG.text))
+                out.append(inline(t, size: size, color: MPK.text))
                 out.append(NSAttributedString(string: "\n", attributes: [.font: NSFont.systemFont(ofSize: 6)]))
                 continue
             }
@@ -1188,7 +1188,7 @@ enum MDRender {
             }
             if line.range(of: #"^---+$"#, options: .regularExpression) != nil {
                 out.append(NSAttributedString(string: "─" .padding(toLength: 40, withPad: "─", startingAt: 0) + "\n", attributes: [
-                    .font: NSFont.systemFont(ofSize: 9), .foregroundColor: MPG.line2]))
+                    .font: NSFont.systemFont(ofSize: 9), .foregroundColor: MPK.line2]))
                 continue
             }
             out.append(inline(line, size: 13, color: body))
@@ -1296,28 +1296,50 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     }
 
     /// 换皮肤模板：拆掉旧窗口重搭，停在原来那一页、原来的位置
-    func applySkinChange() {
+    func applySkinChange() { rebuildPalace() }
+
+    /// 拆掉旧窗口重搭，停在原来那一页、原来的位置、原来的选中项。
+    /// 换皮肤、看板风切深浅 / 切风格都走这里 —— token 都是搭建时读的，改了必须重搭。
+    /// 豆包（办公模式）· 2026-12-17：原来只带页签与搜索框；现在把知识库页的状态（视图 / 选中 / 筛选）一起带走，
+    /// 并且重搭后让图谱重新读一遍数据（否则新图谱是空的）。
+    private func rebuildPalace() {
         let wasOpen = isOpen
         let tab = modeControl?.selectedSegment ?? 1
         let frame = panel?.frame
         let q = search?.stringValue ?? ""
         let ask = askInput?.string ?? ""
+        let view = kbView, sideMode = kbSideMode, hub = customerHub, note = kbSelectedNote, day = kbDaySelected
+        let folder = kbFolder, type = kbType, cluster = kbCluster, tag = kbTag
         close()
         if let o = tagsObserver { NotificationCenter.default.removeObserver(o); tagsObserver = nil }
         searchGraph?.setHits([], anchors: [])
         panel?.contentView = nil
         panel = nil
         guard wasOpen else { return }
+        kbLoaded = false
         build()
         if let frame { panel?.setFrame(frame, display: true) }
+        kbView = view; kbSideMode = sideMode; customerHub = hub; kbSelectedNote = note; kbDaySelected = day
+        kbFolder = folder; kbType = type; kbCluster = cluster; kbTag = tag
         if !q.isEmpty { search?.stringValue = q }
         selectTab(tab, animated: false)
-        // 豆包（办公模式）· 2026-12-16：原来停在检索页的话，现在回到知识库页的检索视图，提问框里的字也带回来
-        if tab == 0, kbView == "search" {
+        if tab == 0 {
+            kbGraph?.restoreSelection(hub ?? note)
+            kbRefreshDash()
+        }
+        if tab == 0, view == "search" {
             askInput?.string = ask
             askPlaceholder?.isHidden = !ask.isEmpty
         }
         panel?.makeKeyAndOrderFront(nil)
+    }
+
+    /// 系统控件（搜索框 / 输入框）按当前页的外观画：知识库页开着看板风就跟看板风的深浅，别的页跟皮肤
+    private func applyPanelAppearance() {
+        let onKB = (modeControl?.selectedSegment ?? 0) == 0
+        let dark = (MPDash.on && onKB) ? MPDash.dark : MPSkin.active.isDark
+        panel?.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        kbTopShade?.isHidden = !(MPDash.on && onKB && MPDash.dark)
     }
     private var search: NSSearchField?
     private var searchBox: NSView?
@@ -1397,6 +1419,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     private var relayoutButton: NSButton?
     private var customerButton: NSButton?
     private var notesBox: NSView?
+    /// 豆包（办公模式）· 2026-12-17：看板风切到深色时压在顶栏上的一层深色（只在知识库页出现，切到别的页签自动让开）
+    private var kbTopShade: NSView?
     /// 当前选中的客户枢纽（知识库页左栏 / 抽屉 / 图谱共用）
     private var customerHub: Int?
     private var filingBox: NSView?
@@ -1485,6 +1509,16 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
 
         // 豆包（办公模式）· 2026-12-09：顶栏「客户项目」按钮已去掉，
         // 客户信息改由知识库页右侧抽屉承载（旧的 toggleCustomerPanel 一并删除）
+
+        // 豆包（办公模式）· 2026-12-17：看板风切到深色时顶栏也跟着压暗 —— 浅色渐变顶栏配深色页很跳。
+        // 垫在顶栏控件下面（背景板之上），默认藏着，由 applyPanelAppearance() 按「知识库页 + 深色」决定显不显。
+        let kbShade = NSView(frame: NSRect(x: 0, y: h - 52, width: w, height: 52))
+        kbShade.autoresizingMask = [.width, .minYMargin]
+        kbShade.wantsLayer = true
+        kbShade.layer?.backgroundColor = MPDash.base.cgColor
+        kbShade.isHidden = true
+        root.addSubview(kbShade)
+        kbTopShade = kbShade
 
         root.addSubview(top)
 
@@ -1600,20 +1634,20 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let pg = NSView(frame: NSRect(x: 0, y: kbMidH - 104, width: gw, height: 104))
         pg.autoresizingMask = [.width, .minYMargin]
         pg.wantsLayer = true
-        pg.layer?.backgroundColor = MPG.card.cgColor
+        pg.layer?.backgroundColor = MPK.card.cgColor
 
         let asr = NSScrollView(frame: NSRect(x: 16, y: 14, width: gw - 132, height: 76))
         asr.hasVerticalScroller = true
         asr.drawsBackground = false
-        MPGlass.card(asr, radius: 18, fill: MPG.field, clip: true)
+        MPK.card(asr, radius: 18, fill: MPK.field, clip: true)
 
         let ati = NSTextView(frame: NSRect(x: 0, y: 0, width: gw - 132, height: 76))
         ati.isEditable = true
         ati.isRichText = true                 // 保留粘贴进来的格式
         ati.drawsBackground = false
-        ati.font = MPG.font(14)
-        ati.textColor = MPG.text
-        ati.insertionPointColor = MPG.accent
+        ati.font = MPK.font(14)
+        ati.textColor = MPK.text
+        ati.insertionPointColor = MPK.accent
         ati.textContainerInset = NSSize(width: 8, height: 8)
         ati.isVerticallyResizable = true
         ati.isHorizontallyResizable = false
@@ -1628,8 +1662,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         askScroll = asr
 
         let ph = NSTextField(labelWithString: "问一个问题，或直接粘贴一段文字 —— 会基于你的笔记回答")
-        ph.font = MPG.font(13)
-        ph.textColor = MPG.text3
+        ph.font = MPK.font(13)
+        ph.textColor = MPK.text3
         ph.frame = NSRect(x: 26, y: 60, width: gw - 150, height: 18)
         pg.addSubview(ph)
         askPlaceholder = ph
@@ -1640,12 +1674,12 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         askBtn.keyEquivalent = "\r"           // ⌘↩ 也能提交
         askBtn.keyEquivalentModifierMask = [.command]
         askBtn.frame = NSRect(x: gw - 108, y: 44, width: 92, height: 34)
-        MPGlass.primaryButton(askBtn, height: 34)
+        MPK.primaryButton(askBtn, height: 34)
         pg.addSubview(askBtn)
 
         let tip = NSTextField(labelWithString: "⌘↩ 提问 · 支持粘贴富文本与整段文档")
-        tip.font = MPG.font(10)
-        tip.textColor = MPG.text3
+        tip.font = MPK.font(10)
+        tip.textColor = MPK.text3
         tip.frame = NSRect(x: gw - 190, y: 20, width: 174, height: 14)
         tip.alignment = .right
         pg.addSubview(tip)
@@ -1673,11 +1707,11 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let ansBox = NSView(frame: NSRect(x: gw, y: kbMidH - 208, width: w - gw, height: 208))
         ansBox.autoresizingMask = [.minXMargin, .minYMargin]
         ansBox.wantsLayer = true
-        MPGlass.card(ansBox, radius: 20, fill: MPG.card)
+        MPK.card(ansBox, radius: 20, fill: MPK.cardHi)
 
         let ansHead = NSTextField(labelWithString: "答案")
-        ansHead.font = MPG.font(11, .semibold)
-        ansHead.textColor = MPG.text2
+        ansHead.font = MPK.font(11, .semibold)
+        ansHead.textColor = MPK.text2
         ansHead.frame = NSRect(x: 16, y: 178, width: 60, height: 16)
         ansBox.addSubview(ansHead)
 
@@ -1688,7 +1722,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         let atv = NSTextView(frame: NSRect(x: 0, y: 0, width: w - gw - 20, height: 164))
         atv.isEditable = true
         atv.isRichText = true
-        atv.insertionPointColor = MPG.accent
+        atv.insertionPointColor = MPK.accent
         atv.drawsBackground = false
         atv.textContainerInset = NSSize(width: 6, height: 4)
         atv.isVerticallyResizable = true
@@ -1707,6 +1741,15 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
 
         nb.addSubview(sb)
         searchBox = sb
+        if MPDash.on {
+            // 豆包（办公模式）· 2026-12-17：看板风下检索视图也收进一张卡片里，四周留白、底色统一
+            sb.frame = NSRect(x: MPDash.gap, y: kbStatusH + MPDash.gap,
+                              width: w - MPDash.gap * 2, height: kbMidH - MPDash.gap * 2)
+            MPK.card(sb, radius: MPDash.rCard, clip: true)
+            let sep = lineView(NSRect(x: 0, y: pg.frame.height - 1, width: pg.frame.width, height: 1), MPK.line)
+            sep.autoresizingMask = [.width]
+            pg.addSubview(sep)
+        }
 
         // ── 导师模式：嵌 DeepTutor 的 Web UI ──
         let tb = NSView(frame: NSRect(x: 0, y: 0, width: w, height: bodyH))
@@ -1910,6 +1953,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
             kbGraph?.stopTimers()
             kbStopDemo()
         }
+        applyPanelAppearance()
     }
 
     /// 豆包（办公模式）· 2026-12-16：进检索视图 —— 原来「切到检索页」做的事，现在在知识库页里做
@@ -2015,7 +2059,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         ps.lineSpacing = big ? 7 : 4
         let base: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: big ? 14.5 : 12, weight: big ? .medium : .regular),
-            .foregroundColor: big ? MPG.text3 : MPG.text,
+            .foregroundColor: big ? MPK.text3 : MPK.text,
             .paragraphStyle: ps
         ]
         if big {
@@ -2038,7 +2082,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
             }
             let shown = NSAttributedString(string: name, attributes: [
                 .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-                .foregroundColor: MPG.accent,
+                .foregroundColor: MPK.accent,
                 .underlineStyle: NSUnderlineStyle.single.rawValue,
                 .link: "mpnote://\(i)",
                 .paragraphStyle: ps
@@ -2528,6 +2572,17 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     /// 抽屉里当前选中的客户项目：客户枢纽 → 项目名（豆包（办公模式）· 2026-12-09：客户项目并行）
     private var kbDrawerProject: [Int: String] = [:]
 
+    // 豆包（办公模式）· 2026-12-17：知识库页的看板风（见 MPDashboard.swift）
+    private var kbDashColumns: MPDashColumns?
+    private var kbDashKPI: MPDashKPIView?
+    private var kbDashTrend: MPDashTrendView?
+    private var kbDashPanel: MPDashPanel?
+    private var kbDashDays: [MPDashDay] = []
+    /// 趋势图里选中的那一天（nil = 没选）；选中时右侧面板的日期与抽屉都跟着换成这一天
+    private var kbDaySelected: Int?
+    private var kbMoonButton: NSButton?
+    private var kbStyleButton: NSButton?
+
     private func lineView(_ frame: NSRect, _ color: NSColor) -> NSView {
         let v = NSView(frame: frame)
         v.wantsLayer = true
@@ -2549,26 +2604,26 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         guard let b else { return }
         // 液态玻璃：选中的页签 = 白色胶囊 + 深色字；没选中的只有灰字
         b.wantsLayer = true
-        b.layer?.backgroundColor = (on ? MPG.pill : NSColor.clear).cgColor
+        b.layer?.backgroundColor = (on ? MPK.pill : NSColor.clear).cgColor
         b.layer?.cornerRadius = 11
         b.layer?.borderWidth = on ? 1 : 0
-        b.layer?.borderColor = MPG.hair.cgColor
+        b.layer?.borderColor = MPK.hair.cgColor
         b.layer?.shadowColor = NSColor.black.cgColor
         b.layer?.shadowOpacity = on ? 0.10 : 0
         b.layer?.shadowOffset = NSSize(width: 0, height: -2)
         b.layer?.shadowRadius = 6
         b.attributedTitle = NSAttributedString(string: b.title, attributes: [
-            .font: MPG.font(12, on ? .semibold : .regular),
-            .foregroundColor: on ? MPG.text : MPG.text2
+            .font: MPK.font(12, on ? .semibold : .regular),
+            .foregroundColor: on ? MPK.text : MPK.text2
         ])
     }
 
     private func pillStyle(_ b: NSButton, on: Bool, color: NSColor) {
         b.wantsLayer = true
         // 豆包（办公模式）· 2026-12-15：DawnUI 套件下是它的胶囊 —— 选中 = 浅底深字、不描边；没选 = #232323 + 内描边 #3a3a3a
-        if MPDawn.on {
+        if MPK.dawn {
             b.attributedTitle = NSAttributedString(string: b.title, attributes: [
-                .font: MPG.font(10.5, on ? .semibold : .regular),
+                .font: MPK.font(10.5, on ? .semibold : .regular),
                 .foregroundColor: on ? MPDawn.priInk : MPDawn.dim
             ])
             b.layer?.backgroundColor = (on ? MPDawn.pri : MPDawn.s3).cgColor
@@ -2578,10 +2633,10 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
             return
         }
         b.attributedTitle = NSAttributedString(string: b.title, attributes: [
-            .font: MPG.font(10.5, on ? .semibold : .regular),
-            .foregroundColor: on ? MPG.text : MPG.text2
+            .font: MPK.font(10.5, on ? .semibold : .regular),
+            .foregroundColor: on ? MPK.text : MPK.text2
         ])
-        b.layer?.backgroundColor = (on ? MPG.pill : MPG.well).cgColor
+        b.layer?.backgroundColor = (on ? MPK.pill : MPK.well).cgColor
         b.layer?.cornerRadius = 11
         b.layer?.borderWidth = on ? 1 : 0
         b.layer?.borderColor = color.withAlphaComponent(0.9).cgColor
@@ -2592,11 +2647,21 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         // 以前没清空 → 越攒越多 → kbStylePills() 按 3 个下标取标题时数组越界（EXC_BREAKPOINT）→ 在菜单里换肤就崩。
         kbSideTabs.removeAll(); kbViewTabs.removeAll()
         kbTypePills.removeAll(); kbClusterPills.removeAll()
+        // 豆包（办公模式）· 2026-12-17：看板风的三栏只在「看板风」分支里创建 —— 每次搭页先清掉上一次的引用，
+        // 否则切回「跟随皮肤」后 kbRefreshDash() 还会往已经不在页面上的旧视图里塞数据。
+        kbDashColumns = nil; kbDashKPI = nil; kbDashTrend = nil; kbDashPanel = nil
         let tabH: CGFloat = 38, statusH: CGFloat = 26, sideW: CGFloat = 212, drawerW: CGFloat = 348
         let midH = bodyH - tabH - statusH
         let cw = w - sideW - drawerW
         kbMidH = midH
         kbStatusH = statusH
+
+        if MPDash.on {
+            // 豆包（办公模式）· 2026-12-17：看板风的页面底板（低饱和灰绿），盖在玻璃之上、页签栏之下
+            let base = MPDashBase(frame: NSRect(x: 0, y: 0, width: w, height: bodyH))
+            base.autoresizingMask = [.width, .height]
+            nb.addSubview(base)
+        }
 
         // 页签栏
         let tabBar = MPTabBar(frame: NSRect(x: 0, y: bodyH - tabH, width: w, height: tabH))
@@ -2619,10 +2684,15 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
             tabBar.addSubview(b); tabBar.right.append(b)
         }
         kbDemoButton = demoB
+        // 豆包（办公模式）· 2026-12-17：看板风的月亮 —— 点一下切深浅
+        if MPDash.on {
+            let moon = ehButton(MPDash.dark ? "☀" : "☾", action: #selector(kbDashDarkTapped))
+            tabBar.addSubview(moon); tabBar.right.append(moon)
+            kbMoonButton = moon
+        }
 
         // 左栏
         let sideScroll = NSScrollView(frame: NSRect(x: 0, y: statusH, width: sideW, height: midH))
-        sideScroll.autoresizingMask = [.height, .maxXMargin]
         sideScroll.hasVerticalScroller = true
         sideScroll.drawsBackground = false
         sideScroll.borderType = .noBorder
@@ -2630,10 +2700,6 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         side.autoresizingMask = [.width]
         side.padX = 12
         sideScroll.documentView = side
-        let sideLine = lineView(NSRect(x: sideW - 1, y: 0, width: 1, height: midH), EHT.line)
-        sideLine.autoresizingMask = [.height, .minXMargin]
-        sideScroll.addSubview(sideLine)
-        nb.addSubview(sideScroll)
         kbSide = side
         kbSideScroll = sideScroll
 
@@ -2646,8 +2712,6 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         }
         kbGraph = g
         let area = MPGraphArea(canvas: g)
-        area.frame = NSRect(x: sideW, y: statusH, width: cw, height: midH)
-        area.autoresizingMask = [.width, .height]
         area.search.target = self
         area.search.action = #selector(kbSearchChanged)
         area.search.sendsSearchStringImmediately = true
@@ -2659,12 +2723,10 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
             let b = ehButton(t, action: #selector(kbClusterPillTapped(_:)), tag: i)
             area.addPill(b); kbClusterPills.append(b)
         }
-        nb.addSubview(area)
         kbArea = area
 
         // 中间：列表区（总览 / 待办 / 时间线）
         let ls = NSScrollView(frame: NSRect(x: sideW, y: statusH, width: cw, height: midH))
-        ls.autoresizingMask = [.width, .height]
         ls.hasVerticalScroller = true
         ls.drawsBackground = false
         ls.borderType = .noBorder
@@ -2674,46 +2736,92 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         list.backgroundColor = EHT.side
         list.padX = 20
         ls.documentView = list
-        nb.addSubview(ls)
         kbList = list
         kbListScroll = ls
 
         // 中间：宇宙视图
         let uni = MPUniverseView(frame: NSRect(x: sideW, y: statusH, width: cw, height: midH))
-        uni.autoresizingMask = [.width, .height]
         uni.isHidden = true
         uni.onPick = { [weak self] hub in self?.kbSelectCustomer(hub, focus: false) }
-        nb.addSubview(uni)
         kbUniverse = uni
 
         // 右侧抽屉
         let ds = NSScrollView(frame: NSRect(x: w - drawerW, y: statusH, width: drawerW, height: midH))
-        ds.autoresizingMask = [.minXMargin, .height]
         ds.hasVerticalScroller = true
         ds.drawsBackground = false
         ds.borderType = .noBorder
         let drawer = MPListView(frame: NSRect(x: 0, y: 0, width: drawerW, height: midH))
         drawer.autoresizingMask = [.width]
         drawer.padX = 16
-        drawer.backgroundColor = MPG.bar
+        drawer.backgroundColor = MPK.bar
         ds.documentView = drawer
-        let drawerLine = lineView(NSRect(x: 0, y: 0, width: 1, height: midH), EHT.line)
-        drawerLine.autoresizingMask = [.height, .maxXMargin]
-        ds.addSubview(drawerLine)
-        nb.addSubview(ds)
         kbDrawer = drawer
         kbDrawerScroll = ds
+
+        if MPDash.on {
+            // 豆包（办公模式）· 2026-12-17：看板风的三栏 —— 左（进度 + 趋势 + 清单）、中（内容）、右（日期 + 详情）
+            let cols = MPDashColumns(frame: NSRect(x: 0, y: statusH, width: w, height: midH))
+            cols.autoresizingMask = [.width, .height]
+            nb.addSubview(cols)
+            kbDashColumns = cols
+
+            let kpi = MPDashKPIView(frame: NSRect(x: 0, y: 0, width: MPDashColumns.leftW, height: MPDashKPIView.height))
+            cols.left.addSubview(kpi)
+            let trend = MPDashTrendView(frame: NSRect(x: 0, y: 0, width: MPDashColumns.leftW, height: MPDashTrendView.height))
+            trend.onPick = { [weak self] i in self?.kbDashDayPicked(i) }
+            cols.left.addSubview(trend)
+            let sideCard = MPDashCard()
+            sideScroll.autoresizingMask = [.width, .height]   // 跟着卡片走（MPDashCard.layout 会把它铺满）
+            sideCard.addSubview(sideScroll)
+            cols.left.addSubview(sideCard)
+            cols.left.fixed = [.init(view: kpi, height: MPDashKPIView.height, collapsible: false),
+                               .init(view: trend, height: MPDashTrendView.height, collapsible: true)]
+            cols.left.filler = sideCard
+            kbDashKPI = kpi
+            kbDashTrend = trend
+
+            for v in [area, ls, uni] {
+                v.frame = cols.mid.bounds
+                v.autoresizingMask = [.width, .height]
+                cols.mid.addSubview(v)
+            }
+
+            ds.frame = cols.right.card.bounds
+            ds.autoresizingMask = [.width, .height]
+            cols.right.card.addSubview(ds)
+            kbDashPanel = cols.right
+        } else {
+            sideScroll.autoresizingMask = [.height, .maxXMargin]
+            let sideLine = lineView(NSRect(x: sideW - 1, y: 0, width: 1, height: midH), EHT.line)
+            sideLine.autoresizingMask = [.height, .minXMargin]
+            sideScroll.addSubview(sideLine)
+            nb.addSubview(sideScroll)
+
+            area.frame = NSRect(x: sideW, y: statusH, width: cw, height: midH)
+            area.autoresizingMask = [.width, .height]
+            nb.addSubview(area)
+            ls.autoresizingMask = [.width, .height]
+            nb.addSubview(ls)
+            uni.autoresizingMask = [.width, .height]
+            nb.addSubview(uni)
+
+            ds.autoresizingMask = [.minXMargin, .height]
+            let drawerLine = lineView(NSRect(x: 0, y: 0, width: 1, height: midH), EHT.line)
+            drawerLine.autoresizingMask = [.height, .maxXMargin]
+            ds.addSubview(drawerLine)
+            nb.addSubview(ds)
+        }
 
         // 底栏状态条
         let status = NSView(frame: NSRect(x: 0, y: 0, width: w, height: statusH))
         status.autoresizingMask = [.width, .maxYMargin]
         status.wantsLayer = true
-        status.layer?.backgroundColor = MPG.card.cgColor
+        status.layer?.backgroundColor = MPK.bar.cgColor
         let st = NSTextField(labelWithString: "")
         st.font = EHT.mono(10.5)
         st.textColor = EHT.text3
         st.lineBreakMode = .byTruncatingTail
-        st.frame = NSRect(x: 14, y: 5, width: w - 130, height: 16)
+        st.frame = NSRect(x: 14, y: 5, width: w - (MPDash.on ? 250 : 130), height: 16)
         st.autoresizingMask = [.width]
         status.addSubview(st)
         kbStatus = st
@@ -2722,10 +2830,19 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         ub.autoresizingMask = [.minXMargin]
         status.addSubview(ub)
         kbUniverseButton = ub
+        // 豆包（办公模式）· 2026-12-17：看板风的退路 —— 「风格」在看板风与跟随皮肤之间切，想看回原样点它
+        if MPDash.on {
+            let sb = ehButton("风格：看板", action: #selector(kbDashStyleTapped))
+            sb.frame = NSRect(x: w - 196, y: 3, width: 92, height: 20)
+            sb.autoresizingMask = [.minXMargin]
+            status.addSubview(sb)
+            kbStyleButton = sb
+        }
         nb.addSubview(status)
 
         kbToast = MPToast(host: nb)
         kbStylePills()
+        if MPDash.on { nb.layoutSubtreeIfNeeded() }   // 先把三栏摆好，后面渲染列表时宽度才是对的
     }
 
     // MARK: 整页渲染
@@ -2763,6 +2880,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         kbRenderTabs()
         kbStylePills()
         kbApplyView()
+        kbRefreshDash()
     }
 
     private func kbApplyView() {
@@ -2833,11 +2951,101 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
             out = kbCustomerItems(c)
         } else if let i = kbSelectedNote, i < idx.notes.count {
             out = kbNoteItems(i)
+        } else if MPDash.on, let d = kbDaySelected, d < kbDashDays.count {
+            out = kbDayItems(d)
         } else {
             out = kbOverviewDrawerItems()
         }
         drawer.items = out
         if !keepScroll { kbScrollTop(kbDrawerScroll) }
+    }
+
+    // MARK: 看板风（豆包（办公模式）· 2026-12-17，见 MPDashboard.swift）
+
+    /// 刷新左上的进度百分比、近 7 天趋势、右侧面板的日期
+    private func kbRefreshDash() {
+        guard MPDash.on, let kpi = kbDashKPI, let trend = kbDashTrend, let panel = kbDashPanel else { return }
+        // 进度：客户档案的字段收集到哪一步了
+        var total = 0, missing = 0, projects = 0
+        let customers = MPCustomerIndex.shared.customers
+        for c in customers {
+            for g in c.groups {
+                for f in g.fields { total += 1; if f.isMissing { missing += 1 } }
+            }
+            for p in c.projects {
+                projects += 1
+                for f in p.fields { total += 1; if f.isMissing { missing += 1 } }
+            }
+        }
+        if total > 0 {
+            kpi.percent = Int((Double(total - missing) * 100 / Double(total)).rounded())
+            kpi.detail = "已收集 \(total - missing) / \(total) 项 · \(customers.count) 个客户 · \(projects) 个项目"
+        } else {
+            kpi.percent = nil
+            kpi.detail = customers.isEmpty ? "还没有客户档案" : "\(customers.count) 个客户 · 还没有可统计的字段"
+        }
+        // 趋势：近 7 天每天更新了几篇笔记（今天在最后一格），并跟上个 7 天比
+        let now = Date()
+        let days = MPDash.trend(kbMtimes, now: now)
+        kbDashDays = days
+        if let s = kbDaySelected, s >= days.count { kbDaySelected = nil }
+        trend.days = days
+        trend.selected = kbDaySelected
+        trend.prevTotal = MPDash.trend(kbMtimes, now: now.addingTimeInterval(-7 * 86400)).reduce(0) { $0 + $1.count }
+        // 右侧面板：没选日子就显示今天，选了就是那一天
+        if let s = kbDaySelected, s < days.count {
+            panel.caption = "当天更新"
+            panel.dateText = MPDashDate.cn(days[s].date)
+            panel.subText = "\(MPDashDate.weekday(days[s].date)) · 更新 \(days[s].count) 篇"
+        } else {
+            panel.caption = "今天"
+            panel.dateText = MPDashDate.cn(now)
+            panel.subText = "\(MPDashDate.weekday(now)) · 近 7 天更新 \(days.reduce(0) { $0 + $1.count }) 篇"
+        }
+    }
+
+    /// 趋势图里点了某根柱子：选这一天（再点一次取消），抽屉列出这一天更新过的笔记
+    private func kbDashDayPicked(_ i: Int?) {
+        kbDaySelected = i
+        customerHub = nil
+        kbSelectedNote = nil
+        kbGraph?.restoreSelection(nil)
+        kbUniverse?.selectedHub = nil
+        kbRenderSide()
+        kbRenderDrawer()
+        kbRenderStatus()
+        kbRefreshDash()
+    }
+
+    /// 点月亮：看板风的深色 / 浅色（token 是搭建时读的，所以整窗重搭，状态带走）
+    @objc private func kbDashDarkTapped() {
+        MPDash.dark.toggle()
+        rebuildPalace()
+    }
+
+    /// 「风格」：看板风 ⇄ 跟随皮肤（想看回原样就点它）
+    @objc private func kbDashStyleTapped() {
+        MPDash.on.toggle()
+        rebuildPalace()
+    }
+
+    /// 抽屉：某一天更新过的笔记
+    private func kbDayItems(_ d: Int) -> [MPListView.Item] {
+        let day = kbDashDays[d]
+        let idx = MPIndex.shared
+        var out: [MPListView.Item] = []
+        out.append(.title(MPDashDate.cn(day.date), "\(MPDashDate.weekday(day.date)) · 更新 \(day.count) 篇", nil))
+        out.append(.gap(4))
+        var hit = 0
+        for (i, n) in idx.notes.enumerated() {
+            guard i < kbMtimes.count, MPDashDate.cal.isDate(kbMtimes[i], inSameDayAs: day.date) else { continue }
+            hit += 1
+            out.append(.note(false, n.title, n.folder, { [weak self] in self?.kbSelectNote(i, focus: true) }))
+        }
+        if hit == 0 { out.append(.hint("这一天没有更新过笔记")) }
+        out.append(.gap(6))
+        out.append(.hint("点柱子选一天，再点一次取消；点笔记回到它的详情。"))
+        return out
     }
 
     private func kbRenderList() {
@@ -3365,6 +3573,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
 
     /// 图谱点选回调：只改状态，不反过来再调图谱
     private func kbGraphSelected(_ i: Int?) {
+        kbDaySelected = nil
         if let i, i < MPIndex.shared.notes.count {
             if MPCustomerIndex.shared.isBuilt, let c = MPCustomerIndex.shared.hubOf[i] {
                 c.prepare(docs: MPCustomerIndex.shared.docs)
@@ -3382,11 +3591,13 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         kbRenderDrawer()
         kbRenderStatus()
         kbUniverse?.selectedHub = customerHub
+        kbRefreshDash()
     }
 
     private func kbSelectCustomer(_ hub: Int, focus: Bool) {
         guard hub >= 0, hub < MPIndex.shared.notes.count,
               let c = MPCustomerIndex.shared.customer(at: hub) else { return }
+        kbDaySelected = nil
         c.prepare(docs: MPCustomerIndex.shared.docs)
         customerHub = hub
         kbSelectedNote = nil
@@ -3398,6 +3609,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         kbRenderStatus()
         if kbView == "graph" { kbGraph?.select(hub, focus: focus) }
         kbUniverse?.selectedHub = hub
+        kbRefreshDash()
     }
 
     /// 抽屉里换一个项目（客户项目并行）
@@ -3421,6 +3633,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
 
     private func kbSelectNote(_ i: Int, focus: Bool) {
         guard i >= 0, i < MPIndex.shared.notes.count else { return }
+        kbDaySelected = nil
         kbSelectedNote = i
         customerHub = nil
         if kbView != "graph", kbView != "universe" { kbSetView("graph") }
@@ -3428,6 +3641,7 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         kbRenderDrawer()
         kbRenderStatus()
         if kbView == "graph" { kbGraph?.select(i, focus: focus) }
+        kbRefreshDash()
     }
 
     private func kbPickFolder(_ name: String) {
@@ -3592,6 +3806,163 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         }
     }
 
+    /// 调试：知识库页看板风截图 —— dark = 深色；day = 趋势图里点第几根柱子（nil = 不点）
+    /// 豆包（办公模式）· 2026-12-17
+    func debugKBDash(dark: Bool, day: Int?, to path: String) {
+        UserDefaults.standard.set(true, forKey: MPDash.onKey)
+        UserDefaults.standard.set(dark, forKey: MPDash.darkKey)
+        open()
+        selectNotes()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [weak self] in
+            guard let self else { return }
+            self.kbView = "graph"
+            self.kbApplyView()
+            self.kbRenderAll()
+            if let day { self.kbDashDayPicked(day) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { self.snapshot(to: path) }
+        }
+    }
+
+    /// 自检：知识库页的看板风（只读；笔记来自 FILEDROP_VAULT 指的临时库，main.swift 里已经摆好四篇并改好修改时间）
+    /// 查：调色板（灰绿打底 / 亮绿只给选中柱 / 深色读数浅底深字）、近 7 天分桶、三栏宽窄不同且靠留白分开、
+    ///     点柱子 → 日期与数值原地出现 + 抽屉换成那一天、点月亮重搭成深色、关掉看板风回到原样。
+    /// 豆包（办公模式）· 2026-12-17
+    func debugSelfTestKBDash(shot: String?) -> Bool {
+        var ok = 0, bad = 0
+        func check(_ c: Bool, _ what: String) {
+            if c { ok += 1; print("PASS  \(what)") } else { bad += 1; print("FAIL  \(what)") }
+        }
+        func rgb(_ c: NSColor) -> (CGFloat, CGFloat, CGFloat) {
+            let s = c.usingColorSpace(.sRGB) ?? c
+            return (s.redComponent, s.greenComponent, s.blueComponent)
+        }
+        func lum(_ c: NSColor) -> CGFloat { let (r, g, b) = rgb(c); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+        func sat(_ c: NSColor) -> CGFloat {
+            let (r, g, b) = rgb(c)
+            let mx = max(r, g, b), mn = min(r, g, b)
+            return mx <= 0 ? 0 : (mx - mn) / mx
+        }
+        let ud = UserDefaults.standard
+        let wasOn = ud.object(forKey: MPDash.onKey) as? Bool
+        let wasDark = ud.object(forKey: MPDash.darkKey) as? Bool
+        defer {
+            if let wasOn { ud.set(wasOn, forKey: MPDash.onKey) } else { ud.removeObject(forKey: MPDash.onKey) }
+            if let wasDark { ud.set(wasDark, forKey: MPDash.darkKey) } else { ud.removeObject(forKey: MPDash.darkKey) }
+        }
+
+        // ── 调色板 ──
+        ud.set(false, forKey: MPDash.darkKey)
+        let (br, bg, bb) = rgb(MPDash.base)
+        check(lum(MPDash.base) > 0.85 && lum(MPDash.base) < 0.97 && sat(MPDash.base) < 0.08 && bg >= br && bg >= bb,
+              "浅色：页面底是低饱和的灰绿色")
+        check(lum(MPDash.card) > 0.98, "浅色：卡片是实心白")
+        check(sat(MPDash.barIdle) < 0.12, "浅色：没选中的柱子是灰绿，不是亮绿")
+        let (lr, lg, lb) = rgb(MPDash.lime)
+        check(lg > 0.7 && lg > lr * 2 && lg > lb * 2, "亮绿只留给选中的柱子")
+        ud.set(true, forKey: MPDash.darkKey)
+        check(lum(MPDash.base) < 0.1 && lum(MPDash.text) > 0.85, "深色：底色变深、文字跟着变亮")
+        check(lum(MPDash.tipFill) > 0.8 && lum(MPDash.tipInk) < 0.2, "深色：柱顶读数是浅底深字")
+        let (dr, dg, db) = rgb(MPDash.lime)
+        check(dr == lr && dg == lg && db == lb, "深色：选中柱仍是同一抹亮绿")
+        ud.set(false, forKey: MPDash.darkKey)
+        check(lum(MPDash.tipFill) < 0.2 && lum(MPDash.tipInk) > 0.8, "浅色：柱顶读数是深底浅字")
+        check(MPK.bar == NSColor.clear && MPK.dawn == false, "看板风下页签栏 / 抽屉不铺底，DawnUI 的特殊画法让位")
+
+        // ── 近 7 天分桶 ──
+        let cal = MPDashDate.cal
+        let now = Date()
+        let mk: (Int) -> Date = { cal.date(byAdding: .day, value: $0, to: now) ?? now }
+        let t = MPDash.trend([mk(0), mk(0), mk(-1), mk(-3), mk(-6), mk(-7), mk(-10)], now: now)
+        check(t.count == 7 && t.map(\.count) == [1, 0, 0, 1, 0, 1, 2],
+              "近 7 天按天分桶，今天在最后一格，窗口外的（-7、-10）不计入")
+        check(cal.isDate(t[6].date, inSameDayAs: now), "最后一格是今天")
+
+        // ── 三栏：宽窄不同、靠留白分开 ──
+        let cols = MPDashColumns(frame: NSRect(x: 0, y: 0, width: 1320, height: 700))
+        cols.layoutSubtreeIfNeeded()
+        let lw = cols.left.frame.width, mw = cols.mid.frame.width, rw = cols.right.frame.width
+        check(lw != mw && mw != rw && lw != rw, "三栏宽窄不同（左 \(Int(lw)) / 中 \(Int(mw)) / 右 \(Int(rw))）")
+        check(abs(cols.mid.frame.minX - cols.left.frame.maxX - MPDash.gap) < 0.5
+              && abs(cols.right.frame.minX - cols.mid.frame.maxX - MPDash.gap) < 0.5,
+              "卡片之间靠留白分开（间距 \(Int(MPDash.gap))pt）")
+        check(cols.right.card.frame.minX >= 11.9 && cols.right.card.frame.maxY <= cols.right.bounds.maxY - 99,
+              "右侧面板：上面留给日期，下面一块实心卡放详情")
+        let tr = MPDashTrendView(frame: NSRect(x: 0, y: 0, width: lw, height: MPDashTrendView.height))
+        tr.days = t
+        check((0..<7).allSatisfy { tr.index(at: NSPoint(x: tr.barRect($0).midX, y: tr.barRect($0).midY)) == $0 },
+              "点哪根柱子就选中哪根")
+        check(tr.index(at: NSPoint(x: 8, y: 10)) == nil, "数字区不是柱子，点不到")
+        tr.selected = 6
+        check(tr.tipIndex == 6, "选中哪根，柱顶读数就在哪根上原地出现")
+
+        // ── 真页面（浅色）──
+        ud.set(true, forKey: MPDash.onKey)
+        ud.set(false, forKey: MPDash.darkKey)
+        if panel == nil { build() }
+        selectTab(0, animated: false)
+        var tries = 0
+        while MPIndex.shared.notes.isEmpty && tries < 200 {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            tries += 1
+        }
+        check(!MPIndex.shared.notes.isEmpty, "临时库读进索引了（\(MPIndex.shared.notes.count) 篇）")
+        kbRenderAll()
+        panel?.contentView?.layoutSubtreeIfNeeded()
+        check(kbDashColumns != nil && kbDashKPI != nil && kbDashTrend != nil && kbDashPanel != nil, "知识库页搭成了看板风的三栏")
+        check(kbSideScroll?.superview is MPDashCard, "左栏清单收进卡片里")
+        if let sc = kbSideScroll, let card = sc.superview {
+            check(abs(sc.frame.width - card.bounds.width) < 1 && abs(sc.frame.height - card.bounds.height) < 1,
+                  "左栏清单铺满整张卡片（不是只露出列表的尾巴）")
+        } else {
+            check(false, "左栏清单铺满整张卡片")
+        }
+        check(kbDrawerScroll?.superview === kbDashPanel?.card, "详情在右侧面板的实心卡里（并排推开主区，不是盖住）")
+        check(kbArea?.superview === kbDashColumns?.mid, "图谱在中间的内容卡里")
+        check(kbDashTrend?.days.map(\.count) == [0, 0, 0, 1, 0, 1, 1],
+              "趋势图：今天 1 篇、昨天 1 篇、三天前 1 篇，十天前那篇不计入")
+        check(kbDashTrend?.total == 3 && kbDashTrend?.prevTotal == 1, "趋势图：近 7 天 3 篇，上个 7 天 1 篇（较上周 +2）")
+        check(kbDashKPI?.percent == nil && kbDashKPI?.detail == "还没有客户档案", "没有客户档案时进度显示「—」，不编数字")
+        check(kbDashPanel?.dateText == MPDashDate.cn(now) && kbDashPanel?.caption == "今天", "右侧面板顶上显示今天的日期")
+        if let shot { snapshot(to: shot) }
+
+        kbDashDayPicked(3)
+        check(kbDaySelected == 3 && kbDashTrend?.selected == 3 && kbDashTrend?.tipIndex == 3,
+              "点第 4 根柱子：选中，柱顶读数原地出现")
+        check(kbDashPanel?.caption == "当天更新" && kbDashPanel?.dateText == MPDashDate.cn(mk(-3)),
+              "右侧面板换成那一天的日期")
+        if case .title(_, let sub, _)? = kbDrawer?.items.first {
+            check(sub.contains("更新 1 篇"), "抽屉换成那一天：\(sub)")
+        } else {
+            check(false, "抽屉换成那一天")
+        }
+        if let shot { snapshot(to: (shot as NSString).deletingPathExtension + "-pick.png") }
+        kbDashDayPicked(nil)
+        check(kbDaySelected == nil && kbDashPanel?.caption == "今天", "取消后回到今天")
+
+        // ── 点月亮：整页重搭成深色（走真实的按钮路径：kbDashDarkTapped → rebuildPalace）──
+        // rebuildPalace 只在窗口开着的时候才重搭，所以先把窗口摆到前台并让出一下 run loop
+        panel?.makeKeyAndOrderFront(nil)
+        RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.4))
+        check(isOpen, "宫殿窗口在前台（按钮路径的整窗重搭才生效）")
+        kbDashDarkTapped()
+        panel?.contentView?.layoutSubtreeIfNeeded()
+        let midFill = (kbDashColumns?.mid.layer?.backgroundColor).flatMap { NSColor(cgColor: $0) } ?? .white
+        check(MPDash.dark && kbDashColumns != nil && lum(midFill) < 0.2, "点月亮：整页重搭成深色")
+        check(kbTopShade?.isHidden == false, "深色时顶栏跟着压暗（浅色渐变顶栏配深色页会跳）")
+        check(kbDashTrend?.days.map(\.count) == [0, 0, 0, 1, 0, 1, 1] && kbDashKPI != nil, "重搭后趋势图和进度还在（近 7 天 3 篇）")
+        if let shot { snapshot(to: (shot as NSString).deletingPathExtension + "-dark.png") }
+
+        // ── 关掉看板风：回到跟随皮肤的原样（走真实的按钮路径：kbDashStyleTapped → rebuildPalace）──
+        kbDashStyleTapped()
+        check(!MPDash.on && kbDashColumns == nil && kbSideScroll?.superview === notesBox && kbDrawerScroll?.superview === notesBox,
+              "关掉看板风：回到原来的左栏 + 抽屉布局")
+        check(kbTopShade?.isHidden == true && MPK.bar != NSColor.clear, "顶栏压暗撤掉，页签栏 / 抽屉恢复铺底")
+        if let shot { snapshot(to: (shot as NSString).deletingPathExtension + "-skin.png") }
+
+        print("知识库看板风自检：\(ok) 通过 / \(bad) 失败")
+        return bad == 0
+    }
+
     /// 调试：打开知识库页的标签视图 → 可选选中标签和第一个文件 → 截图
     func debugKBTags(tag: String, to path: String) {
         open()
@@ -3652,11 +4023,11 @@ final class MPTabBar: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         // 液态玻璃：页签栏是一条磨砂白带；选中态由白色胶囊表达，不再画下划线
-        layer?.backgroundColor = MPG.bar.cgColor
+        layer?.backgroundColor = MPK.bar.cgColor
         bottomLine.wantsLayer = true
-        bottomLine.layer?.backgroundColor = MPG.line.cgColor
+        bottomLine.layer?.backgroundColor = MPK.line.cgColor
         addSubview(bottomLine)
-        if MPDawn.on {
+        if MPK.dawn {
             let w = MPDawnWormView(x: 0, width: 0)
             w.color = MPDawn.hi
             addSubview(w)
@@ -3666,7 +4037,7 @@ final class MPTabBar: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    private func width(_ b: NSButton) -> CGFloat { EHDraw.size(b.title, MPG.font(12, .semibold)).width + 22 }
+    private func width(_ b: NSButton) -> CGFloat { EHDraw.size(b.title, MPK.font(12, .semibold)).width + 22 }
 
     override func layout() {
         super.layout()
@@ -3727,7 +4098,9 @@ final class MPSearchField: NSSearchField {
 final class MPGraphArea: NSView, MPDawnTickable {
     let stats = NSTextField(labelWithString: "")
     let search = MPSearchField()
-    private let searchWell = MPGlassWell(frame: .zero)
+    /// 豆包（办公模式）· 2026-12-17：看板风下是实心输入槽（不盖玻璃透镜），跟随皮肤时原样
+    private let searchWell = MPGlassWell(frame: .zero, radius: MPDash.on ? 10 : nil, fill: MPK.inputFill,
+                                         stroke: MPK.buttonStroke, ink: MPK.text, lens: !MPDash.on)
     /// 豆包（办公模式）· 2026-12-15：DawnUI 的橡皮搜索框 —— 聚焦时弹性展开
     private let expand = MPDawnSpring(0, response: 0.45, damping: 0.62)
     private(set) var pills: [NSButton] = []
@@ -3738,18 +4111,18 @@ final class MPGraphArea: NSView, MPDawnTickable {
     init(canvas: NSView) {
         self.canvas = canvas
         super.init(frame: .zero)
-        stats.font = MPG.font(10.5)
-        stats.textColor = MPG.text3
+        stats.font = MPK.font(10.5)
+        stats.textColor = MPK.text3
         stats.lineBreakMode = .byTruncatingTail
         addSubview(stats)
-        search.font = MPG.font(11.5)
+        search.font = MPK.font(11.5)
         search.placeholderString = "搜笔记标题或路径…"
         // 液态玻璃：搜索框装进胶囊
         searchWell.embed(search)
         addSubview(searchWell)
         addSubview(canvas)
         search.onFocus = { [weak self] on in
-            guard let self, MPDawn.on else { return }
+            guard let self, MPK.dawn else { return }
             self.expand.to(on ? 1 : 0)
             MPDawnClock.shared.add(self)
             self.needsLayout = true
@@ -3781,11 +4154,11 @@ final class MPGraphArea: NSView, MPDawnTickable {
         stats.frame = NSRect(x: 14, y: y, width: max(W - 28, 40), height: 15)
         y += 15 + 8
         let baseW = min(360, max(W - 28, 80))
-        searchWell.frame = NSRect(x: 14, y: y, width: baseW + (MPDawn.on ? 72 * expand.value : 0), height: 30)
+        searchWell.frame = NSRect(x: 14, y: y, width: baseW + (MPK.dawn ? 72 * expand.value : 0), height: 30)
         y += 30 + 8
         var x: CGFloat = 14
         for b in pills {
-            let w = EHDraw.size(b.title, MPG.font(10.5)).width + 20
+            let w = EHDraw.size(b.title, MPK.font(10.5)).width + 20
             b.frame = NSRect(x: x, y: y, width: w, height: 22)
             x += w + 6
         }
@@ -3823,17 +4196,17 @@ final class MPHitList: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        MPG.bar.setFill()
+        MPK.bar.setFill()
         bounds.fill()
 
         if rows.isEmpty {
             let big = NSAttributedString(string: emptyTitle, attributes: [
                 .font: NSFont.systemFont(ofSize: 17, weight: .medium),
-                .foregroundColor: MPG.text2
+                .foregroundColor: MPK.text2
             ])
             let sub = NSAttributedString(string: emptySub, attributes: [
                 .font: NSFont.systemFont(ofSize: 12),
-                .foregroundColor: MPG.text3
+                .foregroundColor: MPK.text3
             ])
             let bw = bounds.width - 48
             let b1 = big.boundingRect(with: NSSize(width: bw, height: 60), options: .usesLineFragmentOrigin)
@@ -3846,14 +4219,14 @@ final class MPHitList: NSView {
         for (i, r) in rows.enumerated() {
             let y = topInset + 34 + CGFloat(i) * Self.rowH
             let box = NSRect(x: 12, y: y, width: bounds.width - 24, height: Self.rowH - 8)
-            if MPDawn.on {
+            if MPK.dawn {
                 // 豆包（办公模式）· 2026-12-15：DawnUI 的列表行 = 近黑渐变 + 内描边
                 MPDawn.tile(box, radius: 10,
                             top: i == hovered ? MPDawn.s2 : MPDawn.hex(0x18, 0x18, 0x1b),
                             bottom: i == hovered ? MPDawn.s1 : MPDawn.hex(0x11, 0x11, 0x13),
                             stroke: i == hovered ? MPDawn.ln3 : MPDawn.hex(0x2a, 0x2a, 0x2e))
             } else {
-                (i == hovered ? MPG.cardHi : MPG.card).setFill()
+                (i == hovered ? MPK.rowFillHi : MPK.rowFill).setFill()
                 NSBezierPath(roundedRect: box, xRadius: 12, yRadius: 12).fill()
             }
 
@@ -3864,13 +4237,13 @@ final class MPHitList: NSView {
 
             let title = NSAttributedString(string: r.title, attributes: [
                 .font: NSFont.systemFont(ofSize: 12.5, weight: .medium),
-                .foregroundColor: MPG.text
+                .foregroundColor: MPK.text
             ])
             title.draw(in: NSRect(x: box.minX + 22, y: box.minY + 8, width: box.width - 34, height: 18))
 
             let s = NSAttributedString(string: r.snippet, attributes: [
                 .font: NSFont.systemFont(ofSize: 10.5),
-                .foregroundColor: MPG.text2
+                .foregroundColor: MPK.text2
             ])
             s.draw(in: NSRect(x: box.minX + 22, y: box.minY + 27, width: box.width - 34, height: 16))
         }

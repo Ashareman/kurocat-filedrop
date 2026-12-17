@@ -481,6 +481,44 @@ if CommandLine.arguments.contains("--search-merge-test") {
     try? "# CE 认证资料\n\nCE 认证要准备的文件清单。\n".write(to: dir.appendingPathComponent("CE认证资料.md"), atomically: true, encoding: .utf8)
     exit(MindPalace.shared.debugSelfTestSearchMerge(shot: shot) ? 0 : 1)
 }
+// 豆包（办公模式）· 2026-12-17：知识库页看板风自检（临时知识库 + 临时状态目录，不动真实数据）
+//   FILEDROP_VAULT=<临时库> FILEDROP_STATE=<临时状态> KUROCAT_LARK_STATE=<临时状态>/lark.json \
+//   KuroCat --kb-dash-test [截图路径]      （另存 <截图>-dark.png / <截图>-skin.png）
+if CommandLine.arguments.contains("--kb-dash-test") {
+    requireSandbox(["FILEDROP_VAULT", "FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--kb-dash-test")
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let ai = CommandLine.arguments.firstIndex(of: "--kb-dash-test")!
+    let shot = (ai + 1 < CommandLine.arguments.count && !CommandLine.arguments[ai + 1].hasPrefix("--"))
+        ? CommandLine.arguments[ai + 1] : nil
+    // 临时库里放四篇笔记，修改时间分别是今天 / 昨天 / 三天前 / 十天前（十天前那篇在 7 天窗口外）
+    let vault = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FILEDROP_VAULT"] ?? "")
+    let dir = vault.appendingPathComponent("笔记")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+    let now = Date()
+    for (name, offset) in [("今天更新.md", 0), ("昨天更新.md", -1), ("三天前更新.md", -3), ("十天前更新.md", -10)] {
+        let u = dir.appendingPathComponent(name)
+        try? "# \(name)\n\n看板风自检用的临时笔记。\n".write(to: u, atomically: true, encoding: .utf8)
+        let d = cal.date(byAdding: .day, value: offset, to: now) ?? now
+        try? FileManager.default.setAttributes([.modificationDate: d], ofItemAtPath: u.path)
+    }
+    exit(MindPalace.shared.debugSelfTestKBDash(shot: shot) ? 0 : 1)
+}
+// 豆包（办公模式）· 2026-12-17：知识库页看板风截图（读真实知识库，只读）
+//   KuroCat --kb-dash-shot <png> [light|dark] [第几根柱子]
+if let idx = CommandLine.arguments.firstIndex(of: "--kb-dash-shot"), idx + 1 < CommandLine.arguments.count {
+    let path = CommandLine.arguments[idx + 1]
+    let mode = (idx + 2 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 2] : "light"
+    let day = (idx + 3 < CommandLine.arguments.count) ? Int(CommandLine.arguments[idx + 3]) : nil
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    MindPalace.shared.debugKBDash(dark: mode == "dark", day: day, to: path)
+    RunLoop.current.run(until: Date().addingTimeInterval(5.6))
+    print("snapshot: \(path)")
+    exit(0)
+}
 // 豆包（办公模式）· 2026-12-15：图片预览自检（读临时状态里的待办流程 / 线索 / 完成记录；只往截图前缀所在的临时目录写图）
 //   FILEDROP_STATE=<临时状态> KuroCat --image-preview-test <截图前缀>
 if let idx = CommandLine.arguments.firstIndex(of: "--image-preview-test") {

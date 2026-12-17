@@ -12,23 +12,24 @@ import AppKit
 /// 思维宫殿主题 token。
 /// 豆包（办公模式）· 2026-12-11：Event Horizon 的深色 token 整套换成液态玻璃浅色 token（见 MPGlass.swift）。
 /// 成员名不变，宫殿里几百处 EHT.xxx 自动跟着换肤。
+/// 豆包（办公模式）· 2026-12-17：知识库页加了「看板风」（见 MPDashboard.swift）——
+/// 看板风开着时 EHT 走 MPDash 的调色板，关着原样走皮肤；EHT 只有知识库页与客户信息卡片在用，别的页不受影响。
 enum EHT {
-    // 豆包（办公模式）· 2026-12-11：改成计算属性，跟着皮肤模板走（原来是 static let，第一次读到就定死了）
-    static var bg: NSColor { MPG.pill }        // 浮层 / 节点 / 提示框的底：乳白
-    static var bg2: NSColor { MPG.card }       // 次级底：半透明玻璃卡
-    static let side = NSColor.clear            // 侧栏 / 列表底：透明，露出玻璃
-    static var line: NSColor { MPG.line }
-    static var line2: NSColor { MPG.line2 }
-    static var green: NSColor { MPG.green }
-    static var cyan: NSColor { MPG.cyan }
-    static var amber: NSColor { MPG.amber }
-    static var red: NSColor { MPG.red }
-    static var violet: NSColor { MPG.violet }
-    static var bright: NSColor { MPG.text }
-    static var text: NSColor { MPG.text }
-    static var text2: NSColor { MPG.text2 }
-    static var text3: NSColor { MPG.text3 }
-    static var dim: NSColor { MPG.dim }
+    static var bg: NSColor { MPDash.on ? MPDash.pill : MPG.pill }      // 浮层 / 节点 / 提示框的底：乳白
+    static var bg2: NSColor { MPDash.on ? MPDash.well : MPG.card }     // 次级底：半透明玻璃卡
+    static let side = NSColor.clear            // 侧栏 / 列表底：透明，露出玻璃 / 卡片
+    static var line: NSColor { MPDash.on ? MPDash.line : MPG.line }
+    static var line2: NSColor { MPDash.on ? MPDash.line2 : MPG.line2 }
+    static var green: NSColor { MPDash.on ? MPDash.green : MPG.green }
+    static var cyan: NSColor { MPDash.on ? MPDash.cyan : MPG.cyan }
+    static var amber: NSColor { MPDash.on ? MPDash.amber : MPG.amber }
+    static var red: NSColor { MPDash.on ? MPDash.red : MPG.red }
+    static var violet: NSColor { MPDash.on ? MPDash.violet : MPG.violet }
+    static var bright: NSColor { MPDash.on ? MPDash.text : MPG.text }
+    static var text: NSColor { MPDash.on ? MPDash.text : MPG.text }
+    static var text2: NSColor { MPDash.on ? MPDash.text2 : MPG.text2 }
+    static var text3: NSColor { MPDash.on ? MPDash.text3 : MPG.text3 }
+    static var dim: NSColor { MPDash.on ? MPDash.text3 : MPG.dim }
     static let ink = NSColor.white              // 徽标上的字：白
 
     static func hex(_ r: Int, _ g: Int, _ b: Int, _ a: CGFloat = 1) -> NSColor {
@@ -46,7 +47,7 @@ enum EHT {
         case "MCS": return cyan
         case "MTC": return green
         case "MBB": return amber
-        case "AIC": return MPG.accent
+        case "AIC": return MPDash.on ? MPDash.accent : MPG.accent
         default:    return violet
         }
     }
@@ -592,7 +593,8 @@ final class MPListView: NSView {
                 let cs = "\(count)", cf = EHT.mono(11.5)
                 EHDraw.line(cs, cf, EHT.text, x: x + w * 0.42 + 8 + 40 - EHDraw.size(cs, cf).width, y: y + 4)
                 let bx = x + w * 0.42 + 60, bw = w - (w * 0.42 + 60)
-                NSColor(red: 0.047, green: 0.122, blue: 0.090, alpha: 1).setFill()
+                // 豆包（办公模式）· 2026-12-17：看板风下轨道用浅灰绿槽，不再是 Event Horizon 的深色槽
+                (MPDash.on ? MPDash.well : NSColor(red: 0.047, green: 0.122, blue: 0.090, alpha: 1)).setFill()
                 NSBezierPath(rect: NSRect(x: bx, y: y + 9, width: bw, height: 6)).fill()
                 EHT.green.setFill()
                 NSBezierPath(rect: NSRect(x: bx, y: y + 9, width: max(bw * frac, 2), height: 6)).fill()
@@ -717,9 +719,9 @@ final class MPToast {
     init(host: NSView) {
         self.host = host
         box.wantsLayer = true
-        box.layer?.backgroundColor = MPG.pill.cgColor
+        box.layer?.backgroundColor = MPK.pill.cgColor
         box.layer?.borderWidth = 1
-        box.layer?.borderColor = MPG.hair.cgColor
+        box.layer?.borderColor = MPK.hair.cgColor
         box.layer?.cornerRadius = 15
         box.layer?.shadowColor = NSColor.black.cgColor
         box.layer?.shadowOpacity = 0.14
@@ -734,7 +736,7 @@ final class MPToast {
     }
 
     func show(_ text: String) {
-        if MPDawn.on { showStacked(text); return }
+        if MPK.dawn { showStacked(text); return }
         label.stringValue = text
         label.sizeToFit()
         let w = label.frame.width + 28, h: CGFloat = 30
