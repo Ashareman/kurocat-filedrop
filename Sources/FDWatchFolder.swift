@@ -95,6 +95,16 @@ final class FDWatchFolder {
         return config.path
     }
 
+    /// 状态行（豆包（办公模式）· 2026-12-17：设置页与归位页共用；原来写在设置页里）
+    func statusLine(_ st: FDArchiveStats) -> String {
+        if !isEnabled { return path.isEmpty ? "关着 · 先选一个目录" : "关着" }
+        guard dir != nil else { return "目录不见了：" + (path as NSString).abbreviatingWithTildeInPath }
+        var s = "已归档 \(st.watch)（自动 \(st.watch - st.watchManual) · 你选的 \(st.watchManual)）"
+        if waiting > 0 { s += " · \(waiting) 个待选" }
+        if baselineCount > 0 && st.watch == 0 { s += " · 启用时 \(baselineCount) 个未认" }
+        return s
+    }
+
     var dir: URL? {
         let p = path
         guard !p.isEmpty else { return nil }

@@ -2085,16 +2085,6 @@ final class KuroTabBarView: NSView {
 }
 
 /// Consolidated KuroCat Preferences window (warm light/dark adaptive cards, 3 tabs, releases contentView on close).
-/// 豆包（办公模式）· 2026-12-14：监视目录状态行
-private func watchStatusLine(_ w: FDWatchFolder, _ st: FDArchiveStats) -> String {
-    if !w.isEnabled { return w.path.isEmpty ? "关着 · 先选一个目录" : "关着" }
-    guard w.dir != nil else { return "目录不见了：" + (w.path as NSString).abbreviatingWithTildeInPath }
-    var s = "已归档 \(st.watch)（自动 \(st.watch - st.watchManual) · 你选的 \(st.watchManual)）"
-    if w.waiting > 0 { s += " · \(w.waiting) 个待选" }
-    if w.baselineCount > 0 && st.watch == 0 { s += " · 启用时 \(w.baselineCount) 个未认" }
-    return s
-}
-
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     var onSettingsChanged: (() -> Void)?
     var onScaleChanged: ((CGFloat) -> Void)?
@@ -2122,9 +2112,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private var skillWindow: AISkillWindowController?
     private var skillHintLabel: NSTextField?
     private var skillsObserver: NSObjectProtocol?
-    /// 豆包（办公模式）· 2026-12-14：监视目录开关、状态变化监听
-    private var watchSwitch: KuroSwitchControl?
-    private var watchObserver: NSObjectProtocol?
     private var liquidGlassSwitch: KuroSwitchControl?
 
     var activeTab: Int = 0
@@ -2191,10 +2178,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         skillsObserver = NotificationCenter.default.addObserver(forName: .fdAISkillsChanged, object: nil, queue: .main) { [weak self] _ in
             self?.onAISkillsChanged()
         }
-        // 豆包（办公模式）· 2026-12-14：监视目录状态变了（送出 / 归档 / 目录不见了）就刷新这一页
-        watchObserver = NotificationCenter.default.addObserver(forName: .fdWatchChanged, object: nil, queue: .main) { [weak self] _ in
-            self?.onWatchChanged()
-        }
     }
 
     required init?(coder: NSCoder) {
@@ -2203,7 +2186,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     deinit {
         if let o = skillsObserver { NotificationCenter.default.removeObserver(o) }
-        if let o = watchObserver { NotificationCenter.default.removeObserver(o) }
     }
 
     private func tr(_ zh: String, _ en: String, _ ru: String) -> String {
@@ -2233,7 +2215,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         rotSlider = nil; rotValLabel = nil; scaleSlider = nil; scaleValLabel = nil
         liquidGlassSwitch = nil
         skillHintLabel = nil
-        watchSwitch = nil
     }
 
     func syncWindowLevel() {
@@ -2707,60 +2688,37 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 card.addSubview(pVolVal); purrValLabel = pVolVal
             }
         } else if activeTab == 2 {
-            // 豆包（办公模式）· 2026-12-14：监视目录。往里面存文件就自动识别归档，不用拖
+            // 豆包（办公模式）· 2026-12-17：监视目录的设置挪到思维宫殿的「归位」页顶上了，这里只留一行指引 + 当前状态
             let wf = FDWatchFolder.shared
             let wst = FDArchiveLog.stats()
-            let wdir = wf.dir
-            addCard(rows: 4) { card, rh in
+            addCard(rows: 2) { card, rh in
                 card.addSubview(makeLabel(tr("监视目录自动归档（存进去就认，不用拖）",
                                              "Watch folder (auto-file on save)",
-                                             "Следить за папкой (авторазбор)"), yPos: 3, width: 360))
-                let wSw = makeSwitch(wf.isEnabled && wdir != nil, action: #selector(onToggleWatchFolder(_:)), yPos: 3)
-                card.addSubview(wSw); watchSwitch = wSw
+                                             "Следить за папкой (авторазбор)"), yPos: 3, width: 300))
+                card.addSubview(makeBtn(tr("去归位页设置", "Open Filing Page", "Открыть страницу «归位»"),
+                                        variant: .secondary, action: #selector(onTapOpenWatchSetting),
+                                        frame: NSRect(x: cardW - 16 - 112, y: 3 + 8, width: 112, height: 24),
+                                        fontSize: 12))
                 addRowDivider(card, yPos: 3 + rh)
 
                 let r1 = 3 + rh
-                let pathText = wdir.map { ($0.path as NSString).abbreviatingWithTildeInPath }
-                    ?? tr("还没选目录", "No folder chosen", "Папка не выбрана")
-                let pLbl = makeLabel(pathText, yPos: r1, width: cardW - 32 - 64 - 8 - 56 - 8)
-                pLbl.lineBreakMode = .byTruncatingMiddle
-                pLbl.toolTip = wdir?.path
-                card.addSubview(pLbl)
-                card.addSubview(makeBtn(tr("选择…", "Choose…", "Выбрать…"), variant: .secondary,
-                                        action: #selector(onTapWatchChoose),
-                                        frame: NSRect(x: cardW - 16 - 56 - 8 - 64, y: r1 + 8, width: 64, height: 24),
-                                        fontSize: 12))
-                card.addSubview(makeBtn(tr("清除", "Clear", "Очистить"), variant: .secondary,
-                                        action: #selector(onTapWatchClear),
-                                        frame: NSRect(x: cardW - 16 - 56, y: r1 + 8, width: 56, height: 24),
-                                        fontSize: 12))
-                addRowDivider(card, yPos: r1 + rh)
-
-                let r2 = 3 + rh * 2
-                let stLbl = makeLabel(watchStatusLine(wf, wst), yPos: r2, width: cardW - 32 - 76 - 8 - 76 - 8)
+                let hint = NSTextField(labelWithString: tr("设置在「思维宫殿 → 归位」页顶上",
+                                                          "Set it at the top of Mind Palace → Filing",
+                                                          "Настраивается вверху страницы «Дворец мысли → 归位»"))
+                hint.font = .systemFont(ofSize: 12)
+                hint.textColor = KuroUITheme.secondaryInk
+                hint.lineBreakMode = .byTruncatingTail
+                hint.sizeToFit()
+                let hintW = min(hint.frame.width, cardW - 32 - 200)
+                hint.frame = NSRect(x: 16, y: r1 + 11, width: hintW, height: 19)
+                card.addSubview(hint)
+                let stLbl = makeLabel(wf.statusLine(wst), yPos: r1, width: max(60, cardW - 40 - hintW))
                 stLbl.font = .systemFont(ofSize: 12)
                 stLbl.textColor = KuroUITheme.secondaryInk
                 stLbl.lineBreakMode = .byTruncatingTail
+                stLbl.frame.origin.x = 16 + hintW + 12
+                stLbl.toolTip = stLbl.stringValue
                 card.addSubview(stLbl)
-                card.addSubview(makeBtn(tr("立即扫描", "Scan now", "Сканировать"), variant: .secondary,
-                                        action: #selector(onTapWatchScan),
-                                        frame: NSRect(x: cardW - 16 - 76 - 8 - 76, y: r2 + 8, width: 76, height: 24),
-                                        fontSize: 12))
-                card.addSubview(makeBtn(tr("重认全部", "Re-file all", "Пересмотреть всё"), variant: .secondary,
-                                        action: #selector(onTapWatchReall),
-                                        frame: NSRect(x: cardW - 16 - 76, y: r2 + 8, width: 76, height: 24),
-                                        fontSize: 12))
-                addRowDivider(card, yPos: r2 + rh)
-
-                let r3 = 3 + rh * 3
-                let tip = NSTextField(wrappingLabelWithString: tr("有把握的直接归档，没把握的摆牌问你，不会无脑存放。正在写入的文件会等它写完再认；换目录时里面已有的文件先不认。",
-                                                                  "Clear cases are filed automatically; unclear ones are asked on the card table. Files still being written wait; files already in the folder when you switch to it are left alone.",
-                                                                  "Ясные файлы архивируются сразу, неясные — спрашиваются. Незавершённые файлы ждут; уже лежавшие в папке не трогаются."))
-                tip.font = .systemFont(ofSize: 11)
-                tip.textColor = KuroUITheme.secondaryInk
-                tip.preferredMaxLayoutWidth = cardW - 32
-                tip.frame = NSRect(x: 16, y: r3 + 4, width: cardW - 32, height: 32)
-                card.addSubview(tip)
             }
 
             addCard(rows: 10) { card, rh in
@@ -3081,59 +3039,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         rebuildUI()
     }
 
-    // MARK: 监视目录（豆包（办公模式）· 2026-12-14）
+    // MARK: 监视目录（豆包（办公模式）· 2026-12-14 新增；2026-12-17 设置挪到思维宫殿「归位」页）
 
-    @objc private func onWatchChanged() {
-        guard window?.isVisible == true, activeTab == 2 else { return }
-        rebuildUI()
-    }
-
-    @objc private func onToggleWatchFolder(_ sender: NSControl) {
-        let w = FDWatchFolder.shared
-        let on = (sender as? KuroSwitchControl)?.isOn == true
-        if on, w.dir == nil {
-            // 还没选目录：先选，选完自动打开
-            pickWatchFolder(turnOn: true)
-            return
-        }
-        w.configure(path: w.path.isEmpty ? nil : w.path, enabled: on)
-        rebuildUI()
-    }
-
-    @objc private func onTapWatchChoose() { pickWatchFolder(turnOn: FDWatchFolder.shared.isEnabled) }
-
-    @objc private func onTapWatchClear() {
-        FDWatchFolder.shared.configure(path: nil, enabled: false)
-        rebuildUI()
-    }
-
-    @objc private func onTapWatchScan() {
-        FDWatchFolder.shared.scanNow()
-        rebuildUI()
-    }
-
-    @objc private func onTapWatchReall() {
-        FDWatchFolder.shared.recognizeAll()
-        rebuildUI()
-    }
-
-    private func pickWatchFolder(turnOn: Bool) {
-        guard let win = window else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.canCreateDirectories = true
-        panel.prompt = tr("就这个目录", "Use This Folder", "Эту папку")
-        panel.message = tr("把文件存进这个目录，猫会自动识别并归档",
-                           "Save files into this folder and the cat files them for you",
-                           "Сохраняйте файлы в эту папку — кот разложит их сам")
-        panel.beginSheetModal(for: win) { [weak self] resp in
-            if resp == .OK, let u = panel.url {
-                FDWatchFolder.shared.configure(path: u.path, enabled: turnOn || FDWatchFolder.shared.isEnabled)
-            }
-            self?.rebuildUI()
-        }
+    /// 设置页只留指引：点一下关掉设置、打开思维宫殿的归位页
+    @objc private func onTapOpenWatchSetting() {
+        window?.close()
+        MindPalace.shared.open()
+        MindPalace.shared.selectFiling()
     }
 
     @objc private func onToggleSkillAutoGenerate(_ sender: NSControl) {

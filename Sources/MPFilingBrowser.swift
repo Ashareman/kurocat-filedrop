@@ -1301,10 +1301,13 @@ final class MPFilingColumns: NSView {
     var ratio: CGFloat = 0.63
     var statsHeight: CGFloat = 0
     var barHeight: CGFloat = 0
+    /// 豆包（办公模式）· 2026-12-17：左栏顶上那条监视目录设置的高度（0 = 没有）
+    var watchHeight: CGFloat = 0
     weak var browser: NSView?
     weak var stats: NSView?
     weak var bar: NSView?
     weak var scroll: NSView?
+    weak var watch: NSView?
 
     override func resizeSubviews(withOldSize oldSize: NSSize) { place() }
 
@@ -1318,7 +1321,10 @@ final class MPFilingColumns: NSView {
         guard b.width > 1, b.height > 1 else { return }
         let rw = (b.width * ratio).rounded()
         let right = max(0, b.width - rw)
-        browser?.frame = NSRect(x: 0, y: 0, width: rw, height: b.height)
+        let wh = min(watchHeight, max(0, b.height - 120))
+        watch?.frame = NSRect(x: 0, y: b.height - wh, width: rw, height: wh)
+        watch?.isHidden = wh <= 0
+        browser?.frame = NSRect(x: 0, y: 0, width: rw, height: max(0, b.height - wh))
         stats?.frame = NSRect(x: rw, y: b.height - statsHeight, width: right, height: statsHeight)
         bar?.frame = NSRect(x: rw, y: b.height - statsHeight - barHeight, width: right, height: barHeight)
         scroll?.frame = NSRect(x: rw, y: 0, width: right, height: max(0, b.height - statsHeight - barHeight))

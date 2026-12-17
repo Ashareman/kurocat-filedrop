@@ -1217,6 +1217,16 @@ if let idx = CommandLine.arguments.firstIndex(of: "--filing-browser-test"),
     exit(MPFilingBrowserSelfTest.run(shots: CommandLine.arguments[idx + 1]) ? 0 : 1)
 }
 
+// 豆包（办公模式）· 2026-12-17：归位页顶上的监视目录设置（开关 / 选目录 / 清除 / 立即扫描 / 重认全部）
+//   离线自检：KuroCat --filing-watch-test <截图目录>
+//     配合 FILEDROP_STATE（临时状态）/ FILEDROP_ARCHIVE_FILE（临时流水），不动真实数据
+if let idx = CommandLine.arguments.firstIndex(of: "--filing-watch-test"),
+   idx + 1 < CommandLine.arguments.count {
+    MPFilingWatchSelfTest.guardSandbox()
+    _ = NSApplication.shared
+    exit(MPFilingWatchSelfTest.run(shots: CommandLine.arguments[idx + 1]) ? 0 : 1)
+}
+
 if let idx = CommandLine.arguments.firstIndex(of: "--filing-shot"),
    idx + 1 < CommandLine.arguments.count {
     let path = CommandLine.arguments[idx + 1]

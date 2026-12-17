@@ -1435,6 +1435,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
     private var filingRecords: [FDArchiveRecord] = []
     /// 豆包（办公模式）· 2026-12-11：归位页右上角的判断链条统计（手动比例 / 谁拍的板 / 优化建议）
     private var filingStats: MPFilingStatsView?
+    /// 豆包（办公模式）· 2026-12-17：归位页顶上的监视目录设置（指定目录存进去就自动归位）
+    private var filingWatch: MPFilingWatchView?
 
     private func build() {
         let w: CGFloat = 1320, h: CGFloat = 820
@@ -1543,7 +1545,18 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         // 面包屑、搜索、排序、选中目录的信息），点哪个目录右边的流水就只看它的归位记录。
         // 2026-12-16 早些时候做的「档案室」（滑动档案盒）和更早的目录星系放射图都已移除。
         let rw = (w * 0.63).rounded()
-        let browser = MPFilingBrowserView(frame: NSRect(x: 0, y: 0, width: rw, height: bodyH))
+        // 豆包（办公模式）· 2026-12-17：监视目录（选一个目录，存进去就自动归位）的设置放在归位页顶上，
+        // 从设置页挪过来的；浏览器让出这一条的高度。
+        let watchH = MPFilingWatchView.height
+        let watchView = MPFilingWatchView(frame: NSRect(x: 0, y: bodyH - watchH, width: rw, height: watchH))
+        watchView.autoresizingMask = []
+        watchView.onChanged = { [weak self] in self?.reloadFiling() }
+        fb.addSubview(watchView)
+        fb.watch = watchView
+        fb.watchHeight = watchH
+        filingWatch = watchView
+
+        let browser = MPFilingBrowserView(frame: NSRect(x: 0, y: 0, width: rw, height: bodyH - watchH))
         browser.autoresizingMask = []
         browser.registerForDraggedTypes([.string])
         browser.onDrop = { [weak self] name, label in self?.moveTo(name, label) }
@@ -2422,6 +2435,8 @@ final class MindPalace: NSObject, NSTextViewDelegate, WKNavigationDelegate {
         // 豆包（办公模式）· 2026-12-11：统计头跟着流水重算，顶栏也报一下手动比例
         let s = FDArchiveLog.stats()
         filingStats?.update(s)
+        // 豆包（办公模式）· 2026-12-17：监视目录那条也跟着刷新（已归档数 / 待选数会变）
+        filingWatch?.refresh()
         let ratio = s.files > 0 ? String(format: " · 手动 %.0f%%", s.manualRatio * 100) : ""
         // 豆包（办公模式）· 2026-12-16：提示跟着目录浏览器改 —— 点目录只看它的记录，拖记录到目录上改判
         meta?.stringValue = "最近归位 \(filingRecords.count) 个\(ratio) · 点目录只看它的记录 · 拖记录改判 · 点记录改标签"
