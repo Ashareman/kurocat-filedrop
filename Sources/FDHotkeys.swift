@@ -3,6 +3,7 @@
 //  全局快捷键（可配置）+ 快速存入待办的小面板。
 //
 //  豆包（办公模式）· 2026-12-11 新增
+//  豆包（办公模式）· 2026-12-17：剪藏气泡弹出期间的快捷键（收进知识库 / 存成待办 / 记入周报 / 问猫猫 / 看大图 / 收起）
 //
 
 import AppKit
@@ -53,6 +54,45 @@ enum FDHotkeyAction: String, CaseIterable {
     }
 }
 
+// MARK: - 剪藏气泡弹出期间的快捷键（豆包（办公模式）· 2026-12-17）
+
+/// 气泡在的时候才注册，气泡一收起就全部注销。
+/// 走 Carbon 全局热键：按下去不会漏到前面的应用里，也不需要「输入监控」权限。
+/// 组合固定、不可改；和用户自定义的全局热键撞上、或被别的应用占了，那个键就不注册，气泡上也不画它的键帽。
+enum FDBubbleKey: UInt32, CaseIterable {
+    case save = 1      // 收进知识库
+    case todo = 2      // 存成待办
+    case weekly = 3    // 记入周报
+    case ask = 4       // 问问猫猫
+    case preview = 5   // 看大图（图片气泡）
+    case close = 6     // 收起
+
+    var title: String {
+        switch self {
+        case .save: return "收进知识库"
+        case .todo: return "存成待办"
+        case .weekly: return "记入周报"
+        case .ask: return "问问猫猫"
+        case .preview: return "看大图"
+        case .close: return "收起"
+        }
+    }
+
+    var spec: FDHotkeySpec {
+        switch self {
+        case .save: return FDHotkeySpec(keyCode: 0x12, modifiers: FDHotkeySpec.ctrlOpt, enabled: true)     // ⌃⌥1
+        case .todo: return FDHotkeySpec(keyCode: 0x13, modifiers: FDHotkeySpec.ctrlOpt, enabled: true)     // ⌃⌥2
+        case .weekly: return FDHotkeySpec(keyCode: 0x14, modifiers: FDHotkeySpec.ctrlOpt, enabled: true)   // ⌃⌥3
+        case .ask: return FDHotkeySpec(keyCode: 0x15, modifiers: FDHotkeySpec.ctrlOpt, enabled: true)      // ⌃⌥4
+        case .preview: return FDHotkeySpec(keyCode: 0x31, modifiers: FDHotkeySpec.ctrlOpt, enabled: true)  // ⌃⌥空格
+        case .close: return FDHotkeySpec(keyCode: 0x07, modifiers: FDHotkeySpec.ctrlOpt, enabled: true)    // ⌃⌥X
+        }
+    }
+
+    /// 气泡上画出来的样子：⌃⌥1、⌃⌥空格、⌃⌥X
+    var display: String { spec.display }
+}
+
 // MARK: - 组合
 
 struct FDHotkeySpec: Equatable {
@@ -75,8 +115,15 @@ final class FDHotkeys {
     private var handlerRef: EventHandlerRef?
     private let signature: OSType = 0x4B43_5448   // "KCTH"
 
+    /// 豆包（办公模式）· 2026-12-17：气泡热键
+    private static let bubbleSignature: OSType = 0x4B43_5442   // "KCTB"
+    private var bubbleRefs: [UInt32: EventHotKeyRef] = [:]
+    private var bubbleOK: Set<UInt32> = []
+
     /// 命中热键（主线程）
     var onAction: ((FDHotkeyAction) -> Void)?
+    /// 气泡在的时候按到了它的快捷键（主线程）
+    var onBubble: ((FDBubbleKey) -> Void)?
 
     private init() {}
 
@@ -107,25 +154,32 @@ final class FDHotkeys {
 
     // MARK: 注册
 
+    private func ensureHandler() {
+        if handlerRef != nil { return }
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ -> OSStatus in
+            var hotID = EventHotKeyID()
+            // 'hkid'：当前 SDK 的 Swift 接口里没有导出 kEventParamHotKeyID，直接用四字符码
+            let st = GetEventParameter(event,
+                                       EventParamName(0x686B6964),
+                                       EventParamType(typeEventHotKeyID),
+                                       nil,
+                                       MemoryLayout<EventHotKeyID>.size,
+                                       nil,
+                                       &hotID)
+            guard st == noErr else { return st }
+            let sig = hotID.signature
+            let id = hotID.id
+            DispatchQueue.main.async {
+                if sig == FDHotkeys.bubbleSignature { FDHotkeys.shared.dispatchBubble(id) }
+                else { FDHotkeys.shared.dispatch(id) }
+            }
+            return noErr
+        }, 1, &spec, nil, &handlerRef)
+    }
+
     func install() {
-        if handlerRef == nil {
-            var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-            InstallEventHandler(GetApplicationEventTarget(), { _, event, _ -> OSStatus in
-                var hotID = EventHotKeyID()
-                // 'hkid'：当前 SDK 的 Swift 接口里没有导出 kEventParamHotKeyID，直接用四字符码
-                let st = GetEventParameter(event,
-                                           EventParamName(0x686B6964),
-                                           EventParamType(typeEventHotKeyID),
-                                           nil,
-                                           MemoryLayout<EventHotKeyID>.size,
-                                           nil,
-                                           &hotID)
-                guard st == noErr else { return st }
-                let id = hotID.id
-                DispatchQueue.main.async { FDHotkeys.shared.dispatch(id) }
-                return noErr
-            }, 1, &spec, nil, &handlerRef)
-        }
+        ensureHandler()
         for (_, r) in refs { UnregisterEventHotKey(r) }
         refs.removeAll()
         for (i, a) in FDHotkeyAction.allCases.enumerated() {
@@ -143,6 +197,63 @@ final class FDHotkeys {
         let i = Int(id) - 1
         guard i >= 0, i < FDHotkeyAction.allCases.count else { return }
         onAction?(FDHotkeyAction.allCases[i])
+    }
+
+    // MARK: 剪藏气泡的快捷键（豆包（办公模式）· 2026-12-17）
+
+    /// 气泡弹出来了：把该有的热键注册上（没有「问猫猫」按钮 / 不是图片气泡就不注册对应那个）
+    func bubbleShow(ask: Bool, image: Bool) {
+        ensureHandler()
+        bubbleHide()
+        var want: [FDBubbleKey] = [.save, .todo, .weekly, .close]
+        if ask { want.append(.ask) }
+        if image { want.append(.preview) }
+        for k in want {
+            let s = k.spec
+            if FDHotkeyAction.allCases.contains(where: {
+                let g = FDHotkeys.spec(for: $0)
+                return g.enabled && g.keyCode == s.keyCode && g.modifiers == s.modifiers
+            }) {
+                FD.log("气泡热键 \(k.display) 和自定义的全局热键撞上了，不注册")
+                continue
+            }
+            var ref: EventHotKeyRef?
+            let id = EventHotKeyID(signature: Self.bubbleSignature, id: k.rawValue)
+            let st = RegisterEventHotKey(s.keyCode, s.modifiers, id, GetApplicationEventTarget(), 0, &ref)
+            if st == noErr, let ref {
+                bubbleRefs[k.rawValue] = ref
+                bubbleOK.insert(k.rawValue)
+            } else {
+                FD.log("气泡热键注册失败：\(k.display) (\(st))")
+            }
+        }
+    }
+
+    /// 气泡收起来了：全部注销，免得抢别的应用的按键
+    func bubbleHide() {
+        for (_, r) in bubbleRefs { UnregisterEventHotKey(r) }
+        bubbleRefs.removeAll()
+        bubbleOK.removeAll()
+    }
+
+    /// 这个气泡热键现在能用吗 —— 气泡上只给能用的画键帽
+    func bubbleReady(_ k: FDBubbleKey) -> Bool { bubbleOK.contains(k.rawValue) }
+
+    private func dispatchBubble(_ id: UInt32) {
+        guard let k = FDBubbleKey(rawValue: id) else { return }
+        onBubble?(k)
+    }
+
+    /// 自检用：往自己的事件队列里投一个气泡热键事件（走 Carbon 回调 → 按签名分流 → 气泡动作，不靠真的按键）
+    @discardableResult
+    static func postBubbleHotKey(_ k: FDBubbleKey) -> Bool {
+        var event: EventRef?
+        guard CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed),
+                          0.0, 0, &event) == noErr, let event else { return false }
+        var hotID = EventHotKeyID(signature: bubbleSignature, id: k.rawValue)
+        guard SetEventParameter(event, EventParamName(0x686B6964), EventParamType(typeEventHotKeyID),
+                                MemoryLayout<EventHotKeyID>.size, &hotID) == noErr else { return false }
+        return SendEventToEventTarget(event, GetApplicationEventTarget()) == noErr
     }
 
     // MARK: 显示

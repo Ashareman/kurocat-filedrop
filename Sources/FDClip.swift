@@ -5,6 +5,9 @@
 //  豆包（办公模式）· 2026-12-14：剪贴板里的图片也能认（截图、右键「复制图片」）——
 //  气泡里出缩略图，可以存成待办 / 收进知识库 / 记入周报；图片统一转成 PNG 落到收件箱的「剪藏图片」。
 //
+//  豆包（办公模式）· 2026-12-17：气泡上每个功能都标出快捷键（⌃⌥1 收进知识库 / ⌃⌥2 存成待办 / ⌃⌥3 记入周报 /
+//  ⌃⌥4 问猫猫 / ⌃⌥空格 看大图 / ⌃⌥X 收起），气泡在的时候才注册（见 FDHotkeys.FDBubbleKey）。
+//
 
 import AppKit
 import CryptoKit
@@ -474,6 +477,49 @@ final class FDClipHostView: NSView {
     override func mouseExited(with event: NSEvent) { onHover?(false) }
 }
 
+/// 键帽样式的小标签（豆包（办公模式）· 2026-12-17）：把快捷键画在按钮里，不挡点击
+final class FDKeycap: NSView {
+    let text: String
+
+    init(_ text: String,
+         fg: NSColor = NSColor(white: 1, alpha: 0.96),
+         bg: NSColor = NSColor(white: 1, alpha: 0.20),
+         stroke: NSColor = NSColor(white: 1, alpha: 0.34)) {
+        self.text = text
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold)
+        let w = ceil((text as NSString).size(withAttributes: [.font: font]).width) + 12
+        super.init(frame: NSRect(x: 0, y: 0, width: w, height: 17))
+        wantsLayer = true
+        layer?.backgroundColor = bg.cgColor
+        layer?.cornerRadius = 4.5
+        layer?.borderWidth = 0.5
+        layer?.borderColor = stroke.cgColor
+        let l = NSTextField(labelWithString: text)
+        l.font = font
+        l.textColor = fg
+        l.alignment = .center
+        l.frame = NSRect(x: 0, y: 0, width: w, height: 17)
+        addSubview(l)
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    /// 点到键帽上算点到它底下的按钮
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// 贴到某个控件的右侧内沿、垂直居中
+    func pinRight(of v: NSView, inset: CGFloat = 6) {
+        frame.origin = NSPoint(x: v.frame.maxX - frame.width - inset,
+                               y: v.frame.midY - frame.height / 2)
+    }
+
+    /// 贴到某个控件的左边、垂直居中
+    func pinLeft(of v: NSView, gap: CGFloat = 5) {
+        frame.origin = NSPoint(x: v.frame.minX - frame.width - gap,
+                               y: v.frame.midY - frame.height / 2)
+    }
+}
+
 final class FDClipBubble {
     private var panel: NSPanel?
     private var item: FDClipItem?
@@ -486,6 +532,9 @@ final class FDClipBubble {
     private var hovering = false
     private var hintLabel: NSTextField?
     private var bubbleH: CGFloat = 128
+    /// 豆包（办公模式）· 2026-12-17：这次气泡上画了哪些快捷键键帽（自检用）
+    private var shownKeys: Set<FDBubbleKey> = []
+    var debugShownKeys: Set<FDBubbleKey> { shownKeys }
 
     /// 豆包（办公模式）· 2026-12-14：回调统一收一条剪贴板内容（文字或图片）
     var onSave: ((FDClipItem) -> Void)?
@@ -558,6 +607,8 @@ final class FDClipBubble {
         }
         p.contentView = host
         panel = p
+        // 豆包（办公模式）· 2026-12-17：气泡在的时候按到快捷键，和点按钮走同一条路
+        FDHotkeys.shared.onBubble = { [weak self] k in self?.fireKey(k) }
     }
 
     /// 顶部：💡 + 标题 + 关闭
@@ -581,24 +632,51 @@ final class FDClipBubble {
         close.target = self
         close.action = #selector(dismissed)
         root.addSubview(close)
+
+        // 收起：⌃⌥X（键帽画在 ✕ 的左边）
+        if FDHotkeys.shared.bubbleReady(.close) {
+            let cap = FDKeycap(FDBubbleKey.close.display)
+            cap.pinLeft(of: close)
+            root.addSubview(cap)
+            shownKeys.insert(.close)
+        }
+    }
+
+    /// 豆包（办公模式）· 2026-12-17：热键注册上了才画键帽 —— 被占用 / 注册失败的不画，免得指了个按了没反应的键
+    @discardableResult
+    private func addKeycap(_ k: FDBubbleKey, on v: NSView, in root: NSView,
+                           fg: NSColor = NSColor(white: 1, alpha: 0.96),
+                           bg: NSColor = NSColor(white: 1, alpha: 0.20),
+                           stroke: NSColor = NSColor(white: 1, alpha: 0.34)) -> FDKeycap? {
+        guard FDHotkeys.shared.bubbleReady(k) else { return nil }
+        let cap = FDKeycap(k.display, fg: fg, bg: bg, stroke: stroke)
+        cap.pinRight(of: v)
+        root.addSubview(cap)
+        shownKeys.insert(k)
+        return cap
     }
 
     /// 底部：三个动作 + 「问问猫猫」（没文字可问时换一句说明）+ 倒计时提示
     private func addActions(_ root: NSView, askTitle: String?, askHint: String? = nil) {
-        let b1 = actionButton("收进知识库", x: 14, y: 62, w: 132, accent: FDTheme.accent)
+        // 豆包（办公模式）· 2026-12-17：三个动作并排，标题靠左、右边留给键帽（⌃⌥1 / ⌃⌥2 / ⌃⌥3）
+        let b1 = actionButton("收进知识库", x: 14, y: 62, w: 124, accent: FDTheme.accent)
         b1.target = self; b1.action = #selector(saveTapped)
         root.addSubview(b1)
 
-        let b2 = actionButton("存成待办", x: 152, y: 62, w: 100, accent: FDTheme.raised)
+        let b2 = actionButton("存成待办", x: 144, y: 62, w: 104, accent: FDTheme.raised)
         b2.target = self; b2.action = #selector(todoTapped)
         root.addSubview(b2)
 
-        let b3 = actionButton("记入周报", x: 258, y: 62, w: 100, accent: FDTheme.raised)
+        let b3 = actionButton("记入周报", x: 254, y: 62, w: 104, accent: FDTheme.raised)
         b3.target = self; b3.action = #selector(weeklyTapped)
         root.addSubview(b3)
 
+        addKeycap(.save, on: b1, in: root)
+        addKeycap(.todo, on: b2, in: root)
+        addKeycap(.weekly, on: b3, in: root)
+
         if let askTitle {
-            let ask = actionButton(askTitle, x: 14, y: 20, w: FDClipBubble.w - 28, accent: FDTheme.accentSoft)
+            let ask = actionButton(askTitle, x: 14, y: 20, w: FDClipBubble.w - 28, accent: FDTheme.accentSoft, centered: true)
             ask.target = self
             ask.action = #selector(askTapped)
             // 描边款：底色很淡，避免和上面的主按钮抢
@@ -606,9 +684,15 @@ final class FDClipBubble {
             ask.layer?.borderColor = FDTheme.accent.withAlphaComponent(0.55).cgColor
             ask.attributedTitle = NSAttributedString(string: askTitle, attributes: [
                 .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-                .foregroundColor: FDTheme.accent
+                .foregroundColor: FDTheme.accent,
+                .paragraphStyle: centeredParagraph()
             ])
             root.addSubview(ask)
+            // ⌃⌥4（描边款用强调色）
+            addKeycap(.ask, on: ask, in: root,
+                      fg: FDTheme.accent,
+                      bg: FDTheme.accent.withAlphaComponent(0.14),
+                      stroke: FDTheme.accent.withAlphaComponent(0.38))
         } else if let askHint {
             let l = NSTextField(labelWithString: askHint)
             l.font = NSFont.systemFont(ofSize: 10.5)
@@ -632,6 +716,9 @@ final class FDClipBubble {
         build()
         item = .text(content)
         guard let panel, let root = panel.contentView else { return }
+        // 豆包（办公模式）· 2026-12-17：气泡在的时候把快捷键注册上（先注册，再按结果画键帽）
+        FDHotkeys.shared.bubbleShow(ask: true, image: false)
+        shownKeys.removeAll()
         let h: CGFloat = 168
         panel.setContentSize(NSSize(width: FDClipBubble.w, height: h))
         root.subviews.forEach { $0.removeFromSuperview() }
@@ -670,6 +757,12 @@ final class FDClipBubble {
         build()
         item = .image(img)
         guard let panel, let root = panel.contentView else { return }
+        // 跟着的文字只是网址 / 文件名时没法拿去问猫猫：换一句说明，别让人点了没反应
+        let hasCaption = !img.caption.isEmpty
+        let canAsk = hasCaption && FDClip.worth(img.caption) && !FDClip.looksLikeBareReference(img.caption)
+        // 豆包（办公模式）· 2026-12-17：气泡在的时候把快捷键注册上（先注册，再按结果画键帽）
+        FDHotkeys.shared.bubbleShow(ask: canAsk, image: true)
+        shownKeys.removeAll()
         let h: CGFloat = 292
         panel.setContentSize(NSSize(width: FDClipBubble.w, height: h))
         root.subviews.forEach { $0.removeFromSuperview() }
@@ -700,14 +793,26 @@ final class FDClipBubble {
         sz.frame = NSRect(x: infoX, y: h - 54 - 18, width: infoW, height: 15)
         root.addSubview(sz)
 
-        let hasCaption = !img.caption.isEmpty
         let cap = NSTextField(wrappingLabelWithString: hasCaption ? img.caption : "剪贴板里没有跟着文字")
         cap.font = NSFont.systemFont(ofSize: 10.5)
         cap.textColor = NSColor(white: 1, alpha: hasCaption ? 0.55 : 0.32)
         cap.maximumNumberOfLines = 5
         cap.lineBreakMode = .byTruncatingTail
-        cap.frame = NSRect(x: infoX, y: h - 54 - thumbH, width: infoW, height: thumbH - 24)
+        // 豆包（办公模式）· 2026-12-17：下面留一行放「⌃⌥空格 看大图」
+        cap.frame = NSRect(x: infoX, y: h - 54 - thumbH, width: infoW, height: thumbH - 40)
         root.addSubview(cap)
+
+        if FDHotkeys.shared.bubbleReady(.preview) {
+            let pc = FDKeycap(FDBubbleKey.preview.display)
+            pc.frame.origin = NSPoint(x: infoX, y: h - 90)
+            root.addSubview(pc)
+            let pl = NSTextField(labelWithString: "看大图")
+            pl.font = NSFont.systemFont(ofSize: 10.5)
+            pl.textColor = NSColor(white: 1, alpha: 0.55)
+            pl.frame = NSRect(x: pc.frame.maxX + 6, y: h - 90, width: 60, height: 17)
+            root.addSubview(pl)
+            shownKeys.insert(.preview)
+        }
 
         if let dup = duplicate {
             let warn = NSTextField(labelWithString: dup)
@@ -718,8 +823,6 @@ final class FDClipBubble {
             root.addSubview(warn)
         }
 
-        // 跟着的文字只是网址 / 文件名时没法拿去问猫猫：换一句说明，别让人点了没反应
-        let canAsk = hasCaption && FDClip.worth(img.caption) && !FDClip.looksLikeBareReference(img.caption)
         if canAsk {
             addActions(root, askTitle: "怎么不问问神奇的猫猫呢？")
         } else {
@@ -781,7 +884,15 @@ final class FDClipBubble {
         place(a)
     }
 
-    private func actionButton(_ title: String, x: CGFloat, y: CGFloat, w: CGFloat, accent: NSColor) -> NSButton {
+    private func centeredParagraph() -> NSParagraphStyle {
+        let ps = NSMutableParagraphStyle()
+        ps.alignment = .center
+        return ps
+    }
+
+    /// 豆包（办公模式）· 2026-12-17：三个小按钮的标题靠左（右边留给键帽）；`centered` 的照旧居中
+    private func actionButton(_ title: String, x: CGFloat, y: CGFloat, w: CGFloat, accent: NSColor,
+                              centered: Bool = false) -> NSButton {
         let b = NSButton(title: title, target: nil, action: nil)
         b.isBordered = false
         b.bezelStyle = .inline
@@ -789,11 +900,38 @@ final class FDClipBubble {
         b.wantsLayer = true
         b.layer?.backgroundColor = accent.cgColor
         b.layer?.cornerRadius = 7
+        let ps = NSMutableParagraphStyle()
+        if centered {
+            ps.alignment = .center
+        } else {
+            ps.alignment = .left
+            ps.firstLineHeadIndent = 9
+            ps.headIndent = 9
+        }
         b.attributedTitle = NSAttributedString(string: title, attributes: [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: NSColor.white
+            .foregroundColor: NSColor.white,
+            .paragraphStyle: ps
         ])
+        b.alignment = centered ? .center : .left
         return b
+    }
+
+    /// 豆包（办公模式）· 2026-12-17：气泡在的时候按到了快捷键 —— 和点按钮走同一条路
+    func fireKey(_ k: FDBubbleKey) {
+        guard let panel, panel.isVisible, item != nil else { return }
+        switch k {
+        case .save: saveTapped()
+        case .todo: todoTapped()
+        case .weekly: weeklyTapped()
+        case .ask: askTapped()
+        case .close: dismissed()
+        case .preview:
+            // 看大图不收气泡：图还在，可以接着存
+            if case .image(let im) = item, let full = im.image {
+                FDImagePreview.open(image: full, title: "剪贴板里的图片")
+            }
+        }
     }
 
     @objc private func saveTapped() {
@@ -828,6 +966,8 @@ final class FDClipBubble {
         tick = nil
         timer?.invalidate()
         panel?.orderOut(nil)
+        // 豆包（办公模式）· 2026-12-17：气泡收起就注销它的快捷键，不占着别的应用的按键
+        FDHotkeys.shared.bubbleHide()
         if userActed { FDClipWatcher.shared.pause() }
     }
 
@@ -1028,16 +1168,71 @@ enum FDClipImageSelfTest {
             check(false, "到点清理图片待办")
         }
 
-        // H. 气泡截图
+        // H. 气泡截图 + 快捷键键帽（豆包（办公模式）· 2026-12-17）
         let bubble = FDClipBubble()
+        var saved: FDClipItem?
+        var todoed: FDClipItem?
+        var weekly: FDClipItem?
+        var asked: FDClipItem?
+        bubble.onSave = { saved = $0 }
+        bubble.onTodo = { todoed = $0 }
+        bubble.onWeekly = { weekly = $0 }
+        bubble.onAsk = { asked = $0 }
         bubble.debugShow(image: img, to: prefix + "-bubble-image.png")
         _ = wait(1.0) { false }
         let shot = prefix + "-bubble-image.png"
         check(fm.fileExists(atPath: shot) && ((try? fm.attributesOfItem(atPath: shot)[.size] as? Int) ?? 0) > 0,
               "图片气泡截图已生成")
+        check(bubble.debugShownKeys.contains(.preview), "图片气泡上有「看大图」键帽")
         bubble.debugShow(longText, to: prefix + "-bubble-text.png")
         _ = wait(1.0) { false }
         check(fm.fileExists(atPath: prefix + "-bubble-text.png"), "文字气泡截图照旧能生成")
+        let keys = bubble.debugShownKeys
+        check([FDBubbleKey.save, .todo, .weekly, .ask, .close].allSatisfy { keys.contains($0) },
+              "文字气泡上五个功能的键帽都在（\(keys.count) 个）")
+        check(FDHotkeys.shared.bubbleReady(.save) && FDHotkeys.shared.bubbleReady(.ask),
+              "气泡在的时候它的快捷键注册着")
+        check(FDBubbleKey.save.display == "⌃⌥1" && FDBubbleKey.preview.display == "⌃⌥空格"
+                && FDBubbleKey.close.display == "⌃⌥X",
+              "键帽上写的是 ⌃⌥1 / ⌃⌥2 / ⌃⌥3 / ⌃⌥4 / ⌃⌥空格 / ⌃⌥X")
+
+        // 真的往事件队列里投一个气泡热键事件：Carbon 回调 → 按签名分流 → 气泡动作（不靠真的按键）
+        check(FDHotkeys.postBubbleHotKey(.weekly), "气泡热键事件投递成功")
+        _ = wait(2.0) { weekly != nil }
+        check(weekly != nil, "⌃⌥3 记入周报：走了一遍 Carbon 热键回调，和点按钮一样")
+        check(!bubble.visible, "做完动作气泡收起")
+        check(!FDHotkeys.shared.bubbleReady(.save), "气泡收起后快捷键注销，不占别的应用的按键")
+        bubble.fireKey(.save)
+        check(saved == nil, "气泡没在的时候按快捷键没反应")
+
+        // 图片气泡：没有可问的文字时不该有「问猫猫」键帽；⌃⌥2 存的是图片
+        bubble.debugShow(image: FDClip.sampleImage(caption: ""), to: prefix + "-bubble-image2.png")
+        _ = wait(0.4) { false }
+        check(!bubble.debugShownKeys.contains(.ask), "图片没带可问的文字：不画「问猫猫」键帽")
+        _ = FDHotkeys.postBubbleHotKey(.todo)
+        _ = wait(2.0) { todoed != nil }
+        if case .image? = todoed { check(true, "⌃⌥2 存成待办：存的是这张图") }
+        else { check(false, "⌃⌥2 存成待办：存的是这张图") }
+
+        // ⌃⌥X 收起：不触发任何动作
+        bubble.debugShow(longText, to: prefix + "-bubble-text2.png")
+        _ = wait(0.4) { false }
+        _ = FDHotkeys.postBubbleHotKey(.close)
+        _ = wait(1.0) { !bubble.visible }
+        check(!bubble.visible && saved == nil && asked == nil, "⌃⌥X 收起：不触发任何动作")
+
+        // ⌃⌥1 / ⌃⌥4
+        bubble.debugShow(longText, to: prefix + "-bubble-text3.png")
+        _ = wait(0.4) { false }
+        _ = FDHotkeys.postBubbleHotKey(.ask)
+        _ = wait(2.0) { asked != nil }
+        check(asked != nil && saved == nil, "⌃⌥4 问问猫猫：问的是气泡里这段文字")
+        bubble.debugShow(longText, to: prefix + "-bubble-text4.png")
+        _ = wait(0.4) { false }
+        _ = FDHotkeys.postBubbleHotKey(.save)
+        _ = wait(2.0) { saved != nil }
+        check(saved != nil, "⌃⌥1 收进知识库：和点按钮一样")
+        bubble.hide()
 
         print("clip-image-test: \(total - failed)/\(total) 通过")
         return failed == 0

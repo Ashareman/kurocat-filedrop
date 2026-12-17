@@ -2843,7 +2843,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
             // 豆包（办公模式）· 2026-12-11：全局热键（点一下按钮，再按下想要的新组合）
             let actions = FDHotkeyAction.allCases
-            addCard(rows: actions.count + 1) { card, rh in
+            addCard(rows: actions.count + 2) { card, rh in
                 for (i, a) in actions.enumerated() {
                     let y = 3 + rh * CGFloat(i)
                     let lbl = makeLabel(a.title, yPos: y, width: 250)
@@ -2869,6 +2869,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                                         action: #selector(onTapHotkeyReset),
                                         frame: NSRect(x: cardW - 16 - 84, y: y + 8, width: 84, height: 24),
                                         fontSize: 12))
+                // 豆包（办公模式）· 2026-12-17：剪藏气泡的快捷键是固定的（气泡在的时候才生效），在这里说明
+                let y2 = 3 + rh * CGFloat(actions.count + 1)
+                let tip2 = NSTextField(wrappingLabelWithString: "剪藏气泡弹出时（固定，不可改）：⌃⌥1 收进知识库 · ⌃⌥2 存成待办 · ⌃⌥3 记入周报 · ⌃⌥4 问猫猫 · ⌃⌥空格 看大图 · ⌃⌥X 收起")
+                tip2.font = .systemFont(ofSize: 11)
+                tip2.textColor = KuroUITheme.secondaryInk
+                tip2.frame = NSRect(x: 16, y: y2 + 5, width: cardW - 32, height: 32)
+                card.addSubview(tip2)
             }
         } else if activeTab == 3 {
             // 豆包（办公模式）· 2026-12-14：AI 技能。每个用到模型的功能一份操作规范
