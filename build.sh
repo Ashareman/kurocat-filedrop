@@ -108,6 +108,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/MindPalaceFiling.swift"
     "$ROOT/Sources/MPFilingBrowser.swift"   # 豆包（办公模式）· 2026-12-16：归位页的目录浏览器（目录栏 + 当前目录内容 + 信息条）
     "$ROOT/Sources/MPFilingWatch.swift"   # 豆包（办公模式）· 2026-12-17：归位页顶上的监视目录设置（开关 / 选目录 / 清除 / 立即扫描 / 重认全部）
+    "$ROOT/Sources/MPKbKit.swift"   # 豆包（办公模式）· 2026-12-17：知识库页「设计稿」皮肤（三套风格开关 / 令牌 / 外壳 / 分段控件 / 环形进度 / 日期砖）
     "$ROOT/Sources/MindPalaceTodos.swift"   # 豆包（办公模式）· 2026-12-11：思维宫殿「待办」页（时钟 + 倒计时）
     "$ROOT/Sources/FDTodoFlow.swift"   # 豆包（办公模式）· 2026-12-14：待办流程（状态 / 指派 / 运行 / 评审门 / 收件箱，移植自 Multica）
     "$ROOT/Sources/FDTodoRename.swift"   # 豆包（办公模式）· 2026-12-15：改待办标题（换主键并把所有按主键落盘的状态一起搬过去）

@@ -24,11 +24,15 @@ enum MPDash {
     static let onKey = "kb.dash.on"
     static let darkKey = "kb.dash.dark"
 
-    /// 知识库页用不用看板风（默认开；关掉就回到跟随皮肤的样子）
+    /// 知识库页用不用「卡片式」外壳：设计稿 / 看板都是 true，关掉就回到跟随皮肤的样子。
+    /// （2026-12-17 改成三套风格之后，开关本身挪到 MPKbStyle；这里只留一个出口，别的代码不用动。）
     static var on: Bool {
-        get { UserDefaults.standard.object(forKey: onKey) as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: onKey) }
+        get { MPKbStyle.current != .skin }
+        set { MPKbStyle.current = newValue ? .dash : .skin }
     }
+
+    /// 当前是不是「设计稿」这套（MPKbKit.swift）
+    static var studio: Bool { MPKbStyle.current == .studio }
 
     /// 看板风的深色。没人手动切过就跟着皮肤模板的深浅；点过月亮之后以用户的选择为准
     static var dark: Bool {
@@ -361,11 +365,13 @@ final class MPDashKPIView: NSView {
 // MARK: - 左侧：近 7 天趋势
 
 /// 数字和柱状图放在同一列：读完进度接着看趋势。点柱子，日期和数值就在柱顶原地出现。
-final class MPDashTrendView: NSView {
+class MPDashTrendView: NSView {   // 不是 final：设计稿那套（MPStudioTrendView）要继承它换一套尺寸
     static let height: CGFloat = 214
-    private static let chartTop: CGFloat = 84
-    private static let chartBottom: CGFloat = 172
-    private static let chartMaxH: CGFloat = 64
+    /// 图表区在卡里的位置：设计稿那套（MPKitTrendView）把数字和柱子都收小一号
+    var chartTop: CGFloat = 84
+    var chartBottom: CGFloat = 172
+    var chartMaxH: CGFloat = 64
+    var bigSize: CGFloat = 34
 
     var caption = "近 7 天更新" { didSet { needsDisplay = true } }
     var days: [MPDashDay] = [] { didSet { needsDisplay = true } }
@@ -387,8 +393,8 @@ final class MPDashTrendView: NSView {
         let gap: CGFloat = 8
         let bw = max((bounds.width - pad * 2 - gap * CGFloat(n - 1)) / CGFloat(n), 6)
         let peak = max(days.map(\.count).max() ?? 0, 1)
-        let h = days[i].count == 0 ? 2 : max(CGFloat(days[i].count) / CGFloat(peak) * Self.chartMaxH, 4)
-        return NSRect(x: pad + CGFloat(i) * (bw + gap), y: Self.chartBottom - h, width: bw, height: h)
+        let h = days[i].count == 0 ? 2 : max(CGFloat(days[i].count) / CGFloat(peak) * chartMaxH, 4)
+        return NSRect(x: pad + CGFloat(i) * (bw + gap), y: chartBottom - h, width: bw, height: h)
     }
 
     /// 当前柱顶显示读数的那根：选中的优先，其次悬停
@@ -400,7 +406,7 @@ final class MPDashTrendView: NSView {
 
     /// 鼠标落在哪根柱子上（按列算，柱子之间的空隙也算）
     func index(at p: NSPoint) -> Int? {
-        guard !days.isEmpty, p.y >= Self.chartTop - 4, p.y <= bounds.height else { return nil }
+        guard !days.isEmpty, p.y >= chartTop - 4, p.y <= bounds.height else { return nil }
         for i in days.indices {
             let r = barRect(i)
             if p.x >= r.minX - 4, p.x <= r.maxX + 4 { return i }
@@ -414,16 +420,16 @@ final class MPDashTrendView: NSView {
         EHDraw.label(caption, x: pad, y: 16, color: MPDash.text3, size: 10.5)
 
         // 大数字 + 较上周
-        let big = MPDash.mono(34, .bold)
+        let big = MPDash.mono(bigSize, .bold)
         let s = "\(total)"
         EHDraw.line(s, big, MPDash.text, x: pad - 1, y: 32)
         let bw = EHDraw.size(s, big).width
-        EHDraw.line("篇", MPDash.font(13, .medium), MPDash.text2, x: pad + bw + 5, y: 48)
+        EHDraw.line("篇", MPDash.font(13, .medium), MPDash.text2, x: pad + bw + 5, y: 32 + bigSize * 0.47)
         let diff = total - prevTotal
         let ds = diff == 0 ? "与上周持平" : (diff > 0 ? "较上周 +\(diff)" : "较上周 −\(abs(diff))")
         let df = MPDash.font(10.5, .medium)
         EHDraw.line(ds, df, diff == 0 ? MPDash.text3 : (diff > 0 ? MPDash.green : MPDash.red),
-                    x: pad + w - EHDraw.size(ds, df).width, y: 50)
+                    x: pad + w - EHDraw.size(ds, df).width, y: 32 + bigSize * 0.53)
 
         // 柱子：选中的用亮绿，其余是灰绿
         for i in days.indices {
@@ -440,7 +446,7 @@ final class MPDashTrendView: NSView {
             let today = i == days.count - 1
             let lf = MPDash.font(10, today ? .bold : .medium)
             let lc = selected == i ? MPDash.text : (today ? MPDash.text2 : MPDash.text3)
-            EHDraw.line(lab, lf, lc, x: r.midX - EHDraw.size(lab, lf).width / 2, y: Self.chartBottom + 7)
+            EHDraw.line(lab, lf, lc, x: r.midX - EHDraw.size(lab, lf).width / 2, y: chartBottom + 7)
         }
 
         // 柱顶读数：日期 + 数值，在原地出现

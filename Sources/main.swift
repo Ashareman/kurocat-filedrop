@@ -529,6 +529,31 @@ if CommandLine.arguments.contains("--kb-dash-test") {
     }
     exit(MindPalace.shared.debugSelfTestKBDash(shot: shot) ? 0 : 1)
 }
+// 豆包（办公模式）· 2026-12-17：知识库页「设计稿」皮肤自检（临时知识库 + 临时状态目录，不动真实数据）
+//   FILEDROP_VAULT=<临时库> FILEDROP_STATE=<临时状态> KUROCAT_LARK_STATE=<临时状态>/lark.json \
+//   KuroCat --kb-studio-test [截图路径]      （另存 <截图>-pick.png / <截图>-search.png / <截图>-dark.png）
+if CommandLine.arguments.contains("--kb-studio-test") {
+    requireSandbox(["FILEDROP_VAULT", "FILEDROP_STATE", "KUROCAT_LARK_STATE"], "--kb-studio-test")
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let ai = CommandLine.arguments.firstIndex(of: "--kb-studio-test")!
+    let shot = (ai + 1 < CommandLine.arguments.count && !CommandLine.arguments[ai + 1].hasPrefix("--"))
+        ? CommandLine.arguments[ai + 1] : nil
+    // 临时库里放四篇笔记，修改时间分别是今天 / 昨天 / 三天前 / 十天前（十天前那篇在 7 天窗口外）
+    let vault = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FILEDROP_VAULT"] ?? "")
+    let dir = vault.appendingPathComponent("笔记")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+    let now = Date()
+    for (name, offset) in [("今天更新.md", 0), ("昨天更新.md", -1), ("三天前更新.md", -3), ("十天前更新.md", -10)] {
+        let u = dir.appendingPathComponent(name)
+        try? "# \(name)\n\n设计稿自检用的临时笔记。\n".write(to: u, atomically: true, encoding: .utf8)
+        let d = cal.date(byAdding: .day, value: offset, to: now) ?? now
+        try? FileManager.default.setAttributes([.modificationDate: d], ofItemAtPath: u.path)
+    }
+    exit(MindPalace.shared.debugSelfTestKBStudio(shot: shot) ? 0 : 1)
+}
 // 豆包（办公模式）· 2026-12-17：知识库页看板风截图（读真实知识库，只读）
 //   KuroCat --kb-dash-shot <png> [light|dark] [第几根柱子]
 if let idx = CommandLine.arguments.firstIndex(of: "--kb-dash-shot"), idx + 1 < CommandLine.arguments.count {

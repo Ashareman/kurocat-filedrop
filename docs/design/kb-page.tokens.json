@@ -1,0 +1,72 @@
+{
+  "$schema": "https://tr.designtokens.org/format/",
+  "$description": "KuroCat 思维宫殿「知识库」页设计稿 v3（Studio）的设计令牌。豆包（办公模式）· 2026-12-17。对应代码 Sources/MPKbKit.swift。",
+  "color": {
+    "bg":            { "$type": "color", "$value": { "light": "#EEF1EC", "dark": "#0F1512" }, "$description": "页面底" },
+    "surface":       { "$type": "color", "$value": { "light": "#FFFFFF", "dark": "#18201C" }, "$description": "卡片" },
+    "surfaceAlt":    { "$type": "color", "$value": { "light": "#F7F9F6", "dark": "#1E2924" }, "$description": "行悬停、次级面" },
+    "sunken":        { "$type": "color", "$value": { "light": "#E9EDE7", "dark": "#1F2924" }, "$description": "输入槽、分段控件轨道" },
+    "border":        { "$type": "color", "$value": { "light": "#E3E8E1", "dark": "#2A3630" }, "$description": "卡片描边、分隔线" },
+    "borderStrong":  { "$type": "color", "$value": { "light": "#D6DED5", "dark": "#33413A" }, "$description": "控件描边" },
+    "text":          { "$type": "color", "$value": { "light": "#1A231F", "dark": "#ECF2EE" }, "$description": "主文" },
+    "text2":         { "$type": "color", "$value": { "light": "#4B5852", "dark": "#B4C2BA" }, "$description": "次文" },
+    "text3":         { "$type": "color", "$value": { "light": "#7B8982", "dark": "#7F8F87" }, "$description": "弱文、占位" },
+    "accent":        { "$type": "color", "$value": { "light": "#2F6FED", "dark": "#6EA0FF" }, "$description": "主操作、选中" },
+    "accentSoft":    { "$type": "color", "$value": { "light": "#E7EEFD", "dark": "#1B2A47" }, "$description": "选中底" },
+    "lime":          { "$type": "color", "$value": { "light": "#22C55E", "dark": "#22C55E" }, "$description": "只给选中的柱子" },
+    "barIdle":       { "$type": "color", "$value": { "light": "#D3DCD3", "dark": "#2C3A33" }, "$description": "未选中的柱子" },
+    "positive":      { "$type": "color", "$value": { "light": "#16A34A", "dark": "#3DD684" } },
+    "warning":       { "$type": "color", "$value": { "light": "#B9790B", "dark": "#F2B44C" } },
+    "danger":        { "$type": "color", "$value": { "light": "#D13B3B", "dark": "#F06A6A" } },
+    "info":          { "$type": "color", "$value": { "light": "#0E8AA8", "dark": "#4CC2E0" } },
+    "violet":        { "$type": "color", "$value": { "light": "#6D55D8", "dark": "#A993F5" } },
+    "dateTileTop":   { "$type": "color", "$value": { "light": "#6C5CE0", "dark": "#4B3FA8" }, "$description": "日期砖渐变上" },
+    "dateTileBottom":{ "$type": "color", "$value": { "light": "#1FB5A6", "dark": "#0F6F66" }, "$description": "日期砖渐变下" },
+    "tipFill":       { "$type": "color", "$value": { "light": "#1A231F", "dark": "#ECF2EE" }, "$description": "柱顶读数底" },
+    "tipInk":        { "$type": "color", "$value": { "light": "#FFFFFF", "dark": "#101814" }, "$description": "柱顶读数字" }
+  },
+  "space": {
+    "1": { "$type": "dimension", "$value": "4px" },
+    "2": { "$type": "dimension", "$value": "8px" },
+    "3": { "$type": "dimension", "$value": "12px" },
+    "4": { "$type": "dimension", "$value": "16px" },
+    "5": { "$type": "dimension", "$value": "20px" },
+    "6": { "$type": "dimension", "$value": "24px" },
+    "8": { "$type": "dimension", "$value": "32px" }
+  },
+  "radius": {
+    "control": { "$type": "dimension", "$value": "8px" },
+    "input":   { "$type": "dimension", "$value": "10px" },
+    "card":    { "$type": "dimension", "$value": "14px" },
+    "cardLg":  { "$type": "dimension", "$value": "18px" }
+  },
+  "size": {
+    "header":     { "$type": "dimension", "$value": "56px" },
+    "status":     { "$type": "dimension", "$value": "28px" },
+    "rail":       { "$type": "dimension", "$value": "264px" },
+    "inspector":  { "$type": "dimension", "$value": "336px" },
+    "pagePad":    { "$type": "dimension", "$value": "16px" },
+    "gap":        { "$type": "dimension", "$value": "16px" },
+    "cardPad":    { "$type": "dimension", "$value": "16px" },
+    "control":    { "$type": "dimension", "$value": "28px" },
+    "input":      { "$type": "dimension", "$value": "32px" },
+    "pill":       { "$type": "dimension", "$value": "24px" },
+    "row":        { "$type": "dimension", "$value": "36px" },
+    "ring":       { "$type": "dimension", "$value": "64px" },
+    "kpiCard":    { "$type": "dimension", "$value": "132px" },
+    "trendCard":  { "$type": "dimension", "$value": "196px" },
+    "dateTile":   { "$type": "dimension", "$value": "92px" }
+  },
+  "font": {
+    "family": { "$type": "fontFamily", "$value": "SF Pro Text / PingFang SC / system-ui" },
+    "caption":  { "$type": "typography", "$value": { "fontSize": "11px", "fontWeight": 500, "letterSpacing": "0.4px" } },
+    "body":     { "$type": "typography", "$value": { "fontSize": "12px", "fontWeight": 400 } },
+    "bodyStrong": { "$type": "typography", "$value": { "fontSize": "12px", "fontWeight": 600 } },
+    "subtitle": { "$type": "typography", "$value": { "fontSize": "15px", "fontWeight": 600 } },
+    "title":    { "$type": "typography", "$value": { "fontSize": "20px", "fontWeight": 600 } },
+    "date":     { "$type": "typography", "$value": { "fontSize": "24px", "fontWeight": 700 } },
+    "metric":   { "$type": "typography", "$value": { "fontSize": "28px", "fontWeight": 700 } },
+    "hero":     { "$type": "typography", "$value": { "fontSize": "44px", "fontWeight": 700 } }
+  },
+  "radius$note": "圆角与字号在代码里对应 MPKit.rControl / rInput / rCard / rCardLg 与 MPKit.font(_:_:)"
+}

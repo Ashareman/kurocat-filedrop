@@ -5,6 +5,37 @@
 
 最后更新：2026-12-17（当前最新线上版本：`v1.7.3`）
 
+## 2026-12-18 · macOS 一键安装包：没装过 KuroCat 的 Mac 双击就能装上最新版
+
+- 豆包（办公模式）：用户要求把工具打包，目标是在从没装过 KuroCat 的 macOS 电脑上一键安装运行最新版本。
+- 约束：本机钥匙串只有 Apple Development 证书（Team ID RUTRZ8BL9T），没有 Developer ID Application，做不了 Apple 公证；`spctl -a` 评估为 rejected，新机器直接打开带下载隔离（com.apple.quarantine）的 app 会被 Gatekeeper 拦下。
+- **做法**：
+  - 新增 `scripts/package-macos.sh`：从已构建的 `KuroCat.app` 生成 `dist/KuroCat-<版本>-macos.dmg`（UDZO 压缩只读映像）。映像里四样东西：`KuroCat.app`（universal：arm64 + x86_64；`otool -L` 确认只依赖系统框架，内嵌 MediaRemoteAdapter.framework；数据目录 `~/.filedrop` 与 `~/Library/Application Support/KuroCat` 首次运行自建）、`Applications` 符号链接（可手动拖拽安装）、`① 双击安装 KuroCat.command`（退出旧版 → `ditto` 复制到 `/Applications` → `xattr -dr com.apple.quarantine` 去下载隔离 → `open` 启动）、`安装说明.txt`（系统要求、两种装法、首次权限提示、为什么要放行一次）。
+  - 打包脚本末尾自动挂载 DMG 做 `codesign --verify --deep --strict` 校验，产出同名 `.sha256`。
+  - `.gitignore` 增加 `dist/`：安装包是构建产物，不进 git；打包脚本本身入库。
+- **校验**：`./build.sh` exit 0，app 签名 valid on disk / satisfies its Designated Requirement；DMG 内 app 再次 `codesign --verify --deep --strict` 通过；用 DMG 里的正式二进制在全新临时库跑 `--kb-studio-test`，32 项全过 0 失败；产物 `dist/KuroCat-1.7.3-macos.dmg`（约 6 MB，sha256 `ff4d6a63e7a1ff28548d650d0059d5dcb820817bd1bbb547109c9cc37ed0ee0e`）。
+- **限制（如实说明）**：没有 Developer ID 与公证，走「拖拽安装」的机器首次仍需右键 → 打开放行一次；走「双击安装脚本」会自动去隔离，无需手动放行。输入监控等 TCC 权限任何安装包都代替不了，首跑时用户要在「系统设置 → 隐私与安全性」里同意。本机旧安装（`~/Applications/KuroCat-FileDrop.app`）这轮没有动。
+
+
+## 2026-12-17 · 知识库页按「设计稿先行」再改一版（新增第三款风格：设计稿，默认）
+
+- 豆包（办公模式）：用户发来抖音「夏夏会AI」图文《用 Codex + Figma MCP 生成想要的界面效果》，要求「阅读这个视频思路结合 figma，再改一次知识库页面设计」。视频要点：AI 写代码不稀奇，丑的是它做出来的 UI；先让设计稿定方向，再照着设计稿写前端（Create → Review → Edit → Ship to code）。
+- **Figma 的替代做法（如实说明）**：本机没有 Figma 连接器 / MCP，所以设计稿做成 Figma 能直接吃进去的三件套，放在 `docs/design/`：
+  - `知识库页-设计稿.md`：画板结构与图层命名、令牌表、组件状态表、Figma 落地方式。
+  - `kb-page.tokens.json`：W3C 设计令牌（色 / 间距 / 圆角 / 尺寸 / 字号，浅深两套），Tokens Studio 可导入成变量。
+  - `kb-page.mockup.html`：1320×820 静态稿（`?dark` 看深色），html.to.design 可捕获成可编辑图层。
+- **做法**：
+  - 新增 `Sources/MPKbKit.swift`：「设计稿」皮肤 —— 风格开关 `MPKbStyle`（`kb.style`，studio / dash / skin 三套，默认 studio；老用户只写过 `kb.dash.on = false` 的视为 skin）、令牌 `MPStudio`、外壳（顶栏 / 左栏 / 中间 / 右栏 / 底栏）、分段控件、幽灵按钮、环形进度、趋势、日期砖、自绘放大镜。
+  - `Sources/MindPalace.swift`：`buildKnowledgePage` 在设计稿风格下整页重搭 —— 顶栏「知识库 + 计数 + 视图分段控件 + 操作按钮」，左栏三张卡（客户档案完整度环形进度、近 7 天趋势、来源清单），中间一张内容卡（说明行 + 搜索槽 + 筛选标签 + 原内容），右栏渐变日期砖 + 详情卡，底栏统计 + 「风格」三段控件（设计稿 / 看板 / 皮肤）+ 宇宙视图；检索视图并进中间卡，左右两栏让位。旧「看板风」与「皮肤」两套原样保留，可随时切回。
+  - `Sources/MPDashboard.swift`：`MPDash.on` 改为跟随 `MPKbStyle`（不再是 skin 就是 on），新增 `MPDash.studio`；`MPDashTrendView` 放开给设计稿继承（图表区留白、读数字号可调）。
+  - `Sources/MPHorizon.swift`：`EHT` 新增行圆角 / 缩进 / 悬停 / 选中 / 强调条 / 卡片底令牌，列表行在设计稿下圆角 8、选中浅蓝底 + 圆头蓝条。
+  - `Sources/MPHorizonGraph.swift`：设计稿下小地图不投影、节点画大一点。
+  - `Sources/main.swift`：新增 `--kb-studio-test [截图路径]` 自检（护栏：必须指向临时库 / 临时状态）；`scripts/regress.sh` 新增 `kbstudio`；`build.sh` 加入新源文件。
+- **改动文件**：`Sources/MPKbKit.swift`（新增）、`Sources/MindPalace.swift`、`Sources/MPDashboard.swift`、`Sources/MPHorizon.swift`、`Sources/MPHorizonGraph.swift`、`Sources/main.swift`、`build.sh`、`scripts/regress.sh`、`docs/design/` 三件套（新增）。
+- 自检：知识库设计稿自检 32 项全过（令牌 / 外壳几何 / 三栏各归各卡 / 环形进度 / 趋势分桶 / 日期砖 / 点柱子换日期 / 检索让位 / 深色重搭 / 三套风格来回切）；离屏截图目视核对了浅色、点柱子、检索、深色四张；按截图修了 5 处版式：左栏进度与趋势补上卡片底、来源清单卡的分段控件贴回卡顶、搜索框改成自绘放大镜并自己定位（系统图标会被圆角裁一半）、检索视图下顶栏标题不再被分段控件盖住、检索页提问按钮与提示不再被答案卡盖住（提问输入框另垫一层可见的底）。顺手把图谱说明改成如实写法：开场只对最大连通块取景，孤立笔记在画面外时写明「主图谱 N / 共 M 个节点」。
+- 全量回归 25 项全过（含新增 `kbstudio`、改过的 `kbdash` 与 `searchmerge`），真实状态文件未被触碰。2026-12-17 夜里正式构建的签名一步被沙箱内的钥匙串授权弹窗卡住、未完成；2026-12-18 在无沙箱环境重跑 `./build.sh` 成功（exit 0，Apple Development 签名，codesign 校验 valid on disk / satisfies its Designated Requirement），未替换本机旧安装，改为产出一键安装包（见下一节）。
+- 没动 / 待验证：知识库页的功能一个没少（六个视图、重新读库 / 截图 / 演示 / 说明、顶栏搜索框、检索问答与来源列表、宇宙视图）；Windows 端没有思维宫殿，这轮没有三端同步项；真机点按手感靠自检 + 离屏截图验证（本机 GUI 自动化不可用）。设计稿三件套没有进 Figma 实际走过一遍，导入后可能要按 Figma 的约束再微调。
+
 ## 2026-12-17 · 监视目录（指定目录自动归位）的设置挪到思维宫殿「归位」页
 
 - 豆包（办公模式）：用户要求「归位功能 设置指定目录 自动做归位处理的 设置 放在思维宫殿 归位里」。
@@ -1033,3 +1064,5 @@
 - 2026-12-17｜豆包（办公模式）｜新增条目：待办卡上显示标签（客户 / 项目 / 型号 / 讨论的 feature），点标签按它筛；抽屉里可手填或让 AI 重新识别
 - 2026-12-17｜豆包（办公模式）｜新增条目：修「打开待办页直接卡死」（标签通知合并 1.5 秒 + 排队去重 + 候选清单缓存 + 列表 / 看板就地刷新）；标签小片去掉「客 / 项 / 型 / 功」前缀
 - 2026-12-17｜豆包（办公模式）｜新增条目：监视目录（指定目录自动归位）的设置从设置页挪到思维宫殿「归位」页顶上（开关 / 选目录 / 清除 / 立即扫描 / 重认全部），设置页只留指引和状态
+- 2026-12-17｜豆包（办公模式）｜新增条目：知识库页按「设计稿先行」再改一版（设计稿三件套 + 第三款「设计稿」风格，默认；三套风格可来回切）
+- 2026-12-18｜豆包（办公模式）｜新增条目：macOS 一键安装包 scripts/package-macos.sh（DMG 内含 app、Applications 链接、双击安装脚本与说明），新机器可直接装最新 1.7.3

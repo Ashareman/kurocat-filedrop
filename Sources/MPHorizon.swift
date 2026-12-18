@@ -17,6 +17,14 @@ import AppKit
 enum EHT {
     static var bg: NSColor { MPDash.on ? MPDash.pill : MPG.pill }      // 浮层 / 节点 / 提示框的底：乳白
     static var bg2: NSColor { MPDash.on ? MPDash.well : MPG.card }     // 次级底：半透明玻璃卡
+
+    // 豆包（办公模式）· 2026-12-17：设计稿皮肤（MPKbKit.swift）里行 / 卡的圆角、悬停底、选中底、强调色
+    static var rowRadius: CGFloat { MPDash.studio ? 8 : 3 }
+    static var rowInset: CGFloat { MPDash.studio ? 4 : 0 }
+    static var rowHover: NSColor { MPDash.studio ? MPDash.cardHi : EHT.green.withAlphaComponent(0.07) }
+    static var rowSelected: NSColor { MPDash.studio ? MPStudio.accentSoft : EHT.green.withAlphaComponent(0.10) }
+    static var rowAccent: NSColor { MPDash.studio ? MPDash.accent : EHT.green }
+    static var boxFill: NSColor { MPDash.studio ? MPDash.cardHi : EHT.bg2 }
     static let side = NSColor.clear            // 侧栏 / 列表底：透明，露出玻璃 / 卡片
     static var line: NSColor { MPDash.on ? MPDash.line : MPG.line }
     static var line2: NSColor { MPDash.on ? MPDash.line2 : MPG.line2 }
@@ -388,13 +396,14 @@ final class MPListView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         if drawsBackground { backgroundColor.setFill(); bounds.fill() }
         for (r, c) in cards {
-            EHDraw.rrect(r, radius: 3, fill: c.withAlphaComponent(0.07), stroke: c.withAlphaComponent(0.45))
+            EHDraw.rrect(r, radius: EHT.rowRadius, fill: c.withAlphaComponent(0.07), stroke: c.withAlphaComponent(0.45))
         }
         let x = padX
         let w = max(bounds.width - padX * 2, 40)
         if let k = hoverItem, let r = hovers[k] {
-            EHT.green.withAlphaComponent(0.07).setFill()
-            NSBezierPath(roundedRect: r, xRadius: 3, yRadius: 3).fill()
+            EHT.rowHover.setFill()
+            NSBezierPath(roundedRect: r.insetBy(dx: EHT.rowInset, dy: 0),
+                         xRadius: EHT.rowRadius, yRadius: EHT.rowRadius).fill()
         }
 
         for (k, it) in items.enumerated() {
@@ -411,7 +420,7 @@ final class MPListView: NSView {
             case .chips:
                 for ch in chipsStore[k] ?? [] {
                     let c = ch.on ? EHT.green : ch.color
-                    EHDraw.rrect(ch.rect, radius: 2,
+                    EHDraw.rrect(ch.rect, radius: MPDash.studio ? 6 : 2,
                                  fill: c.withAlphaComponent(ch.on ? 0.16 : 0.06),
                                  stroke: c.withAlphaComponent(ch.on ? 1 : 0.7))
                     EHDraw.line(ch.text, EHT.mono(10.5, ch.on ? .bold : .regular),
@@ -421,8 +430,8 @@ final class MPListView: NSView {
             case .button(let title, _):
                 let r = NSRect(x: x, y: y + 3, width: w, height: 26)
                 let hot = hoverItem == k
-                EHDraw.rrect(r, radius: 3, fill: hot ? EHT.green.withAlphaComponent(0.08) : nil,
-                             stroke: hot ? EHT.green : EHT.line2)
+                EHDraw.rrect(r, radius: EHT.rowRadius, fill: hot ? EHT.rowHover : nil,
+                             stroke: hot ? EHT.rowAccent : EHT.line2)
                 let f = EHT.mono(11.5)
                 EHDraw.line(title, f, hot ? EHT.bright : EHT.text2, x: r.midX - EHDraw.size(title, f).width / 2, y: r.minY + 5)
 
@@ -468,7 +477,7 @@ final class MPListView: NSView {
                 if missing {
                     // 未收集：虚线框 + 右侧「+ 补充」，点一下弹补录卡片
                     let r = NSRect(x: x - 5, y: y - 2, width: w + 10, height: h - 3)
-                    EHDraw.rrect(r, radius: 3,
+                    EHDraw.rrect(r, radius: EHT.rowRadius,
                                  fill: hot ? EHT.amber.withAlphaComponent(0.07) : nil,
                                  stroke: hot ? EHT.amber.withAlphaComponent(0.85) : EHT.line2,
                                  dash: [3, 3])
@@ -506,7 +515,8 @@ final class MPListView: NSView {
 
             case .hint(let s):
                 let r = NSRect(x: x, y: y + 2, width: w, height: h - 6)
-                EHDraw.rrect(r, radius: 3, stroke: EHT.line2, dash: [4, 3])
+                EHDraw.rrect(r, radius: EHT.rowRadius, fill: MPDash.studio ? EHT.boxFill : nil,
+                             stroke: EHT.line2, dash: [4, 3])
                 EHDraw.text(s, EHT.mono(11), EHT.text2, x: x + 10, y: y + 9, width: w - 20)
 
             case .gap:
@@ -520,10 +530,20 @@ final class MPListView: NSView {
 
             case .customer(_, let name, let stage, let line, let count, let todos, let selected, _):
                 if selected {
-                    EHT.green.withAlphaComponent(0.10).setFill()
-                    NSBezierPath(roundedRect: NSRect(x: 0, y: y, width: bounds.width, height: h), xRadius: 0, yRadius: 0).fill()
-                    EHT.green.setFill()
-                    NSBezierPath(rect: NSRect(x: 0, y: y, width: 2, height: h)).fill()
+                    if MPDash.studio {
+                        // 设计稿：圆角行 + 浅蓝底 + 左侧一根圆头蓝条
+                        let rr = NSRect(x: EHT.rowInset, y: y + 2, width: max(bounds.width - EHT.rowInset * 2, 0), height: h - 4)
+                        EHT.rowSelected.setFill()
+                        NSBezierPath(roundedRect: rr, xRadius: EHT.rowRadius, yRadius: EHT.rowRadius).fill()
+                        EHT.rowAccent.setFill()
+                        NSBezierPath(roundedRect: NSRect(x: rr.minX, y: rr.minY + 6, width: 2.5, height: rr.height - 12),
+                                     xRadius: 1.25, yRadius: 1.25).fill()
+                    } else {
+                        EHT.green.withAlphaComponent(0.10).setFill()
+                        NSBezierPath(rect: NSRect(x: 0, y: y, width: bounds.width, height: h)).fill()
+                        EHT.green.setFill()
+                        NSBezierPath(rect: NSRect(x: 0, y: y, width: 2, height: h)).fill()
+                    }
                 }
                 EHDraw.planet(NSPoint(x: x + 9, y: y + 15), 6, EHT.lineColor(line))
                 let f = EHT.mono(12, .bold)
@@ -543,8 +563,14 @@ final class MPListView: NSView {
 
             case .folder(let name, let count, let selected, _):
                 if selected {
-                    EHT.green.withAlphaComponent(0.10).setFill()
-                    NSBezierPath(rect: NSRect(x: 0, y: y, width: bounds.width, height: h)).fill()
+                    if MPDash.studio {
+                        EHT.rowSelected.setFill()
+                        NSBezierPath(roundedRect: NSRect(x: EHT.rowInset, y: y + 2, width: max(bounds.width - EHT.rowInset * 2, 0), height: h - 4),
+                                     xRadius: EHT.rowRadius, yRadius: EHT.rowRadius).fill()
+                    } else {
+                        EHT.green.withAlphaComponent(0.10).setFill()
+                        NSBezierPath(rect: NSRect(x: 0, y: y, width: bounds.width, height: h)).fill()
+                    }
                 }
                 EHDraw.line(EHDraw.fit(name, EHT.mono(11.5), w - 40), EHT.mono(11.5),
                             selected ? EHT.bright : EHT.text2, x: x, y: y + 4)
@@ -556,7 +582,7 @@ final class MPListView: NSView {
                 let cw = (w - gap * CGFloat(n - 1)) / CGFloat(n)
                 for (i, m) in list.enumerated() {
                     let r = NSRect(x: x + CGFloat(i) * (cw + gap), y: y, width: cw, height: h - 6)
-                    EHDraw.rrect(r, radius: 2, fill: EHT.bg2, stroke: EHT.line)
+                    EHDraw.rrect(r, radius: EHT.rowRadius, fill: EHT.boxFill, stroke: EHT.line)
                     EHDraw.label(m.0, x: r.minX + 12, y: r.minY + 9)
                     EHDraw.line(m.1, EHT.mono(21, .bold), m.3 ?? EHT.bright, x: r.minX + 12, y: r.minY + 22)
                     EHDraw.line(EHDraw.fit(m.2, EHT.mono(10.5), cw - 22), EHT.mono(10.5), EHT.text3, x: r.minX + 12, y: r.minY + 48)
@@ -600,7 +626,7 @@ final class MPListView: NSView {
                 NSBezierPath(rect: NSRect(x: bx, y: y + 9, width: max(bw * frac, 2), height: 6)).fill()
 
             case .todoHead(let name, let sub, let line, let todos, _, _):
-                EHDraw.rrect(NSRect(x: x, y: y + 3, width: w, height: h - 6), radius: 2, fill: EHT.bg2, stroke: EHT.line)
+                EHDraw.rrect(NSRect(x: x, y: y + 3, width: w, height: h - 6), radius: EHT.rowRadius, fill: EHT.boxFill, stroke: EHT.line)
                 EHDraw.planet(NSPoint(x: x + 16, y: y + h / 2), 6, EHT.lineColor(line))
                 EHDraw.line(name, EHT.mono(12, .bold), EHT.bright, x: x + 32, y: y + 10)
                 let f = EHT.mono(10.5)

@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>KuroCat 知识库页 · 设计稿 v3（Studio）</title>
+<!--
+  豆包（办公模式）· 2026-12-17
+  知识库页设计稿 v3 的静态稿。画板 1320 × 820（宫殿窗口），令牌与 kb-page.tokens.json、Sources/MPKbKit.swift 一一对应。
+  进 Figma：装 html.to.design，把本文件拖进去 → 得到可编辑图层；地址末尾加 ?dark 看深色版。
+-->
+<style>
+  :root {
+    --bg: #EEF1EC; --surface: #FFFFFF; --surfaceAlt: #F7F9F6; --sunken: #E9EDE7;
+    --border: #E3E8E1; --borderStrong: #D6DED5;
+    --text: #1A231F; --text2: #4B5852; --text3: #7B8982;
+    --accent: #2F6FED; --accentSoft: #E7EEFD; --lime: #22C55E; --barIdle: #D3DCD3;
+    --positive: #16A34A; --warning: #B9790B; --danger: #D13B3B; --info: #0E8AA8; --violet: #6D55D8;
+    --tileTop: #6C5CE0; --tileBottom: #1FB5A6; --tipFill: #1A231F; --tipInk: #FFFFFF;
+    --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px;
+    --rControl: 8px; --rInput: 10px; --rCard: 14px; --rCardLg: 18px;
+  }
+  [data-theme="dark"] {
+    --bg: #0F1512; --surface: #18201C; --surfaceAlt: #1E2924; --sunken: #1F2924;
+    --border: #2A3630; --borderStrong: #33413A;
+    --text: #ECF2EE; --text2: #B4C2BA; --text3: #7F8F87;
+    --accent: #6EA0FF; --accentSoft: #1B2A47; --lime: #22C55E; --barIdle: #2C3A33;
+    --positive: #3DD684; --warning: #F2B44C; --danger: #F06A6A; --info: #4CC2E0; --violet: #A993F5;
+    --tileTop: #4B3FA8; --tileBottom: #0F6F66; --tipFill: #ECF2EE; --tipInk: #101814;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #DADDD8; font-family: "SF Pro Text", "PingFang SC", system-ui, sans-serif; color: var(--text); -webkit-font-smoothing: antialiased; }
+  [data-theme="dark"] body { background: #050706; }
+  .frame { width: 1320px; height: 820px; margin: 24px auto; border-radius: var(--rCardLg); overflow: hidden; background: var(--bg); display: flex; flex-direction: column; }
+
+  /* 宫殿顶栏（不属于本页设计，只是画板背景） */
+  .topbar { height: 52px; flex: none; display: flex; align-items: center; padding: 0 var(--s5); gap: var(--s5);
+            background: linear-gradient(90deg, #DCE8FF 0%, #F3E4F6 45%, #FFE8D4 100%); }
+  [data-theme="dark"] .topbar { background: linear-gradient(90deg, #1B2740 0%, #2A2033 45%, #3A2A1E 100%); }
+  .topbar .brand { font-size: 15px; font-weight: 600; }
+  .topbar .tabs { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255,255,255,.55); }
+  [data-theme="dark"] .topbar .tabs { background: rgba(255,255,255,.10); }
+  .topbar .tabs span { font-size: 12px; padding: 5px 14px; border-radius: 999px; color: var(--text2); }
+  .topbar .tabs span.on { background: #fff; color: var(--text); font-weight: 600; }
+  [data-theme="dark"] .topbar .tabs span.on { background: #2A3530; }
+
+  /* KB/Header */
+  .header { height: 56px; flex: none; display: flex; align-items: center; padding: 0 var(--s4); gap: var(--s4); }
+  .title { display: flex; align-items: baseline; gap: var(--s3); min-width: 264px; }
+  .title h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: .2px; }
+  .title .counts { font-size: 12px; color: var(--text3); }
+  .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: var(--rInput); background: var(--sunken); }
+  .seg span { height: 28px; line-height: 28px; padding: 0 14px; border-radius: var(--rControl); font-size: 12px; color: var(--text2); white-space: nowrap; }
+  .seg span.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: inset 0 0 0 1px var(--border); }
+  .seg.small span { height: 22px; line-height: 22px; padding: 0 10px; font-size: 11px; }
+  .actions { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+  .ghost { height: 28px; line-height: 28px; padding: 0 10px; border-radius: var(--rControl); font-size: 12px; color: var(--text2); }
+  .ghost.hot { background: var(--surfaceAlt); color: var(--text); }
+
+  /* KB/Body */
+  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 264px minmax(0, 1fr) 336px; gap: var(--s4); padding: 0 var(--s4) var(--s4); }
+  .col { display: flex; flex-direction: column; gap: var(--s3); min-height: 0; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--rCard); }
+  .card.fill { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+  /* KPI */
+  .kpi { height: 132px; flex: none; padding: var(--s4); display: flex; gap: var(--s4); align-items: center; }
+  .kpi .ring { width: 64px; height: 64px; flex: none; }
+  .kpi .num { font-size: 28px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .kpi .num small { font-size: 13px; font-weight: 600; color: var(--text3); margin-left: 2px; }
+  .cap { font-size: 11px; font-weight: 500; letter-spacing: .4px; color: var(--text3); }
+  .kpi .detail { font-size: 11px; color: var(--text3); margin-top: 6px; line-height: 1.5; }
+
+  /* Trend */
+  .trend { height: 196px; flex: none; padding: var(--s4); display: flex; flex-direction: column; }
+  .trend .head { display: flex; align-items: baseline; gap: 6px; }
+  .trend .total { font-size: 28px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .trend .unit { font-size: 13px; color: var(--text2); }
+  .trend .delta { margin-left: auto; font-size: 11px; font-weight: 500; color: var(--positive); }
+  .bars { margin-top: auto; height: 84px; display: flex; align-items: flex-end; gap: 8px; }
+  .bars i { flex: 1; background: var(--barIdle); border-radius: 4px 4px 2px 2px; display: block; }
+  .bars i.on { background: var(--lime); }
+  .days { display: flex; gap: 8px; margin-top: 6px; }
+  .days span { flex: 1; text-align: center; font-size: 10px; color: var(--text3); }
+  .days span.on { color: var(--text); font-weight: 700; }
+
+  /* Sources */
+  .sources .segwrap { padding: var(--s3) var(--s3) 0; }
+  .sources .seg { width: 100%; }
+  .sources .seg span { flex: 1; text-align: center; }
+  .rows { padding: var(--s2); overflow: hidden; }
+  .group { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; font-size: 11px; font-weight: 500; letter-spacing: .4px; color: var(--text3); }
+  .group b { margin-left: auto; font-weight: 400; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--info); }
+  .row { height: 36px; border-radius: var(--rControl); padding: 0 8px; display: flex; align-items: center; gap: 8px; }
+  .row.hot { background: var(--surfaceAlt); }
+  .row.on { background: var(--accentSoft); box-shadow: inset 2px 0 0 var(--accent); }
+  .row .nm { font-size: 12px; font-weight: 600; }
+  .row .st { font-size: 10.5px; color: var(--text3); }
+  .row .meta { margin-left: auto; font-size: 10.5px; color: var(--text3); text-align: right; }
+  .badge { display: inline-block; font-size: 10px; font-weight: 700; color: #fff; background: var(--warning); border-radius: 999px; padding: 1px 6px; margin-top: 2px; }
+  .empty { margin: var(--s3); padding: var(--s4); border: 1px dashed var(--borderStrong); border-radius: var(--rControl); font-size: 11px; line-height: 1.6; color: var(--text2); }
+
+  /* Canvas */
+  .toolbar { flex: none; display: flex; flex-direction: column; gap: var(--s2); padding: var(--s4); }
+  .toolbar .row { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+  .toolbar .stats { font-size: 11px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .input { width: 320px; height: 32px; flex: none; border-radius: var(--rInput); background: var(--sunken); box-shadow: inset 0 0 0 1px var(--border); display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: 12px; color: var(--text3); white-space: nowrap; overflow: hidden; }
+  .input.focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .pill { height: 24px; line-height: 22px; padding: 0 10px; border-radius: 999px; font-size: 11.5px; color: var(--text2); border: 1px solid var(--borderStrong); white-space: nowrap; }
+  .pill.on { background: var(--accentSoft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .canvas { flex: 1; min-height: 0; position: relative; border-top: 1px solid var(--border);
+            background-image: linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px); background-size: 48px 48px; background-position: -1px -1px; opacity: .9; }
+  .canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .legend { position: absolute; left: var(--s4); bottom: var(--s4); display: flex; gap: 14px; padding: 6px 12px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); font-size: 11px; color: var(--text2); }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+
+  /* Inspector */
+  .tile { height: 92px; flex: none; border-radius: var(--rCard); padding: var(--s4); color: #fff; background: linear-gradient(100deg, var(--tileTop), var(--tileBottom)); }
+  .tile .cap { color: rgba(255,255,255,.78); }
+  .tile .date { font-size: 24px; font-weight: 700; margin-top: 4px; }
+  .tile .sub { font-size: 11.5px; color: rgba(255,255,255,.78); margin-top: 2px; }
+  .detail { padding: var(--s4); overflow: hidden; }
+  .detail h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .detail .sub { font-size: 11px; color: var(--text3); margin-top: 2px; }
+  .detail .hint { margin-top: var(--s3); padding: 10px 12px; border: 1px dashed var(--borderStrong); border-radius: var(--rControl); font-size: 11px; line-height: 1.6; color: var(--text2); }
+  .sec { display: flex; align-items: center; margin-top: var(--s4); padding-top: var(--s3); border-top: 1px solid var(--border); font-size: 11px; font-weight: 600; color: var(--positive); }
+  .sec b { margin-left: auto; font-weight: 400; color: var(--text3); }
+  .nrow { height: 30px; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text2); }
+  .nrow i { width: 6px; height: 6px; border-radius: 50%; border: 1.5px solid var(--text3); }
+  .nrow span { margin-left: auto; font-size: 10.5px; color: var(--text3); font-variant-numeric: tabular-nums; }
+
+  /* Status */
+  .status { height: 28px; flex: none; display: flex; align-items: center; padding: 0 var(--s4); gap: var(--s3); font-size: 11px; color: var(--text3); }
+  .status .right { margin-left: auto; display: flex; align-items: center; gap: var(--s2); }
+  .status .label { font-size: 11px; color: var(--text3); }
+  .btn { height: 22px; line-height: 20px; padding: 0 10px; border-radius: var(--rControl); border: 1px solid var(--borderStrong); font-size: 11px; color: var(--text2); }
+</style>
+</head>
+<body>
+<div class="frame" id="frame">
+
+  <div class="topbar">
+    <div class="brand">思维宫殿</div>
+    <div class="tabs"><span class="on">知识库</span><span>归位</span><span>导师</span><span>待办</span></div>
+  </div>
+
+  <!-- KB/Header -->
+  <div class="header">
+    <div class="title"><h1>知识库</h1><span class="counts">128 篇笔记 · 26 个标签</span></div>
+    <div class="seg"><span>总览</span><span class="on">知识图谱</span><span>待办 3</span><span>时间线</span><span>标签 26</span><span>检索</span></div>
+    <div class="actions"><span class="ghost">重新读库</span><span class="ghost">截图</span><span class="ghost">演示</span><span class="ghost">说明</span><span class="ghost hot">☾</span></div>
+  </div>
+
+  <!-- KB/Body -->
+  <div class="body">
+
+    <!-- KB/Rail -->
+    <div class="col">
+      <div class="card kpi">
+        <svg class="ring" viewBox="0 0 64 64">
+          <circle cx="32" cy="32" r="26" fill="none" stroke="var(--sunken)" stroke-width="6"/>
+          <circle cx="32" cy="32" r="26" fill="none" stroke="var(--lime)" stroke-width="6" stroke-linecap="round"
+                  stroke-dasharray="163.4" stroke-dashoffset="52.3" transform="rotate(-90 32 32)"/>
+        </svg>
+        <div>
+          <div class="cap">客户档案完整度</div>
+          <div class="num">68<small>%</small></div>
+          <div class="detail">已收集 74 / 108 项<br>6 个客户 · 9 个项目</div>
+        </div>
+      </div>
+
+      <div class="card trend">
+        <div class="cap">近 7 天更新</div>
+        <div class="head"><span class="total">12</span><span class="unit">篇</span><span class="delta">较上周 +5</span></div>
+        <div class="bars">
+          <i style="height:22%"></i><i style="height:40%"></i><i style="height:12%"></i>
+          <i style="height:64%"></i><i style="height:34%"></i><i style="height:86%"></i><i class="on" style="height:100%"></i>
+        </div>
+        <div class="days"><span>五</span><span>六</span><span>日</span><span>一</span><span>二</span><span>三</span><span class="on">四</span></div>
+      </div>
+
+      <div class="card fill sources">
+        <div class="segwrap"><div class="seg small"><span class="on">客户 6</span><span>目录 14</span></div></div>
+        <div class="rows">
+          <div class="group"><span class="dot"></span>MCS<b>3</b></div>
+          <div class="row on"><div><div class="nm">示例客户 A</div><div class="st">量产 · 阶段已记录</div></div><div class="meta">18 篇<br><span class="badge">待办 2</span></div></div>
+          <div class="row"><div><div class="nm">示例客户 B</div><div class="st">试产</div></div><div class="meta">9 篇</div></div>
+          <div class="row hot"><div><div class="nm">示例客户 C</div><div class="st">评估</div></div><div class="meta">4 篇<br><span class="badge">待办 1</span></div></div>
+          <div class="group"><span class="dot" style="background:var(--positive)"></span>MTC<b>2</b></div>
+          <div class="row"><div><div class="nm">示例客户 D</div><div class="st">量产</div></div><div class="meta">21 篇</div></div>
+          <div class="row"><div><div class="nm">示例客户 E</div><div class="st">阶段未记录</div></div><div class="meta">2 篇</div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- KB/Canvas -->
+    <div class="card fill">
+      <div class="toolbar">
+        <div class="stats">知识图谱 · 128 个节点 · 214 条双链 · 6 个客户枢纽 · 滚轮缩放 / 拖拽平移 / 双击去 Obsidian</div>
+        <div class="row">
+          <div class="input focus">⌕ 搜笔记标题或路径…</div>
+          <span class="pill on">类型：全部</span><span class="pill">类型：客户</span><span class="pill">类型：笔记</span>
+          <span class="pill on">聚合：无</span><span class="pill">聚合：客户项目</span><span class="pill">聚合：目录</span>
+        </div>
+      </div>
+      <div class="canvas">
+        <svg viewBox="0 0 640 560" preserveAspectRatio="xMidYMid meet">
+          <g stroke="var(--borderStrong)" stroke-width="1.2">
+            <line x1="320" y1="270" x2="170" y2="150"/><line x1="320" y1="270" x2="470" y2="160"/>
+            <line x1="320" y1="270" x2="150" y2="390"/><line x1="320" y1="270" x2="480" y2="400"/>
+            <line x1="170" y1="150" x2="90" y2="250"/><line x1="470" y1="160" x2="560" y2="270"/>
+          </g>
+          <g font-family="inherit" font-size="11" text-anchor="middle">
+            <rect x="268" y="246" width="104" height="48" rx="12" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"/>
+            <text x="320" y="264" fill="var(--text3)" font-size="10">客户枢纽</text>
+            <text x="320" y="281" fill="var(--text)" font-weight="600" font-size="12">示例客户 A</text>
+
+            <rect x="118" y="132" width="104" height="36" rx="10" fill="var(--surface)" stroke="var(--info)" stroke-width="1.5"/>
+            <text x="170" y="147" fill="var(--text3)" font-size="9.5">笔记</text>
+            <text x="170" y="160" fill="var(--text)" font-size="11">SX126 低温起振</text>
+
+            <rect x="414" y="140" width="112" height="40" rx="10" fill="var(--accentSoft)" stroke="var(--accent)" stroke-width="2"/>
+            <text x="470" y="156" fill="var(--text3)" font-size="9.5">笔记 · 选中</text>
+            <text x="470" y="171" fill="var(--text)" font-weight="600" font-size="11">CE 认证清单</text>
+
+            <rect x="108" y="374" width="84" height="32" rx="10" fill="var(--surface)" stroke="var(--positive)" stroke-width="1.5"/>
+            <text x="150" y="394" fill="var(--text)" font-size="11">天线匹配</text>
+
+            <rect x="438" y="384" width="84" height="32" rx="10" fill="var(--surface)" stroke="var(--warning)" stroke-width="1.5"/>
+            <text x="480" y="404" fill="var(--text)" font-size="11">产线烧录</text>
+
+            <rect x="54" y="236" width="72" height="28" rx="9" fill="var(--surface)" stroke="var(--violet)" stroke-width="1.5"/>
+            <text x="90" y="254" fill="var(--text)" font-size="10.5">原理图</text>
+
+            <rect x="528" y="256" width="64" height="28" rx="9" fill="var(--surface)" stroke="var(--info)" stroke-width="1.5"/>
+            <text x="560" y="274" fill="var(--text)" font-size="10.5">FAQ</text>
+          </g>
+        </svg>
+        <div class="legend"><span><i style="background:var(--accent)"></i>客户枢纽</span><span><i style="background:var(--borderStrong)"></i>双链</span><span><i style="border:1.5px solid var(--accent)"></i>选中</span></div>
+      </div>
+    </div>
+
+    <!-- KB/Inspector -->
+    <div class="col">
+      <div class="tile">
+        <div class="cap">今天</div>
+        <div class="date">12月17日</div>
+        <div class="sub">周四 · 近 7 天更新 12 篇</div>
+      </div>
+      <div class="card fill detail">
+        <h2>知识库概览</h2>
+        <div class="sub">128 篇笔记 · 214 条双链 · 6 个客户项目</div>
+        <div class="hint">在图谱里点一个节点：客户枢纽 → 这里列出它的待办、风险和已收集的信息；笔记 → 这里看正文与双链。</div>
+        <div class="sec">最近更新<b>最近 8 篇</b></div>
+        <div class="nrow"><i></i>今天更新<span>12-17 12:31</span></div>
+        <div class="nrow"><i></i>昨天更新<span>12-16 16:20</span></div>
+        <div class="nrow"><i></i>三天前更新<span>12-14 12:31</span></div>
+        <div class="nrow"><i></i>十天前更新<span>12-07 12:31</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- KB/Status -->
+  <div class="status">
+    <span>128 篇笔记 · 214 条双链 · 6 个客户项目 · 3 条待办</span>
+    <div class="right"><span class="label">风格</span><div class="seg small"><span class="on">设计稿</span><span>看板</span><span>皮肤</span></div><span class="btn">宇宙视图</span></div>
+  </div>
+</div>
+<script>
+  if (new URLSearchParams(location.search).has("dark")) document.documentElement.dataset.theme = "dark";
+</script>
+</body>
+</html>

@@ -62,6 +62,8 @@ one switch    -- --skin-switch-test
 one searchmerge -- --search-merge-test "@D/shots/search-merge.png"
 # 豆包（办公模式）· 2026-12-17：知识库页看板风自检 —— 调色板 / 近 7 天分桶 / 三栏留白 / 点柱子原地出读数 + 抽屉换日 / 点月亮 / 切回跟随皮肤
 one kbdash    -- --kb-dash-test "@D/shots/kb-dash.png"
+# 豆包（办公模式）· 2026-12-17：知识库页「设计稿」皮肤自检 —— 令牌 / 外壳几何 / 三栏各归各卡 / 环形进度 / 趋势 / 日期砖 / 检索让位 / 深色 / 三套风格来回切
+one kbstudio  -- --kb-studio-test "@D/shots/kb-studio.png"
 # 豆包（办公模式）· 2026-12-15：图片预览自检 —— 缩略图（清单 / 看板 / 猫身卡片）+ 应用内大图预览窗（读临时状态）
 one imagepreview -- --image-preview-test "@D/shots/preview"
 # 豆包（办公模式）· 2026-12-16：五个交互动效自检 —— 液态胶囊 / 聚光 / 边缘流光 / 原位展开 / 玻璃停靠栏（读临时状态）

@@ -555,23 +555,30 @@ final class MPHorizonGraphView: NSView {
     private func drawMini() {
         guard miniOn else { return }
         let r = miniRect()
-        let sh = NSShadow()
-        sh.shadowColor = NSColor(white: 0, alpha: 0.10)
-        sh.shadowOffset = NSSize(width: 0, height: -4)
-        sh.shadowBlurRadius = 12
-        sh.set()
-        EHDraw.rrect(r, radius: 12, fill: MPK.card, stroke: MPK.hair)
-        NSShadow().set()
+        let studio = MPDash.studio
+        if studio {
+            // 设计稿：不用投影，靠底色差和描边；节点画大一点，四个节点时也看得出是缩略图
+            EHDraw.rrect(r, radius: 10, fill: MPDash.cardHi, stroke: MPDash.line2)
+        } else {
+            let sh = NSShadow()
+            sh.shadowColor = NSColor(white: 0, alpha: 0.10)
+            sh.shadowOffset = NSSize(width: 0, height: -4)
+            sh.shadowBlurRadius = 12
+            sh.set()
+            EHDraw.rrect(r, radius: 12, fill: MPK.card, stroke: MPK.hair)
+            NSShadow().set()
+        }
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(rect: r.insetBy(dx: 1, dy: 1)).addClip()
         for (i, n) in notes.enumerated() {
             let p = miniPoint(n.pos.x, n.pos.y)
+            let big: CGFloat = studio ? 1.5 : 1
             if let c = customer(i) {
                 EHT.lineColor(c.line).setFill()
-                NSBezierPath(rect: NSRect(x: p.x - 2, y: p.y - 2, width: 4, height: 4)).fill()
+                NSBezierPath(rect: NSRect(x: p.x - 2 * big, y: p.y - 2 * big, width: 4 * big, height: 4 * big)).fill()
             } else {
                 MPK.text3.setFill()
-                NSBezierPath(rect: NSRect(x: p.x - 1, y: p.y - 1, width: 2, height: 2)).fill()
+                NSBezierPath(rect: NSRect(x: p.x - 1 * big, y: p.y - 1 * big, width: 2 * big, height: 2 * big)).fill()
             }
         }
         let a = worldPoint(CGPoint(x: bounds.minX, y: bounds.minY))

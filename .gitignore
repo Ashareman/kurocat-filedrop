@@ -14,3 +14,4 @@ preview_siamese.png
 
 # Python bytecode (scripts/gen-icons.py, assets/readme/source)
 __pycache__/
+dist/
