@@ -1197,6 +1197,19 @@ if CommandLine.arguments.contains("--filing-stats") {
     exit(0)
 }
 
+// 豆包（办公模式）· 2026-12-18：
+//   KuroCat --archive-repair   修归位流水里的坏字节 / 断行残片（先备份 .corrupt-时间.bak，再只留好行）
+if CommandLine.arguments.contains("--archive-repair") {
+    _ = NSApplication.shared
+    let r = FDArchiveLog.repair()
+    if r.dropped == 0 && !r.kept.description.isEmpty {
+        print("归位流水没有坏行，共 \(r.kept) 条好记录，未改动")
+    } else {
+        print("修复完成：保留 \(r.kept) 条，丢弃 \(r.dropped) 个坏行 / 空行；原文件已备份为 archive.jsonl.corrupt-*.bak")
+    }
+    exit(0)
+}
+
 // 豆包（办公模式）· 2026-12-14：监视目录
 //   KuroCat --watch        看当前配置与状态（只读，不触发归档）
 //   KuroCat --watch-test   离线自检（全部指向家目录下的临时目录，不碰真实数据）

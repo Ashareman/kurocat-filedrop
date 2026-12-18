@@ -92,6 +92,18 @@ enum FDArchiveLog {
             .appendingPathComponent(".filedrop/archive.jsonl")
     }
 
+    /// 所有写盘走同一条队列：多个归档批次在后台并发落地时，追加不会互相打断写出断行残片
+    /// 豆包（办公模式）· 2026-12-18
+    private static let writeQueue = DispatchQueue(label: "fd.archive.write")
+
+    /// 容错读文本：个别非法 UTF-8 字节只替换成 �，不因为一个坏字节让整本流水读成空
+    /// （现场遇到并发追加写出的半截中文字符 + 断行，String(contentsOf:.utf8) 会直接抛错）
+    /// 豆包（办公模式）· 2026-12-18
+    private static func readText() -> String {
+        guard let data = try? Data(contentsOf: file) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
     static func append(_ r: FDArchiveRecord) {
         var row: [String: Any] = [
             "t": ISO8601DateFormatter().string(from: r.time),
@@ -109,12 +121,16 @@ enum FDArchiveLog {
         guard let d = try? JSONSerialization.data(withJSONObject: row),
               var s = String(data: d, encoding: .utf8) else { return }
         s += "\n"
-        let fm = FileManager.default
-        try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let h = try? FileHandle(forWritingTo: file) {
-            h.seekToEndOfFile(); h.write(s.data(using: .utf8)!); try? h.close()
-        } else {
-            try? s.write(to: file, atomically: true, encoding: .utf8)
+        let f = file
+        writeQueue.sync {
+            let fm = FileManager.default
+            try? fm.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard let line = s.data(using: .utf8) else { return }
+            if let h = try? FileHandle(forWritingTo: f) {
+                h.seekToEndOfFile(); h.write(line); try? h.close()
+            } else {
+                try? s.write(to: f, atomically: true, encoding: .utf8)
+            }
         }
     }
 
@@ -122,8 +138,9 @@ enum FDArchiveLog {
     static func repath(from oldPath: String, to newPath: String) {
         // 豆包（办公模式）· 2026-12-14：改完名的新路径如果落在监视目录里，记一笔别再认
         FDWatchFolder.shared.noteFiled(URL(fileURLWithPath: newPath))
-        guard oldPath != newPath,
-              let text = try? String(contentsOf: file, encoding: .utf8) else { return }
+        guard oldPath != newPath else { return }
+        let text = readText()
+        guard !text.isEmpty else { return }
         let newName = (newPath as NSString).lastPathComponent
         var changed = false
         var lines: [String] = []
@@ -139,7 +156,39 @@ enum FDArchiveLog {
             changed = true
         }
         guard changed else { return }
-        try? (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
+        let content = lines.joined(separator: "\n") + "\n"
+        let f = file
+        writeQueue.sync { try? content.write(to: f, atomically: true, encoding: .utf8) }
+    }
+
+    /// 清理流水里的坏行（半截 JSON、非法 UTF-8、空行）。有坏行才动盘，先把原文件备份成
+    /// `.corrupt-时间.bak`，再只保留能完整解析的行；返回保留 / 丢弃的行数。
+    /// 豆包（办公模式）· 2026-12-18
+    @discardableResult
+    static func repair() -> (kept: Int, dropped: Int) {
+        let raw = readText()
+        var good: [String] = []
+        var dropped = 0
+        for line in raw.split(separator: "\n", omittingEmptySubsequences: true) {
+            if let d = String(line).data(using: .utf8),
+               (try? JSONSerialization.jsonObject(with: d)) != nil {
+                good.append(String(line))
+            } else {
+                dropped += 1
+            }
+        }
+        guard dropped > 0 || raw.contains("\u{FFFD}") else { return (good.count, 0) }
+        if let original = try? Data(contentsOf: file) {
+            let df = DateFormatter(); df.dateFormat = "yyyyMMdd-HHmmss"
+            let bak = file.deletingLastPathComponent()
+                .appendingPathComponent(file.lastPathComponent + ".corrupt-\(df.string(from: Date())).bak")
+            try? original.write(to: bak, options: .atomic)
+        }
+        let out = good.isEmpty ? "" : good.joined(separator: "\n") + "\n"
+        let f = file
+        writeQueue.sync { try? out.write(to: f, atomically: true, encoding: .utf8) }
+        FD.log("归位流水修复：保留 \(good.count) 行，丢弃 \(dropped) 个坏行 / 空行")
+        return (good.count, dropped)
     }
 
     private static func parse(_ o: [String: Any], iso: ISO8601DateFormatter) -> FDArchiveRecord? {
@@ -164,12 +213,13 @@ enum FDArchiveLog {
         return r
     }
 
-    /// 全部流水，按时间从旧到新
+    /// 全部流水，按时间从旧到新。坏字节 / 断行残片在这里被跳过，不影响其他好记录
+    /// 豆包（办公模式）· 2026-12-18
     static func all() -> [FDArchiveRecord] {
-        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
+        let text = readText()
         let iso = ISO8601DateFormatter()
         var out: [FDArchiveRecord] = []
-        for line in text.split(separator: "\n") {
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
             guard let d = line.data(using: .utf8),
                   let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
                   let r = parse(o, iso: iso) else { continue }
@@ -915,6 +965,29 @@ enum FDFilingSelfTest {
         // 趋势窗口
         let s2 = FDArchiveLog.stats(recentWindow: 30)
         ok("窗口 30 时不拆趋势", s2.beforeFiles == 0 && s2.recentFiles == 7)
+
+        // 容错：非法 UTF-8 字节、断行残片、空行不能让整本流水变空（豆包（办公模式）· 2026-12-18 现场事故）
+        var junk = Data()
+        junk.append(contentsOf: "\n".data(using: .utf8)!)
+        junk.append(contentsOf: "v1.0.xlsx\",\"t\":\"broken\"}\n".data(using: .utf8)!)
+        junk.append(contentsOf: [0x8e, 0x9f])
+        junk.append(contentsOf: "半截中文残片\n".data(using: .utf8)!)
+        if let h = try? FileHandle(forWritingTo: FDArchiveLog.file) {
+            h.seekToEndOfFile(); h.write(junk); try? h.close()
+        }
+        put("坏字节后的新记录.pdf", "公司资料/通用文档", "规则", nil, 80)
+        let tolerant = FDArchiveLog.all()
+        ok("坏字节 / 残片 / 空行不拖垮整本流水（读到 9 条）", tolerant.count == 9)
+        ok("坏字节之后的好记录照样读得到", tolerant.last?.file == "坏字节后的新记录.pdf")
+        ok("容错后统计仍然可用", FDArchiveLog.stats().files == 8)
+        let fixed = FDArchiveLog.repair()
+        ok("repair 保留 9 行好记录", fixed.kept == 9)
+        ok("repair 丢掉残片坏行（≥2）", fixed.dropped >= 2)
+        ok("repair 后文件本身已是干净 UTF-8",
+           (try? String(contentsOf: FDArchiveLog.file, encoding: .utf8)) != nil)
+        ok("repair 再跑一次没有东西可丢", FDArchiveLog.repair().dropped == 0)
+        ok("repair 留了备份", (try? FileManager.default.contentsOfDirectory(atPath: FDArchiveLog.file.deletingLastPathComponent().path)
+            .contains { $0.hasPrefix("archive.jsonl.corrupt-") && $0.hasSuffix(".bak") }) == true)
 
         print("归位链条自检：\(pass) 项通过，\(fail) 项失败")
         return fail == 0
