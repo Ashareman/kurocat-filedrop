@@ -778,6 +778,8 @@ enum FDArchiver {
             try? fm.createDirectory(at: FD.inbox, withIntermediateDirectories: true)
             try? ("# \(day)\n\n" + line).write(to: md, atomically: true, encoding: .utf8)
         }
+        // 豆包（办公模式）· 2026-12-18：日记是我们自己写进知识库的，别让监视目录把它当成新归档事件
+        FDWatchFolder.shared.noteSelfMutation(FD.inbox)
     }
 }
 

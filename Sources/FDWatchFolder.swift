@@ -14,6 +14,12 @@
 //  - 同一版本的文件最多问两次：第一次、30 分钟后一次；改了内容才算新的
 //  - 归档落地的文件记一笔，不会被再认一遍（防止归档回来又被认）
 //
+//  豆包（办公模式）· 2026-12-18：修「监视目录选成知识库目录就无限归档」——
+//  - 事件身份与写完指纹分开：文件夹身份只看直属子项数量与总大小，App 自己追加笔记 / 改标签名
+//    引起的修改时间抖动不算新事件；同路径同身份的事件问满两次后永不再送，身份变了才算新的
+//  - 归档、剪藏、写收件箱日记都是 App 自己在监视目录里动手，写完立刻把受影响的一级条目
+//    按当前身份记成基线（noteSelfMutation），自己造成的抖动不会再触发归档
+//
 
 import AppKit
 
@@ -49,7 +55,7 @@ final class FDWatchFolder {
 
     private struct Store: Codable {
         var seen: [String: Seen] = [:]
-        var filed: [String: String] = [:]     // 归档落地的路径 → 落地时的指纹
+        var filed: [String: String] = [:]     // 归档落地的路径 → 落地时的事件身份
     }
 
     private let lock = NSLock()
@@ -191,7 +197,8 @@ final class FDWatchFolder {
         post()
     }
 
-    /// 归档落地的文件如果就在监视目录里，记一笔，别再认一遍
+    /// 归档落地的文件如果就在监视目录里，记一笔，别再认一遍。
+    /// 豆包（办公模式）· 2026-12-18：同时把所属一级条目录成基线，覆盖落地后改名 / 内部抖动。
     func noteFiled(_ dest: URL) {
         ensureLoaded()
         guard let pre = prefixes() else { return }
@@ -199,9 +206,36 @@ final class FDWatchFolder {
         guard key.hasPrefix(pre.real), key != pre.real else { return }
         var d: ObjCBool = false
         let isDir = FileManager.default.fileExists(atPath: dest.path, isDirectory: &d) && d.boolValue
-        let fp = Self.fingerprint(dest, isDir: isDir) ?? ""
+        let id = Self.identity(dest, isDir: isDir) ?? ""
         lock.lock()
-        store.filed[key] = fp
+        store.filed[key] = id
+        lock.unlock()
+        quietTop(key, pre: pre)
+    }
+
+    /// App 自己在监视目录里写了东西（归档日记、剪藏笔记、图片落库等）：把受影响的一级条目
+    /// 按当前身份记成基线。自己造成的抖动不能再点燃一个归档事件。
+    /// 豆包（办公模式）· 2026-12-18
+    func noteSelfMutation(_ u: URL) {
+        ensureLoaded()
+        guard let pre = prefixes() else { return }
+        let key = Self.canonical(u.path, pre)
+        guard key.hasPrefix(pre.real), key != pre.real else { return }
+        quietTop(key, pre: pre)
+    }
+
+    /// 把任意深度的路径归并到所属一级条目，按当前身份记成基线并清掉「等写完」的临时指纹
+    private func quietTop(_ key: String, pre: (raw: String, real: String)) {
+        let rest = String(key.dropFirst(pre.real.count))
+        guard let name = rest.split(separator: "/", omittingEmptySubsequences: true).first.map(String.init) else { return }
+        let top = pre.real + name
+        let topURL = URL(fileURLWithPath: top)
+        var d: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: topURL.path, isDirectory: &d) else { return }
+        guard let id = Self.identity(topURL, isDir: d.boolValue) else { return }
+        lock.lock()
+        store.seen[top + "#" + id] = Seen(at: now().timeIntervalSince1970, asks: -1)
+        pending.removeValue(forKey: top)
         lock.unlock()
     }
 
@@ -322,17 +356,19 @@ final class FDWatchFolder {
             let p = Self.canonical(e.url.path, pre)
             alive.insert(p)
             guard let fp = Self.fingerprint(e.url, isDir: e.isDir) else { continue }
-            let sig = p + "#" + fp
+            // 指纹（含修改时间）判断写完没；事件身份判断「是不是同一个事件」，抖动不改身份就不重送
+            guard let id = Self.identity(e.url, isDir: e.isDir) else { continue }
+            let sig = p + "#" + id
             if let f = filedNow[p] {
-                if f.isEmpty || f == fp {
+                if f.isEmpty || f == id {
                     // 归档落地的：记成基线，不认
                     markSeen(sig, asks: -1, at: t)
                     if f.isEmpty {
-                        lock.lock(); store.filed[p] = fp; lock.unlock()
+                        lock.lock(); store.filed[p] = id; lock.unlock()
                     }
                     continue
                 }
-                // 同名但内容变了：是新文件
+                // 同名但身份变了（内容 / 结构变了）：是新文件
                 lock.lock(); store.filed.removeValue(forKey: p); lock.unlock()
             }
             if let s = seenNow[sig] {
@@ -376,8 +412,8 @@ final class FDWatchFolder {
     private func baseline(_ dir: URL, pre: (raw: String, real: String), now t: Double) {
         var n = 0
         for e in Self.list(dir) {
-            guard let fp = Self.fingerprint(e.url, isDir: e.isDir) else { continue }
-            store.seen[Self.canonical(e.url.path, pre) + "#" + fp] = Seen(at: t, asks: -1)
+            guard let id = Self.identity(e.url, isDir: e.isDir) else { continue }
+            store.seen[Self.canonical(e.url.path, pre) + "#" + id] = Seen(at: t, asks: -1)
             n += 1
         }
         baselineCount = n
@@ -433,6 +469,29 @@ final class FDWatchFolder {
             }
         }
         return "D|\(m)|\(n)|\(sum)|\(newest)"
+    }
+
+    /// 事件身份：和指纹分工——指纹带修改时间，用来判断「写完没有」；身份用来判断「是不是同一个事件」。
+    /// 文件保留大小 + 修改时间（原地改内容就是新事件）；文件夹只看直属子项数量与总大小：
+    /// App 自己往里面追加日记、改标签名引起的 mtime / newest 抖动不改变身份，不会重复归档。
+    /// 豆包（办公模式）· 2026-12-18
+    private static func identity(_ u: URL, isDir: Bool) -> String? {
+        let fm = FileManager.default
+        guard let a = try? fm.attributesOfItem(atPath: u.path) else { return nil }
+        if !isDir {
+            let m = (a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            return "F|\((a[.size] as? NSNumber)?.int64Value ?? 0)|\(m)"
+        }
+        var n = 0
+        var sum: Int64 = 0
+        if let kids = try? fm.contentsOfDirectory(atPath: u.path) {
+            for k in kids.prefix(300) {
+                n += 1
+                guard let ka = try? fm.attributesOfItem(atPath: u.appendingPathComponent(k).path) else { continue }
+                sum += (ka[.size] as? NSNumber)?.int64Value ?? 0
+            }
+        }
+        return "D|\(n)|\(sum)"
     }
 }
 
@@ -673,6 +732,42 @@ enum FDWatchSelfTest {
         w.tick(); w.tick(); w.tick()
         check("端到端：取消后不会马上再问", handed.count == before)
         check("端到端：取消后文件还在原处", fm.fileExists(atPath: vague.path))
+
+        // —— 回归：监视目录选成知识库目录时，归档自己写的笔记不能把事件再次点燃（无限归档）——
+        print("—— 知识库目录自监视：完全一样的事件不得重复 ——")
+        w.resetForTest()
+        handed.removeAll()
+        toasts.removeAll()
+        busyNow = false
+        w.now = { Date().addingTimeInterval(3600) }
+        w.handler = { handed.append($0); FDController.shared.commitToTop($0, via: FDWatchFolder.viaName) }
+        w.busy = { FDController.shared.isBusy }
+        w.configure(path: vault.path, enabled: true)
+        w.stop()
+        w.tick()
+        check("知识库已有的结构目录（收件箱）先记基线", w.baselineCount >= 1 && handed.isEmpty,
+              "基线 \(w.baselineCount)")
+
+        let loopFile = vault.appendingPathComponent("周报_无限回归.md")
+        try? "无限回归用的周报内容".write(to: loopFile, atomically: true, encoding: .utf8)
+        w.tick(); w.tick()
+        let loopGone = waitUntil { !fm.fileExists(atPath: loopFile.path) && !FDController.shared.isBusy }
+        check("自监视：新文件照样归档出去", loopGone, "toast=" + toasts.joined(separator: " | "))
+        let logCountOnce = FDArchiveLog.all().filter { $0.from == loopFile.lastPathComponent }.count
+        check("这条归档流水只写了一次", logCountOnce == 1, "流水 \(logCountOnce) 条")
+
+        // 归档会往 00_收件箱/当天.md 追加笔记：连续多轮扫描，什么新事件都不该再冒出来
+        for _ in 1...8 {
+            w.tick()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        _ = waitUntil(3) { !FDController.shared.isBusy }
+        if FDController.shared.isBusy { FDController.shared.cancelChoice(); _ = waitUntil(3) { !FDController.shared.isBusy } }
+        let extraNames = handed.flatMap { $0 }.map { $0.lastPathComponent }
+        check("收件箱笔记抖动没有被当成新事件", !extraNames.contains("00_收件箱"),
+              "送出：\(extraNames.joined(separator: "、"))")
+        let dupes = Dictionary(grouping: extraNames, by: { $0 }).filter { $0.value.count > 1 }.keys
+        check("没有任何一级条目被重复送出", dupes.isEmpty, "重复：\(dupes.joined(separator: "、"))")
 
         w.stop()
         w.resetForTest()

@@ -159,6 +159,8 @@ enum FDClip {
         append(body, to: url)
         FDIdle.shared.invalidateCaches()
         record(text, action: "知识库")
+        // 豆包（办公模式）· 2026-12-18：自写知识库不点燃监视目录的归档事件
+        FDWatchFolder.shared.noteSelfMutation(vaultInbox)
         let rel = url.path.replacingOccurrences(of: MPIndex.vault.path + "/", with: "")
         FD.log("剪藏已存：\(rel)")
         return rel
@@ -182,6 +184,7 @@ enum FDClip {
         append(line, to: url)
         FDIdle.shared.invalidateCaches()
         record(text, action: "待办")
+        FDWatchFolder.shared.noteSelfMutation(vaultInbox)
         FD.log("剪藏待办已加：\(one)")
         return one
     }
@@ -327,6 +330,7 @@ enum FDClip {
         append("- [ ] \(title)\n  ![[\(file.lastPathComponent)]]\n", to: note)
         FDIdle.shared.invalidateCaches()
         record(h: img.digest, action: "待办", head: title)
+        FDWatchFolder.shared.noteSelfMutation(vaultInbox)
         let rel = file.path.replacingOccurrences(of: MPIndex.vault.path + "/", with: "")
         FD.log("剪藏图片待办已加：\(title) · \(rel)")
         return (title, rel)
@@ -354,6 +358,7 @@ enum FDClip {
         append(body, to: note)
         FDIdle.shared.invalidateCaches()
         record(h: img.digest, action: "知识库", head: title)
+        FDWatchFolder.shared.noteSelfMutation(vaultInbox)
         let rel = note.path.replacingOccurrences(of: MPIndex.vault.path + "/", with: "")
         FD.log("剪藏图片已存：\(rel)")
         return rel
